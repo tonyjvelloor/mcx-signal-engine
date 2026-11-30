@@ -1132,8 +1132,10 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
     const totalFees = Number(t.brokerage || 40) + Number(t.stt_gst || 5);
     const feePerUnit = totalFees / Math.max(1, lotMult * qty);
     const curReason = String(t.exit_reason || '');
-    // All-Weather multi-day CNC Delivery positions (Washout & GOLDBEES) are managed strictly on daily close/open rules
-    if (curReason.includes('CNC_WASHOUT') || curReason.includes('CNC_GOLD')) continue;
+    // All-Weather multi-day CNC Delivery positions (Washout, GOLDBEES & LIQUIDBEES) are managed strictly on daily close/open rules
+    if (curReason.includes('CNC_WASHOUT') || curReason.includes('CNC_GOLD') || curReason.includes('CNC_LIQUID')) continue;
+    const isCncSwingTrade = curReason.includes('CNC_SWING') || (segment === 'equity' && Number(t.brokerage || 0) === 0);
+    const tagPrefix = isCncSwingTrade ? 'CNC_SWING_' : '';
     const isAlreadyBe = curReason.includes('BE_ARMED') || curReason.includes('RUNNER');
     const isRatchet1 = curReason.includes('RATCHET_1');
     const isRatchet2 = curReason.includes('RATCHET_2');
@@ -1163,17 +1165,17 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
         const candidateSl = t.side === 'BUY' ? +(candleHigh - trailSpan).toFixed(2) : +(candleLow + trailSpan).toFixed(2);
         if ((t.side === 'BUY' && candidateSl > sl) || (t.side === 'SELL' && candidateSl < sl)) {
           nextSl = candidateSl;
-          nextTag = 'RATCHET_3_RUNNER';
+          nextTag = `${tagPrefix}RATCHET_3_RUNNER`;
         }
       } else if (favR >= 1.50 && !isRatchet2) {
         nextSl = t.side === 'BUY' ? +(entry + initRisk * 1.00).toFixed(2) : +(entry - initRisk * 1.00).toFixed(2);
-        nextTag = 'RATCHET_2_BE_ARMED';
+        nextTag = `${tagPrefix}RATCHET_2_BE_ARMED`;
       } else if (favR >= 1.15 && !isRatchet1 && !isRatchet2) {
         nextSl = t.side === 'BUY' ? +(entry + initRisk * 0.55).toFixed(2) : +(entry - initRisk * 0.55).toFixed(2);
-        nextTag = 'RATCHET_1_BE_ARMED';
+        nextTag = `${tagPrefix}RATCHET_1_BE_ARMED`;
       } else if (favR >= 0.70 && !isAlreadyBe) {
         nextSl = t.side === 'BUY' ? +(entry + feePerUnit).toFixed(2) : +(entry - feePerUnit).toFixed(2);
-        nextTag = 'BE_ARMED';
+        nextTag = `${tagPrefix}BE_ARMED`;
       }
 
       if (nextSl !== null && ((t.side === 'BUY' && nextSl > sl) || (t.side === 'SELL' && nextSl < sl))) {
@@ -1200,11 +1202,12 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
           const t1Dist = Math.abs(tgt - entry);
           const runnerSl = +(entry + t1Dist * 0.90).toFixed(2);
           const runnerT2 = +(entry + t1Dist * 1.85).toFixed(2);
+          const runnerTag = `${tagPrefix}RATCHET_3_RUNNER`;
           try {
-            db.prepare(`UPDATE paper_trades SET stop_loss = ?, target = ?, exit_reason = 'RATCHET_3_RUNNER' WHERE id = ?`).run(runnerSl, runnerT2, t.id);
+            db.prepare(`UPDATE paper_trades SET stop_loss = ?, target = ?, exit_reason = ? WHERE id = ?`).run(runnerSl, runnerT2, runnerTag, t.id);
             sl = runnerSl;
             tgt = runnerT2;
-            breakevenArmed.push({ tradeId: t.id, symbol: sym, newSl: runnerSl, newTarget: runnerT2, stage: 'RATCHET_3_RUNNER' });
+            breakevenArmed.push({ tradeId: t.id, symbol: sym, newSl: runnerSl, newTarget: runnerT2, stage: runnerTag });
           } catch (_) {}
         } else {
           exitReason = 'AUTO_TARGET';
@@ -1220,11 +1223,12 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
           const t1Dist = Math.abs(entry - tgt);
           const runnerSl = +(entry - t1Dist * 0.90).toFixed(2);
           const runnerT2 = +(entry - t1Dist * 1.85).toFixed(2);
+          const runnerTag = `${tagPrefix}RATCHET_3_RUNNER`;
           try {
-            db.prepare(`UPDATE paper_trades SET stop_loss = ?, target = ?, exit_reason = 'RATCHET_3_RUNNER' WHERE id = ?`).run(runnerSl, runnerT2, t.id);
+            db.prepare(`UPDATE paper_trades SET stop_loss = ?, target = ?, exit_reason = ? WHERE id = ?`).run(runnerSl, runnerT2, runnerTag, t.id);
             sl = runnerSl;
             tgt = runnerT2;
-            breakevenArmed.push({ tradeId: t.id, symbol: sym, newSl: runnerSl, newTarget: runnerT2, stage: 'RATCHET_3_RUNNER' });
+            breakevenArmed.push({ tradeId: t.id, symbol: sym, newSl: runnerSl, newTarget: runnerT2, stage: runnerTag });
           } catch (_) {}
         } else {
           exitReason = 'AUTO_TARGET';
@@ -1235,9 +1239,8 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
 
     if (!exitReason && sessionInfo) {
       const isEq = segment === 'equity';
-      const isCncSwing = curReason.includes('CNC_SWING');
-      // Exempt Bucket 1 (CNC_SWING multi-day delivery) from 15:20 IST intraday square-off
-      if ((isEq && !isCncSwing && sessionInfo.isNseEodSquareOff) || (!isEq && sessionInfo.isMcxEodSquareOff)) {
+      // Exempt Bucket 1 (CNC_SWING multi-day delivery, even after trailing ratchets) from 15:20 IST intraday square-off
+      if ((isEq && !isCncSwingTrade && sessionInfo.isNseEodSquareOff) || (!isEq && sessionInfo.isMcxEodSquareOff)) {
         exitReason = 'AUTO_EOD_SQUARE_OFF';
         fillPrice = curPrice;
       }
@@ -1248,8 +1251,7 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
       if (applySlippage && exitReason !== 'AUTO_TARGET') {
         fillPrice = applyPaperSlippage(fillPrice, t.side, false, 4);
       }
-      const isCncSwingClose = curReason.includes('CNC_SWING');
-      const actualFees = isCncSwingClose
+      const actualFees = isCncSwingTrade
         ? { brokerage: 0, totalFees: +((entry + fillPrice) * qty * 0.0011 + 15.34).toFixed(2) }
         : riskEngine.calculateZerodhaFees({
             segment,

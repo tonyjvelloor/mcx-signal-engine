@@ -1113,5 +1113,25 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(trapRes.ok, true);
   assert.strictEqual(trapRes.decisions.SHRIRAMFIN.verdict, 'BUY_PANIC_DIP');
 
-  console.log('✓ Test 28 Passed: Winning-Side v3.1 (Candle Sanitizer, Local SQLite CNC Swing, Anti-Deadlock Probe & Claude CNC Trap Screener) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  // 28e. CNC_SWING trailing ratchet preserves CNC_SWING_ prefix & stays open past 15:20 IST EOD square-off
+  const cncRatDb = new DatabaseSync(':memory:');
+  cncRatDb.exec(`CREATE TABLE paper_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, qty REAL, entry_price REAL, entry_time TEXT, stop_loss REAL, target REAL, exit_price REAL, exit_time TEXT, brokerage REAL, stt_gst REAL, net_pnl REAL, status TEXT, exit_reason TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+  cncRatDb.exec(`CREATE TABLE trade_lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, regime TEXT, session_window TEXT, parity_signal TEXT, exit_reason TEXT, net_pnl REAL, lesson TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+  cncRatDb.prepare(`INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason) VALUES ('ETERNAL','BUY',10,370,'2026-11-30T04:00:00Z',362.6,386.65,0,8,'OPEN','AUTO_PILOT_CNC_SWING')`).run();
+  // Move > +0.70R -> arms CNC_SWING_BE_ARMED; then run 15:20 IST EOD square-off -> must NOT close!
+  autoPilot.manageOpenPaperPositions({
+    db: cncRatDb,
+    latestPrices: { ETERNAL: { price: 376.5, high: 376.5, low: 375.5, isLive: true } },
+    sessionInfo: { isNseEodSquareOff: false, isMcxEodSquareOff: false }
+  });
+  const afterBe = cncRatDb.prepare('SELECT status, exit_reason FROM paper_trades WHERE id = 1').get();
+  assert.strictEqual(afterBe.exit_reason, 'CNC_SWING_BE_ARMED', 'CNC_SWING ratchet must preserve CNC_SWING_ prefix');
+  const cncEodRes = autoPilot.manageOpenPaperPositions({
+    db: cncRatDb,
+    latestPrices: { ETERNAL: { price: 376.5, high: 376.5, low: 375.5, isLive: true } },
+    sessionInfo: { isNseEodSquareOff: true, isMcxEodSquareOff: false }
+  });
+  assert.strictEqual(cncEodRes.closed.length, 0, 'Ratcheted CNC_SWING winner must stay open multi-day past 15:20 IST');
+
+  console.log('✓ Test 28 Passed: Winning-Side v3.1 (Candle Sanitizer, Local SQLite CNC Swing, Anti-Deadlock Probe, CNC Ratchet Preservation & Claude CNC Trap Screener) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
