@@ -95,7 +95,7 @@ function pruneExpiredStagedOrders() {
 let autoPilotState = {
   enabled: true,
   maxConcurrentOpen: 3,
-  maxDailyTrades: 4,
+  maxDailyTrades: 2, // Sniper MIS base cap (2/day, scales to 4 on House-Money green days; CNC Swing & All-Weather are separate!)
   cooldownMinutes: 30,
   lastScanAt: null,
   lastSessionStatus: null,
@@ -989,7 +989,7 @@ const server = http.createServer(async (req, res) => {
           };
           const dbSym = tickerToDbSym[ticker] || String(ticker).replace('.NS', '').toUpperCase();
           const rows = db.prepare(
-            `SELECT time, open, high, low, close, volume FROM candles WHERE symbol = ? ORDER BY time DESC LIMIT 360`
+            `SELECT time, open, high, low, close, volume FROM candles WHERE symbol = ? AND time > 0 AND time < 2100000000 ORDER BY time DESC LIMIT 360`
           ).all(dbSym).reverse();
           if (rows.length >= 10) {
             const last = rows[rows.length - 1];
@@ -1216,12 +1216,14 @@ const server = http.createServer(async (req, res) => {
           netPnlDay: +preTrades.reduce((s, t) => s + Number(t.net_pnl || 0), 0).toFixed(2),
           feesDay: +preTrades.reduce((s, t) => s + Number(t.brokerage || 0) + Number(t.stt_gst || 0), 0).toFixed(2)
         };
+        const sigAccPm = signalAuditor.getSignalAccuracyReport(db, { days: 30, limitRecent: 10 });
         const claudeEnrichment = await claudeDesk.generateClaudePostMortemSummary({
           db,
           apiKey: getAnthropicKey(),
           report: preDraft,
           dayTrades: preTrades,
-          brainState: brainNow
+          brainState: brainNow,
+          signalAccuracy: sigAccPm
         }).catch(() => null);
         const report = tradingBrain.generateDailyPostMortem(db, {
           nseMcpOverview: overview,
@@ -1260,10 +1262,20 @@ const server = http.createServer(async (req, res) => {
         const ledger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
         const goldQ = await nseMcpClient.getLiveStockQuote('GOLDBEES').catch(() => null);
         const liveQuotes = goldQ ? { GOLDBEES: goldQ } : {};
+        const preAw = allWeatherEngine.evaluateAllWeatherState(db, { capital: ledger.freeCash, liveQuotes });
+        const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
+          db,
+          apiKey: getAnthropicKey(),
+          candidates: (preAw?.allocation?.slots || []).map(w => ({ symbol: w.symbol, mode: 'AW_WASHOUT', price: w.price, drop3dPct: w.drop3dPct, rsi2: w.rsi2 })),
+          regime: autoPilotState.brainState?.regime,
+          macroSummary: autoPilotState.brainState?.macroAlignment
+        }).catch(() => ({ vetoSet: [] }));
         const result = allWeatherEngine.executeAllWeatherPaperCycle(db, {
           capital: ledger.freeCash,
-          liveQuotes
+          liveQuotes,
+          claudeTrapVetoes: trapScreen?.vetoSet || []
         });
+        result.claudeTrapScreen = trapScreen;
         result.capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
         for (const op of (result.opened || [])) {
           logAutoPilotEvent('ALL_WEATHER_OPEN', `[All-Weather ${op.bucket}] Bought ${op.symbol} ×${op.qty} @ ₹${op.entry} (₹0 Brok CNC)`, op);
@@ -3062,12 +3074,14 @@ setInterval(() => {
               netPnlDay: +eodTrades.reduce((s, t) => s + Number(t.net_pnl || 0), 0).toFixed(2),
               feesDay: +eodTrades.reduce((s, t) => s + Number(t.brokerage || 0) + Number(t.stt_gst || 0), 0).toFixed(2)
             };
+            const sigAccEod = signalAuditor.getSignalAccuracyReport(db, { days: 30, limitRecent: 10 });
             const claudeEnrichment = await claudeDesk.generateClaudePostMortemSummary({
               db,
               apiKey: getAnthropicKey(),
               report: eodDraft,
               dayTrades: eodTrades,
-              brainState: brainEod
+              brainState: brainEod,
+              signalAccuracy: sigAccEod
             }).catch(() => null);
             const pm = tradingBrain.generateDailyPostMortem(db, {
               nseMcpOverview: ov,
@@ -3111,7 +3125,19 @@ setInterval(() => {
             const awLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
             const goldQ = await nseMcpClient.getLiveStockQuote('GOLDBEES').catch(() => null);
             const liveQuotes = goldQ ? { GOLDBEES: goldQ } : {};
-            const awRes = allWeatherEngine.executeAllWeatherPaperCycle(db, { capital: awLedger.freeCash, liveQuotes });
+            const preAw = allWeatherEngine.evaluateAllWeatherState(db, { capital: awLedger.freeCash, liveQuotes });
+            const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
+              db,
+              apiKey: getAnthropicKey(),
+              candidates: (preAw?.allocation?.slots || []).map(w => ({ symbol: w.symbol, mode: 'AW_WASHOUT', price: w.price, drop3dPct: w.drop3dPct, rsi2: w.rsi2 })),
+              regime: autoPilotState.brainState?.regime,
+              macroSummary: autoPilotState.brainState?.macroAlignment
+            }).catch(() => ({ vetoSet: [] }));
+            const awRes = allWeatherEngine.executeAllWeatherPaperCycle(db, {
+              capital: awLedger.freeCash,
+              liveQuotes,
+              claudeTrapVetoes: trapScreen?.vetoSet || []
+            });
             for (const op of (awRes.opened || [])) {
               logAutoPilotEvent('ALL_WEATHER_OPEN', `[All-Weather ${op.bucket}] Bought ${op.symbol} ×${op.qty} @ ₹${op.entry} (₹0 Brok CNC)`, op);
             }
@@ -3232,7 +3258,7 @@ async function loadCandlesForAutoPilotSymbol({ ticker, dbSym, fetchLive = false 
   if (db) {
     try {
       const rows = db.prepare(
-        `SELECT time, open, high, low, close, volume FROM candles WHERE symbol = ? ORDER BY time DESC LIMIT 240`
+        `SELECT time, open, high, low, close, volume FROM candles WHERE symbol = ? AND time > 0 AND time < 2100000000 ORDER BY time DESC LIMIT 240`
       ).all(dbSym).reverse();
       if (rows.length >= 25) {
         setCache(cacheKey, rows, 30000);
@@ -3301,7 +3327,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
     for (let i = 0; i < activeStockUniverse.length; i += 6) {
       const chunk = activeStockUniverse.slice(i, i + 6);
       const chunkResults = await Promise.all(
-        chunk.map(s => nseMcpClient.getSwingDailyProfile(s.symbol, nseMcpQuotes[s.symbol]?.ltp || 0).catch(() => null))
+        chunk.map(s => nseMcpClient.getSwingDailyProfile(s.symbol, nseMcpQuotes[s.symbol]?.ltp || 0, db).catch(() => null))
       );
       chunk.forEach((s, idx) => {
         if (chunkResults[idx]) swingProfiles[s.symbol] = chunkResults[idx];
@@ -3660,13 +3686,20 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           const anthropicKey = getAnthropicKey();
           if (anthropicKey) {
             const symLessons = recentLessons.filter(l => String(l.symbol || '').includes(p.tradingsymbol));
+            const symShadowRows = db.prepare(`SELECT sim_net_pnl FROM signal_audit_log WHERE symbol = ? AND status != 'OPEN' AND source = 'LIVE_SCAN'`).all(p.tradingsymbol);
+            const symShadowStats = symShadowRows.length > 0 ? {
+              graded: symShadowRows.length,
+              winRate: Math.round((symShadowRows.filter(r => Number(r.sim_net_pnl || 0) > 0).length / symShadowRows.length) * 100),
+              netPnlRs: symShadowRows.reduce((s, r) => s + Number(r.sim_net_pnl || 0), 0)
+            } : null;
             const cro = await claudeDesk.reviewCandidateWithClaude({
               db,
               apiKey: anthropicKey,
               candidate: cand,
               brainState,
               recentLessons: symLessons,
-              macroSummary: brainState?.macroAlignment
+              macroSummary: brainState?.macroAlignment,
+              shadowStats: symShadowStats
             });
             claudeVerdictVal = cro.verdict || null;
             if (!autoPilotState.claudeReviews) autoPilotState.claudeReviews = [];

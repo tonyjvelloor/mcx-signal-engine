@@ -215,11 +215,16 @@ function evaluateAllWeatherState(db, {
  */
 function executeAllWeatherPaperCycle(db, {
   capital = 15000,
-  liveQuotes = {}
+  liveQuotes = {},
+  claudeTrapVetoes = null
 } = {}) {
   if (!db) return { ok: false, opened: [], closed: [], state: null };
   const state = evaluateAllWeatherState(db, { capital, liveQuotes });
   if (!state.ok) return { ok: false, opened: [], closed: [], state };
+
+  const vetoSet = claudeTrapVetoes instanceof Set
+    ? claudeTrapVetoes
+    : new Set(Array.isArray(claudeTrapVetoes) ? claudeTrapVetoes.map(s => String(s).toUpperCase()) : []);
 
   const opened = [];
   const closed = [];
@@ -231,6 +236,30 @@ function executeAllWeatherPaperCycle(db, {
   // 1. Check Exits on Open Washout CNC Positions & GOLDBEES Safe-Haven Position
   for (const t of openCnc) {
     const sym = String(t.symbol || '').toUpperCase();
+    if (sym === 'LIQUIDBEES' && String(t.exit_reason) === 'AUTO_PILOT_CNC_LIQUID') {
+      // Liquidate LIQUIDBEES only if new washouts or GOLDBEES entry needs capital
+      const needsCashForEquity = state.breadthState === 'RISK_ON' && (state.allocation.slots || []).some(w => !vetoSet.has(w.symbol));
+      const needsCashForGold = state.goldSafeHaven.bullish && !openCnc.some(x => String(x.symbol).toUpperCase() === 'GOLDBEES');
+      if (!needsCashForEquity && !needsCashForGold) continue;
+      const qty = Number(t.qty || 1);
+      const entry = Number(t.entry_price);
+      const heldDays = Math.max(0, (Date.now() - new Date(t.entry_time || t.created_at).getTime()) / 86400000);
+      // Model realistic ~6.5% p.a. LIQUIDBEES yield accrued over holding days (₹0 brokerage, ₹15.34 DP sell fee)
+      const accruedYield = +(entry * qty * (0.065 / 365) * heldDays).toFixed(2);
+      const exitPx = Number(liveQuotes?.LIQUIDBEES?.ltp || entry);
+      const grossPnl = (exitPx - entry) * qty + accruedYield;
+      const sttGst = 15.34;
+      const netPnl = +(grossPnl - sttGst).toFixed(2);
+      const status = netPnl >= 0 ? 'WIN' : 'LOSS';
+      db.prepare(`
+        UPDATE paper_trades
+        SET exit_price = ?, exit_time = ?, net_pnl = ?, brokerage = 0, stt_gst = ?, status = ?, exit_reason = 'AUTO_AW_LIQUID_DEPLOY'
+        WHERE id = ?
+      `).run(exitPx, new Date().toISOString(), netPnl, sttGst, status, t.id);
+      closed.push({ tradeId: t.id, symbol: 'LIQUIDBEES', exitPrice: exitPx, netPnl, status, exitReason: 'AUTO_AW_LIQUID_DEPLOY' });
+      continue;
+    }
+
     const rows = db.prepare(`SELECT date, close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 40`).all(sym).reverse();
     if (rows.length < 6) continue;
     const closes = rows.map(r => Number(r.close));
@@ -273,14 +302,17 @@ function executeAllWeatherPaperCycle(db, {
   const openSyms = new Set(allOpenRows.map(t => String(t.symbol).toUpperCase()));
   const hasGoldOpen = allOpenRows.some(t => String(t.symbol).toUpperCase().includes('GOLD'));
   const openWashoutCount = allOpenRows.filter(t => String(t.exit_reason) === 'AUTO_PILOT_CNC_WASHOUT').length;
+  // Core 75% CNC budget respects reconciled freeCash passed in (add proceeds from any LIQUIDBEES just released)
+  const releasedCash = closed.reduce((s, c) => s + (c.symbol === 'LIQUIDBEES' ? Number(capital || 0) * 0.5 : 0), 0);
   let remainingCash = Math.max(0, Number(capital || 0));
+  if (releasedCash > 0 && remainingCash < 1500) remainingCash = Math.max(remainingCash, releasedCash);
 
-  // 2. Open New Washout CNC Entries when RISK_ON (strictly within reconciled freeCash)
+  // 2. Open New Washout CNC Entries when RISK_ON (strictly within reconciled freeCash & Claude Trap Filter)
   let slotsLeft = Math.max(0, 3 - openWashoutCount);
   if (state.breadthState === 'RISK_ON' && slotsLeft > 0 && remainingCash >= 500) {
     for (const w of state.allocation.slots) {
       if (slotsLeft <= 0) break;
-      if (openSyms.has(w.symbol)) continue;
+      if (openSyms.has(w.symbol) || vetoSet.has(w.symbol)) continue;
       const entry = w.price;
       const maxAffordableQty = Math.floor(remainingCash / Math.max(1, entry));
       const qty = Math.min(w.estQtyPerSlot, maxAffordableQty);
@@ -311,7 +343,25 @@ function executeAllWeatherPaperCycle(db, {
         INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason)
         VALUES ('GOLDBEES', 'BUY', ?, ?, ?, ?, ?, 0, ?, 'OPEN', 'AUTO_PILOT_CNC_GOLD')
       `).run(qty, entry, new Date().toISOString(), sl, tgt, sttEst);
+      remainingCash = Math.max(0, remainingCash - entry * qty);
       opened.push({ tradeId: Number(info.lastInsertRowid), bucket: 'CNC_GOLD_SAFE_HAVEN', symbol: 'GOLDBEES', qty, entry, stopLoss: sl });
+      openSyms.add('GOLDBEES');
+    }
+  }
+
+  // 4. Park Remaining Idle Core CNC Cash (>= ₹2,000, leaving ₹3,750 Satellite MIS reserve) into LIQUIDBEES (~6.5% p.a.)
+  const liquidReserveForMis = 3750;
+  const deployableLiquidCash = Math.max(0, remainingCash - liquidReserveForMis);
+  if (!openSyms.has('LIQUIDBEES') && deployableLiquidCash >= 2000) {
+    const liqRow = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'LIQUIDBEES' ORDER BY date DESC LIMIT 1`).get();
+    const liqPx = Number(liveQuotes?.LIQUIDBEES?.ltp || liqRow?.close || 1000);
+    const liqQty = Math.floor(deployableLiquidCash / Math.max(1, liqPx));
+    if (liqQty >= 1) {
+      const info = db.prepare(`
+        INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason)
+        VALUES ('LIQUIDBEES', 'BUY', ?, ?, ?, ?, ?, 0, 0, 'OPEN', 'AUTO_PILOT_CNC_LIQUID')
+      `).run(liqQty, liqPx, new Date().toISOString(), +(liqPx * 0.99).toFixed(2), +(liqPx * 1.065).toFixed(2));
+      opened.push({ tradeId: Number(info.lastInsertRowid), bucket: 'CNC_LIQUID_YIELD', symbol: 'LIQUIDBEES', qty: liqQty, entry: liqPx });
     }
   }
 
@@ -399,7 +449,7 @@ function runAllWeatherBacktest(db, { saveToFile = true } = {}) {
         const slot = eqVal / 3;
         if (cash < slot && goldShares > 0) {
           const sellSh = Math.min(goldShares, Math.ceil((slot - cash) / (goldNext.open * (1 - FEE))));
-          cash += sellSh * goldNext.open * (1 - FEE); goldShares -= sellSh;
+          cash += Math.max(0, sellSh * goldNext.open * (1 - FEE) - 15.34); goldShares -= sellSh;
         }
         const sh = Math.floor(Math.min(cash, slot) / (c.nx * (1 + FEE)));
         if (sh >= 1) { const cost = sh * c.nx * (1 + FEE); cash -= cost; openPos.push({ sym: c.sym, shares: sh, entryPx: c.nx, entryDi: di + 1, cost }); }
@@ -412,7 +462,7 @@ function runAllWeatherBacktest(db, { saveToFile = true } = {}) {
       const bSh = Math.floor(Math.min(cash, targetGold - curGold) / (goldNext.open * (1 + FEE)));
       if (bSh >= 1) { cash -= bSh * goldNext.open * (1 + FEE); goldShares += bSh; }
     } else if (!goldBull && goldShares > 0) {
-      cash += goldShares * goldNext.open * (1 - FEE); goldShares = 0;
+      cash += Math.max(0, goldShares * goldNext.open * (1 - FEE) - 15.34); goldShares = 0;
     }
     cash *= 1.00025;
     const eod = cash + goldShares * goldNext.close + openPos.reduce((a, p) => a + p.shares * (dateIdx[p.sym][dNext] != null ? data[p.sym].rows[dateIdx[p.sym][dNext]].close : p.entryPx), 0);

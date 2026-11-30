@@ -1,19 +1,19 @@
 {
-  "updatedAt": "2026-11-24T18:21:58.702Z",
+  "updatedAt": "2026-11-30T07:04:36.748Z",
   "fromDate": "2025-03-11",
-  "toDate": "2026-11-23",
-  "tradingDays": 419,
+  "toDate": "2026-11-27",
+  "tradingDays": 422,
   "startingCapital": 15000,
-  "finalEquity": 19888,
-  "totalReturnPct": 32.6,
-  "maxDrawdownPct": 10.1,
-  "returnToDd": 3.22,
-  "equityTrades": 54,
+  "finalEquity": 18648,
+  "totalReturnPct": 24.3,
+  "maxDrawdownPct": 9.1,
+  "returnToDd": 2.67,
+  "equityTrades": 56,
   "equityWinRate": 61,
-  "niftyBenchmarkReturnPct": 14.9,
+  "niftyBenchmarkReturnPct": 15.9,
   "niftyBenchmarkMaxDdPct": 14.8,
   "yearly": {
-    "2025": 22.2,
-    "2026": 8.5
+    "2025": 15.6,
+    "2026": 7.6
   }
 }

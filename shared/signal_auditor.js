@@ -82,6 +82,8 @@ function classifyVetoCategory(vetoReason) {
   if (!r) return 'BLOCKED_OTHER';
   if (r.includes('claude')) return 'VETOED_CLAUDE_CRO';
   if (r.includes('debate')) return 'VETOED_DEBATE';
+  if (r.includes('sniper') || r.includes('conviction gate')) return 'BLOCKED_SNIPER_CONF_GATE';
+  if (r.includes('stale commodity')) return 'BLOCKED_STALE_FEED';
   if (r.includes('midday chop')) return 'BLOCKED_CHOP_SHIELD';
   if (r.includes('closing cutoff')) return 'BLOCKED_CLOSING_CUTOFF';
   if (r.includes('historical chart')) return 'BLOCKED_HISTORICAL_EDGE';

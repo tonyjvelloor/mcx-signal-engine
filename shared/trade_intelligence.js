@@ -13,6 +13,7 @@ const MCX_PROXY_MARGIN_EST = {
 function classifyBucketFromRow(row) {
   const r = String(row?.exit_reason || '').toUpperCase();
   const sym = String(row?.symbol || '').toUpperCase();
+  if (r.includes('CNC_LIQUID') || sym === 'LIQUIDBEES') return 'ALL_WEATHER_LIQUID';
   if (r.includes('CNC_WASHOUT')) return 'ALL_WEATHER_WASHOUT';
   if (r.includes('CNC_GOLD') || sym === 'GOLDBEES') return 'ALL_WEATHER_GOLD';
   if (r.includes('CNC_SWING')) return 'CNC_SWING';
@@ -81,7 +82,7 @@ function computePortfolioCapitalLedger(db, baseCapital = 15000) {
     const bucket = classifyBucketFromRow(t);
     const notional = Number(t.entry_price || 0) * Number(t.qty || 1);
 
-    if (bucket === 'CNC_SWING' || bucket === 'ALL_WEATHER_WASHOUT' || bucket === 'ALL_WEATHER_GOLD') {
+    if (bucket === 'CNC_SWING' || bucket === 'ALL_WEATHER_WASHOUT' || bucket === 'ALL_WEATHER_GOLD' || bucket === 'ALL_WEATHER_LIQUID') {
       lockedCncCash += notional;
     } else if (bucket === 'MCX_COMMODITY') {
       const baseSym = Object.keys(MCX_PROXY_MARGIN_EST).find(k => sym.includes(k));

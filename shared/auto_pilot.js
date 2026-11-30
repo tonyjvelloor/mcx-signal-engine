@@ -546,8 +546,11 @@ function evaluateStockForAutoPilot({
   const convictionBoost = (confidence >= 76 && isRegimeAligned && multiYearSwingEdge?.provenEdge) ? 1.30 : 1.0;
   const patAdj = tradeIntelligence.evaluatePatternAdjustment(patternMemory, { symbol: stock.symbol, side: action });
   confidence = clamp(Math.round(confidence + patAdj.confDelta), 0, 99);
-  const rawEffectiveBudget = Math.round(stance.effectiveRisk * compoundScale * (debate.sizeMultiplier || 1) * brainSizeMult * convictionBoost * patAdj.sizeMult);
-  const effectiveBudget = Math.max(50, Math.min(Math.round(capital * 0.02), rawEffectiveBudget));
+  const stratProbeMult = Number(brainState?.strategyAllocator?.byId?.MIS_INTRADAY?.sizeMultiplier ?? 1.0);
+  const rawEffectiveBudget = Math.round(stance.effectiveRisk * compoundScale * (debate.sizeMultiplier || 1) * brainSizeMult * convictionBoost * patAdj.sizeMult * (stratProbeMult > 0 ? stratProbeMult : 1));
+  // Hard single-trade risk ceiling strictly bounded at compounded base risk (₹150 on ₹15K) to eliminate -₹200+ blowouts
+  const hardSingleTradeCap = Math.max(50, Math.round((accountProfile.maxRiskPerTrade || 150) * compoundScale));
+  const effectiveBudget = Math.max(50, Math.min(hardSingleTradeCap, rawEffectiveBudget));
 
   const finalSide = action === 'SELL' ? 'SELL' : 'BUY';
   const finalLevels = signalEngine.computeStructuralLevels({
@@ -561,11 +564,11 @@ function evaluateStockForAutoPilot({
   });
 
   // Cap share quantity by both:
-  // (A) Net risk budget at SL (₹150 balanced / ₹90 recovery) via riskEngine.sizeTrade
-  // (B) 45% of ₹15,000 capital under 5x MIS leverage (= ₹6,750 max margin = ₹33,750 max notional per stock)
+  // (A) Hard net risk budget at SL (<= ₹150 compounded) via riskEngine.sizeTrade with 1.50 Net R:R hurdle
+  // (B) 25% Satellite MIS Reserve (₹3,750 max margin @ 5x = ₹18,750 max notional -> keeps 75% core capital free for ₹0-brok CNC & slashes MIS fee drag!)
   const misLeverage = 5;
-  const maxMarginPerTrade = Math.round(capital * 0.45); // ₹6,750 on ₹15,000 capital
-  const maxNotionalPerTrade = maxMarginPerTrade * misLeverage; // ₹33,750 notional
+  const maxMarginPerTrade = Math.round(capital * 0.25); // ₹3,750 on ₹15,000 capital
+  const maxNotionalPerTrade = maxMarginPerTrade * misLeverage; // ₹18,750 notional
   const maxSharesByMargin = Math.max(1, Math.floor(maxNotionalPerTrade / Math.max(1, price)));
 
   const sized = riskEngine.sizeTrade({
@@ -576,7 +579,7 @@ function evaluateStockForAutoPilot({
     lotMultiplier: 1,
     segment: 'equity',
     maxLossTotal: effectiveBudget,
-    minNetRR: 1.20
+    minNetRR: 1.50
   });
 
   const rawQty = sized.ok ? Number(sized.qty ?? sized.lots ?? 1) : 0;
@@ -670,6 +673,8 @@ function evaluateStockForAutoPilot({
     vetoReason = `Corporate Action Shield: ${swingProfile.corporateActionEvent?.purpose || 'Ex-date'} on ${swingProfile.corporateActionEvent?.exDate}`;
   } else if (action === 'WAIT') {
     vetoReason = vetoReason || 'Conviction below 62% threshold';
+  } else if (!isCncSwingEligible && confidence < 78) {
+    vetoReason = `Sniper MIS Conviction Gate: ${Math.round(confidence)}% below 78% hurdle (proven 28% WR on 62–77% intraday signals)`;
   } else if (!histEdge.provenEdge) {
     vetoReason = `Historical Chart Veto (${histEdge.archetype}): Past setup win rate ${histEdge.winRate}% (PF ${histEdge.profitFactor}x over ${histEdge.samples} setups) below 50% / 1.15x threshold`;
   } else if (!isCncSwingEligible && sessionInfo.isMiddayChop && (histEdge.archetype !== 'MEAN_REVERTER' || histEdge.profitFactor < 1.60)) {
@@ -682,8 +687,8 @@ function evaluateStockForAutoPilot({
     vetoReason = `NSE MCP Flow Veto: Stock is up +${nseEdge.stockPct}% on official NSE tape`;
   } else if (debate.verdict === 'VETO') {
     vetoReason = `Bull/Bear Debate VETO: ${debate.rationale}`;
-  } else if (!isCncSwingEligible && (!sized.ok || finalQty < 1 || finalNetRR < 1.20)) {
-    vetoReason = `Risk/Fee Veto: ${sized.reason || 'Net R:R ' + finalNetRR + ' below 1.20 hurdle'}`;
+  } else if (!isCncSwingEligible && (!sized.ok || finalQty < 1 || finalNetRR < 1.50)) {
+    vetoReason = `Risk/Fee Veto: ${sized.reason || 'Net R:R ' + finalNetRR + ' below 1.50 Sniper MIS hurdle'}`;
   } else {
     qualifiesForAutoExec = true;
   }
@@ -1006,21 +1011,30 @@ function evaluateCommodityForAutoPilot({
     minNetRR: 1.35
   });
 
-  // Macro Blackout check
+  // Macro Blackout & Stale Commodity Feed Guard (eliminates stale GOLDPETAL shadow loop!)
   const blackout = macroEvents.checkMacroBlackout(asset.id, nowDate);
+  const lastRawTs = Number(timestamps[timestamps.length - 1] || 0);
+  const lastSec = lastRawTs > 1e14 ? Math.floor(lastRawTs / 1e9) : (lastRawTs > 1e11 ? Math.floor(lastRawTs / 1000) : lastRawTs);
+  const nowSec = Math.floor(nowDate.getTime() / 1000);
+  const isStaleFeed = lastSec > 0 && (nowSec - lastSec) > (6 * 3600);
+  const isEtfRoute = String(resolvedContract.tradingsymbol || '').endsWith('BEES');
 
   let vetoReason = gate.vetoReason || null;
   let qualifiesForAutoExec = false;
   const sizedQty = Number(sized.qty ?? sized.lots ?? 0);
 
-  if (action === 'WAIT') {
+  if (isStaleFeed) {
+    vetoReason = `Stale Commodity Feed: Last 5m bar is ${Math.round((nowSec - lastSec) / 3600)}h old`;
+  } else if (action === 'WAIT') {
     vetoReason = vetoReason || 'Signal conviction below 65% threshold';
+  } else if (confidence < 76) {
+    vetoReason = `Commodity Sniper Gate: ${Math.round(confidence)}% below 76% hurdle`;
   } else if (blackout && blackout.isBlackout) {
     vetoReason = `Macro Blackout: ${blackout.warningText}`;
   } else if (debate.verdict === 'VETO') {
     vetoReason = `Bull/Bear Debate VETO: ${debate.rationale}`;
-  } else if (!sized.ok || sizedQty < 1) {
-    vetoReason = `Risk Sizing Veto: ${sized.reason || 'Exceeds ₹' + effectiveBudget + ' budget'}`;
+  } else if (!sized.ok || sizedQty < 1 || Number(sized.netRR || 0) < 1.50) {
+    vetoReason = `Risk Sizing Veto: ${sized.reason || 'Net R:R below 1.50 or exceeds ₹' + effectiveBudget + ' budget'}`;
   } else {
     qualifiesForAutoExec = true;
   }
@@ -1029,7 +1043,7 @@ function evaluateCommodityForAutoPilot({
     assetType: 'COMMODITY',
     commodityId: asset.id,
     name: asset.name,
-    action,
+    action: isStaleFeed ? 'WAIT' : action,
     confidence,
     regime: gate.regime,
     sessionWindow: dualFeed.sessionWindow,
@@ -1045,7 +1059,8 @@ function evaluateCommodityForAutoPilot({
       tradingsymbol: resolvedContract.tradingsymbol,
       exchange: resolvedContract.exchange || primaryRoute.exchange || 'MCX',
       segment: primaryRoute.segment || 'commodity',
-      product: primaryRoute.product || 'NRML',
+      product: isEtfRoute ? 'CNC' : (primaryRoute.product || 'NRML'),
+      bucket: isEtfRoute ? 'CNC_SWING' : 'MCX_COMMODITY',
       side: action,
       qty: sized.ok ? sizedQty : 1,
       lotMultiplier: primaryRoute.multiplier || 1,

@@ -150,8 +150,15 @@ async function archiveCorporateActions(db, symbol, ticker) {
   }
 }
 
+function normalizeUnixSec(raw) {
+  let n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  while (n >= 1e11) n = Math.floor(n / 1000);
+  return Math.floor(n);
+}
+
 /**
- * Fetch and upsert 5-minute candles for a single symbol
+ * Fetch and upsert 5-minute candles for a single symbol (strictly canonical 10-digit Unix seconds)
  */
 async function archiveSymbol(db, symbol, ticker, interval = '5m', range = '60d') {
   console.log(`📡 Ingesting ${symbol} (${ticker}) [interval=${interval}, range=${range}]...`);
@@ -186,7 +193,8 @@ async function archiveSymbol(db, symbol, ticker, interval = '5m', range = '60d')
   let validCount = 0;
 
   for (let i = 0; i < minLen; i++) {
-    const ts = timestamps[i] * 1000;
+    const ts = normalizeUnixSec(timestamps[i]);
+    if (ts < 1500000000 || ts > 2100000000) continue;
     const cl = closes[i];
     const hi = highs[i];
     const lo = lows[i];
@@ -213,9 +221,9 @@ async function archiveSymbol(db, symbol, ticker, interval = '5m', range = '60d')
   }
   db.exec('COMMIT');
 
-  const totalInDb = db.prepare(`SELECT COUNT(*) as count, MIN(time) as minTime, MAX(time) as maxTime FROM candles WHERE symbol = ? AND interval = ?`).get(symbol, interval);
-  const minDate = new Date(totalInDb.minTime + (5.5 * 3600 * 1000)).toISOString().split('T')[0];
-  const maxDate = new Date(totalInDb.maxTime + (5.5 * 3600 * 1000)).toISOString().split('T')[0];
+  const totalInDb = db.prepare(`SELECT COUNT(*) as count, MIN(time) as minTime, MAX(time) as maxTime FROM candles WHERE symbol = ? AND interval = ? AND time > 0 AND time < 2100000000`).get(symbol, interval);
+  const minDate = totalInDb?.minTime ? new Date(totalInDb.minTime * 1000 + (5.5 * 3600 * 1000)).toISOString().split('T')[0] : 'N/A';
+  const maxDate = totalInDb?.maxTime ? new Date(totalInDb.maxTime * 1000 + (5.5 * 3600 * 1000)).toISOString().split('T')[0] : 'N/A';
 
   console.log(`   ✓ ${symbol.padEnd(10)}: Stored ${validCount} candles. Total in DB: ${totalInDb.count} bars (${minDate} to ${maxDate})`);
   return { symbol, validCount, total: totalInDb.count, minDate, maxDate };
@@ -226,7 +234,7 @@ async function archiveSymbol(db, symbol, ticker, interval = '5m', range = '60d')
  */
 function checkDataFreshness(db) {
   const lastCompletedDay = getLastCompletedTradingDay();
-  const maxTimeRow = db.prepare(`SELECT MAX(time) as maxTime, COUNT(*) as totalCandles FROM candles WHERE interval = '5m'`).get();
+  const maxTimeRow = db.prepare(`SELECT MAX(time) as maxTime, COUNT(*) as totalCandles FROM candles WHERE interval = '5m' AND time > 0 AND time < 2100000000`).get();
   
   if (!maxTimeRow || !maxTimeRow.maxTime) {
     return {
@@ -239,7 +247,8 @@ function checkDataFreshness(db) {
     };
   }
 
-  const latestDate = new Date(maxTimeRow.maxTime + (5.5 * 3600 * 1000)).toISOString().split('T')[0];
+  const maxSec = normalizeUnixSec(maxTimeRow.maxTime);
+  const latestDate = new Date(maxSec * 1000 + (5.5 * 3600 * 1000)).toISOString().split('T')[0];
   
   // Find all expected trading days in the last 60 calendar days up to lastCompletedDay
   const missingDays = [];
@@ -260,7 +269,7 @@ function checkDataFreshness(db) {
         SELECT COUNT(DISTINCT symbol) as symCount 
         FROM candles 
         WHERE interval = '5m' 
-          AND date(time/1000, 'unixepoch', '+330 minutes') = ?
+          AND date(time, 'unixepoch', '+330 minutes') = ?
       `).get(checkKt.dateStr);
 
       if (!countRow || countRow.symCount < Object.keys(UNIVERSE).length) {

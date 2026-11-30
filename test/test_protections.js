@@ -1056,5 +1056,62 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   const dna = tradeInt.analyzeTradeDNA(enriched, patMem);
   assert.strictEqual(dna.winnersCount, 3);
   assert.ok(dna.activeRules.some(r => r.includes('HDFCBANK_BUY')), 'Trade DNA must surface proven winner boost rule');
-  console.log('✓ Test 27 Passed: Unified Capital Ledger, CDSL DP Charges & Trade DNA Pattern Learning verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 27 Passed: Unified Capital Ledger, CDSL DP Charges & Trade DNA Pattern Learning verified.');
+
+  // =========================================================================
+  // Test 28: Winning-Side v3.1 Fixes — Candle Sanitizer, Local SQLite CNC Swing,
+  //          SHADOW_PAUSED Recovery Escape, LIQUIDBEES Park & 78% Sniper MIS Cap
+  // =========================================================================
+  const { sanitizeCandlesTable } = require('../scripts/sanitize_candles_db');
+  const nseMcp = require('../shared/nse_mcp_client');
+  const tbMod = require('../shared/trading_brain');
+
+  // 28a. Sanitize mixed sec + ms + corrupt 19-digit ns int64 timestamps without RangeError
+  const sanDb = new DatabaseSync(':memory:');
+  sanDb.exec(`CREATE TABLE candles (symbol TEXT, interval TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL, volume REAL, adj_close REAL, PRIMARY KEY(symbol, interval, time))`);
+  sanDb.exec(`
+    INSERT INTO candles VALUES ('GOLDM','5m',1795492200,100,101,99,100.5,10,100.5);
+    INSERT INTO candles VALUES ('GOLDM','5m',1795492500000,101,102,100,101.5,10,101.5);
+    INSERT INTO candles VALUES ('GOLDM','5m',1795492800000000000,102,103,101,102.5,10,102.5);
+  `);
+  const sanRes = sanitizeCandlesTable(sanDb);
+  assert.strictEqual(sanRes.ok, true);
+  assert.strictEqual(sanRes.after.total, 3, 'All 3 distinct 5m bars must be preserved as canonical unix seconds');
+  assert.strictEqual(sanRes.after.non_sec_rows, 0, 'Zero ms/ns rows may remain after sanitization');
+
+  // 28b. Local SQLite getSwingDailyProfile works offline in <2ms with swingOk=true
+  const swDb = new DatabaseSync(':memory:');
+  swDb.exec(`CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, date))`);
+  const insDaily = swDb.prepare(`INSERT INTO daily_candles VALUES (?,?,?,?,?,?,?)`);
+  for (let i = 0; i < 60; i++) {
+    const dt = new Date(Date.UTC(2026, 8, 1 + i)).toISOString().slice(0, 10);
+    const px = 1000 + i * 5;
+    insDaily.run('SHRIRAMFIN', dt, px - 2, px + 4, px - 4, px, i >= 57 ? 300000 : 100000);
+  }
+  const swProf = await nseMcp.getSwingDailyProfile('SHRIRAMFIN', 1310, swDb);
+  assert.strictEqual(swProf.ok, true, 'Local SQLite daily_candles must yield swingOk=true');
+  assert.strictEqual(swProf.source, 'SQLITE_DAILY');
+  assert.strictEqual(swProf.qualifiesForCncSwing, true, 'Uptrending champion above 20/50-DMA near 52W high must qualify for CNC Swing');
+
+  // 28c. SHADOW_PAUSED Anti-Deadlock Escape Hatch (cooldown PROBE after >=36h)
+  const dlDb = new DatabaseSync(':memory:');
+  dlDb.exec(`CREATE TABLE paper_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, qty REAL, entry_price REAL, entry_time TEXT, stop_loss REAL, target REAL, exit_price REAL, exit_time TEXT, brokerage REAL, stt_gst REAL, net_pnl REAL, status TEXT, exit_reason TEXT, created_at TEXT)`);
+  const oldIso = new Date(Date.now() - 48 * 3600000).toISOString();
+  for (let k = 0; k < 4; k++) {
+    dlDb.prepare(`INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, exit_price, exit_time, brokerage, stt_gst, net_pnl, status, exit_reason, created_at) VALUES ('ITC','BUY',10,300,?,295,310,295,?,20,5,-70,'LOSS','AUTO_SL',?)`).run(oldIso, oldIso, oldIso);
+  }
+  const dlBandit = tbMod.evaluateStrategyBandit(dlDb, { regime: { regime: 'BULL_TREND' } });
+  assert.strictEqual(dlBandit.byId.MIS_INTRADAY.status, 'PROBE', 'Decaying strategy after >=36h pause must recover to PROBE (50% size) instead of deadlocking forever');
+  assert.strictEqual(dlBandit.byId.MIS_INTRADAY.sizeMultiplier, 0.50);
+
+  // 28d. Claude CNC Trap Screener fallback + error telemetry fields in getAiBudgetStatus
+  const bStat = claudeDesk.getAiBudgetStatus(aiDb);
+  assert.ok('lastErrorMessage' in bStat && 'cooldownEndsAt' in bStat, 'AI budget status must expose error telemetry fields');
+  const trapRes = await claudeDesk.screenCncCandidatesWithClaude({
+    db: aiDb, apiKey: '', candidates: [{ symbol: 'SHRIRAMFIN', price: 1300, rsi2: 3.1 }]
+  });
+  assert.strictEqual(trapRes.ok, true);
+  assert.strictEqual(trapRes.decisions.SHRIRAMFIN.verdict, 'BUY_PANIC_DIP');
+
+  console.log('✓ Test 28 Passed: Winning-Side v3.1 (Candle Sanitizer, Local SQLite CNC Swing, Anti-Deadlock Probe & Claude CNC Trap Screener) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

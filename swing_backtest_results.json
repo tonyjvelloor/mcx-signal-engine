@@ -1,12 +1,11 @@
 {
-  "updatedAt": "2026-11-24T18:21:58.792Z",
+  "updatedAt": "2026-11-30T07:04:36.636Z",
   "methodology": "Official NSE Bhavcopy Multi-Year Daily (Split/Bonus Adjusted · Next-Day Open Fill · ₹0 Brokerage + 0.29% CNC Friction · ₹5,000 Slot)",
   "totalStocksTested": 71,
-  "provenChampionsCount": 11,
+  "provenChampionsCount": 10,
   "provenChampions": [
     "SHRIRAMFIN",
     "ETERNAL",
-    "ADANIPOWER",
     "CANBK",
     "HCLTECH",
     "BAJFINANCE",
@@ -16,8 +15,8 @@
     "ICICIBANK",
     "HINDALCO"
   ],
-  "avgChampionWinRate": 60,
-  "avgChampionPF": 1.9,
+  "avgChampionWinRate": 62,
+  "avgChampionPF": 1.89,
   "stocks": [
     {
       "symbol": "BOSCHLTD",
@@ -113,19 +112,19 @@
     },
     {
       "symbol": "HEROMOTOCO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 5535,
+      "toDate": "2026-11-27",
+      "lastClose": 5701,
       "slotEligible": false,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
       "trades": 9,
       "winRate": 78,
-      "profitFactor": 3.82,
-      "avgReturnPct": 2.71,
-      "totalReturnPct": 25.71,
-      "expectancyRs": 132.75,
+      "profitFactor": 4.16,
+      "avgReturnPct": 3.04,
+      "totalReturnPct": 29.5,
+      "expectancyRs": 151.19,
       "maxDrawdownPct": 4.39,
       "yearly": {
         "2024": {
@@ -141,28 +140,28 @@
         "2026": {
           "trades": 3,
           "wins": 3,
-          "netRetPct": 8.07
+          "netRetPct": 11.08
         }
       },
       "pullback": {
         "trades": 11,
         "winRate": 45,
-        "profitFactor": 1.36,
-        "totalReturnPct": 6.55
+        "profitFactor": 1.5,
+        "totalReturnPct": 9.75
       },
       "breakout": {
         "trades": 9,
         "winRate": 78,
-        "profitFactor": 3.82,
-        "totalReturnPct": 25.71
+        "profitFactor": 4.16,
+        "totalReturnPct": 29.5
       }
     },
     {
       "symbol": "BAJAJ-AUTO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 10643,
+      "toDate": "2026-11-27",
+      "lastClose": 10485,
       "slotEligible": false,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -191,10 +190,10 @@
         }
       },
       "pullback": {
-        "trades": 17,
-        "winRate": 53,
-        "profitFactor": 1.22,
-        "totalReturnPct": 5.08
+        "trades": 18,
+        "winRate": 50,
+        "profitFactor": 1.12,
+        "totalReturnPct": 2.08
       },
       "breakout": {
         "trades": 9,
@@ -205,10 +204,10 @@
     },
     {
       "symbol": "SHRIRAMFIN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 995.9,
+      "toDate": "2026-11-27",
+      "lastClose": 923.5,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -251,10 +250,10 @@
     },
     {
       "symbol": "ETERNAL",
-      "tradingDays": 400,
+      "tradingDays": 403,
       "fromDate": "2025-04-09",
-      "toDate": "2026-11-23",
-      "lastClose": 362.1,
+      "toDate": "2026-11-27",
+      "lastClose": 363,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -291,61 +290,20 @@
       }
     },
     {
-      "symbol": "ADANIPOWER",
-      "tradingDays": 624,
-      "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 207.9,
-      "slotEligible": true,
-      "bestArchetype": "SWING_BREAKOUT",
-      "provenEdge": true,
-      "trades": 8,
-      "winRate": 50,
-      "profitFactor": 2.07,
-      "avgReturnPct": 3.32,
-      "totalReturnPct": 24.57,
-      "expectancyRs": 161.46,
-      "maxDrawdownPct": 10.26,
-      "yearly": {
-        "2025": {
-          "trades": 4,
-          "wins": 2,
-          "netRetPct": 5.71
-        },
-        "2026": {
-          "trades": 4,
-          "wins": 2,
-          "netRetPct": 20.86
-        }
-      },
-      "pullback": {
-        "trades": 12,
-        "winRate": 50,
-        "profitFactor": 0.72,
-        "totalReturnPct": -14.08
-      },
-      "breakout": {
-        "trades": 8,
-        "winRate": 50,
-        "profitFactor": 2.07,
-        "totalReturnPct": 24.57
-      }
-    },
-    {
       "symbol": "CANBK",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 133.75,
+      "toDate": "2026-11-27",
+      "lastClose": 131.11,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
       "trades": 8,
-      "winRate": 50,
-      "profitFactor": 1.94,
-      "avgReturnPct": 1.66,
-      "totalReturnPct": 12.47,
-      "expectancyRs": 81.09,
+      "winRate": 63,
+      "profitFactor": 2.01,
+      "avgReturnPct": 1.73,
+      "totalReturnPct": 13.08,
+      "expectancyRs": 84.42,
       "maxDrawdownPct": 9.55,
       "yearly": {
         "2025": {
@@ -355,8 +313,8 @@
         },
         "2026": {
           "trades": 2,
-          "wins": 0,
-          "netRetPct": -4.36
+          "wins": 1,
+          "netRetPct": -3.82
         }
       },
       "pullback": {
@@ -367,17 +325,17 @@
       },
       "breakout": {
         "trades": 8,
-        "winRate": 50,
-        "profitFactor": 1.94,
-        "totalReturnPct": 12.47
+        "winRate": 63,
+        "profitFactor": 2.01,
+        "totalReturnPct": 13.08
       }
     },
     {
       "symbol": "HCLTECH",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1364.3,
+      "toDate": "2026-11-27",
+      "lastClose": 1424.1,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -420,19 +378,19 @@
     },
     {
       "symbol": "MARUTI",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 14010,
+      "toDate": "2026-11-27",
+      "lastClose": 13765,
       "slotEligible": false,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
       "trades": 11,
       "winRate": 55,
-      "profitFactor": 1.89,
-      "avgReturnPct": 1.51,
-      "totalReturnPct": 16.16,
-      "expectancyRs": 192.77,
+      "profitFactor": 1.79,
+      "avgReturnPct": 1.35,
+      "totalReturnPct": 14.13,
+      "expectancyRs": 170.49,
       "maxDrawdownPct": 9.21,
       "yearly": {
         "2024": {
@@ -448,7 +406,7 @@
         "2026": {
           "trades": 3,
           "wins": 1,
-          "netRetPct": -6.55
+          "netRetPct": -8.35
         }
       },
       "pullback": {
@@ -460,16 +418,16 @@
       "breakout": {
         "trades": 11,
         "winRate": 55,
-        "profitFactor": 1.89,
-        "totalReturnPct": 16.16
+        "profitFactor": 1.79,
+        "totalReturnPct": 14.13
       }
     },
     {
       "symbol": "BAJFINANCE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1095.5,
+      "toDate": "2026-11-27",
+      "lastClose": 1080,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -512,10 +470,10 @@
     },
     {
       "symbol": "BAJAJFINSV",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1880.1,
+      "toDate": "2026-11-27",
+      "lastClose": 1849,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -550,18 +508,18 @@
         "totalReturnPct": 16.66
       },
       "breakout": {
-        "trades": 9,
-        "winRate": 44,
-        "profitFactor": 0.89,
-        "totalReturnPct": -3.85
+        "trades": 10,
+        "winRate": 40,
+        "profitFactor": 0.75,
+        "totalReturnPct": -7.78
       }
     },
     {
       "symbol": "KOTAKBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 502.85,
+      "toDate": "2026-11-27",
+      "lastClose": 500,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -604,10 +562,10 @@
     },
     {
       "symbol": "SBILIFE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1804.9,
+      "toDate": "2026-11-27",
+      "lastClose": 1856,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -650,10 +608,10 @@
     },
     {
       "symbol": "ICICIBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1585.5,
+      "toDate": "2026-11-27",
+      "lastClose": 1593.4,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -690,16 +648,16 @@
       "breakout": {
         "trades": 11,
         "winRate": 45,
-        "profitFactor": 0.85,
-        "totalReturnPct": -3.86
+        "profitFactor": 0.87,
+        "totalReturnPct": -3.37
       }
     },
     {
       "symbol": "HINDALCO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 900.45,
+      "toDate": "2026-11-27",
+      "lastClose": 923,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -742,10 +700,10 @@
     },
     {
       "symbol": "APOLLOHOSP",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 9257,
+      "toDate": "2026-11-27",
+      "lastClose": 9128,
       "slotEligible": false,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -780,27 +738,27 @@
         "totalReturnPct": 10.05
       },
       "breakout": {
-        "trades": 10,
-        "winRate": 30,
-        "profitFactor": 0.24,
-        "totalReturnPct": -16.82
+        "trades": 11,
+        "winRate": 27,
+        "profitFactor": 0.22,
+        "totalReturnPct": -18.43
       }
     },
     {
       "symbol": "TRENT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 3208,
+      "toDate": "2026-11-27",
+      "lastClose": 3273,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
       "trades": 5,
       "winRate": 80,
-      "profitFactor": 3.3,
-      "avgReturnPct": 3.85,
-      "totalReturnPct": 18.89,
-      "expectancyRs": 152.37,
+      "profitFactor": 3.55,
+      "avgReturnPct": 4.28,
+      "totalReturnPct": 21.3,
+      "expectancyRs": 165.37,
       "maxDrawdownPct": 8.37,
       "yearly": {
         "2024": {
@@ -816,7 +774,7 @@
         "2026": {
           "trades": 1,
           "wins": 1,
-          "netRetPct": 5.43
+          "netRetPct": 7.57
         }
       },
       "pullback": {
@@ -828,44 +786,85 @@
       "breakout": {
         "trades": 5,
         "winRate": 80,
-        "profitFactor": 3.3,
-        "totalReturnPct": 18.89
+        "profitFactor": 3.55,
+        "totalReturnPct": 21.3
       }
     },
     {
       "symbol": "DRREDDY",
-      "tradingDays": 184,
+      "tradingDays": 187,
       "fromDate": "2026-02-23",
-      "toDate": "2026-11-23",
-      "lastClose": 1380.1,
+      "toDate": "2026-11-27",
+      "lastClose": 1381.7,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
-      "trades": 3,
-      "winRate": 67,
-      "profitFactor": 2.86,
-      "avgReturnPct": 3.41,
-      "totalReturnPct": 9.92,
-      "expectancyRs": 159.39,
+      "trades": 4,
+      "winRate": 50,
+      "profitFactor": 2.33,
+      "avgReturnPct": 2.24,
+      "totalReturnPct": 8.56,
+      "expectancyRs": 106.53,
       "maxDrawdownPct": 5.5,
       "yearly": {
         "2026": {
-          "trades": 3,
+          "trades": 4,
           "wins": 2,
-          "netRetPct": 10.22
+          "netRetPct": 8.98
         }
       },
       "pullback": {
-        "trades": 3,
-        "winRate": 67,
-        "profitFactor": 2.86,
-        "totalReturnPct": 9.92
+        "trades": 4,
+        "winRate": 50,
+        "profitFactor": 2.33,
+        "totalReturnPct": 8.56
       },
       "breakout": {
         "trades": 3,
         "winRate": 33,
-        "profitFactor": 0.61,
-        "totalReturnPct": -3.47
+        "profitFactor": 0.63,
+        "totalReturnPct": -3.36
+      }
+    },
+    {
+      "symbol": "ADANIPOWER",
+      "tradingDays": 627,
+      "fromDate": "2024-05-15",
+      "toDate": "2026-11-27",
+      "lastClose": 205.25,
+      "slotEligible": true,
+      "bestArchetype": "SWING_BREAKOUT",
+      "provenEdge": false,
+      "trades": 9,
+      "winRate": 44,
+      "profitFactor": 1.75,
+      "avgReturnPct": 2.45,
+      "totalReturnPct": 18.94,
+      "expectancyRs": 118.81,
+      "maxDrawdownPct": 11.59,
+      "yearly": {
+        "2025": {
+          "trades": 4,
+          "wins": 2,
+          "netRetPct": 5.71
+        },
+        "2026": {
+          "trades": 5,
+          "wins": 2,
+          "netRetPct": 16.34
+        }
+      },
+      "pullback": {
+        "trades": 12,
+        "winRate": 50,
+        "profitFactor": 0.72,
+        "totalReturnPct": -14.08
+      },
+      "breakout": {
+        "trades": 9,
+        "winRate": 44,
+        "profitFactor": 1.75,
+        "totalReturnPct": 18.94
       }
     },
     {
@@ -916,10 +915,10 @@
     },
     {
       "symbol": "RELIANCE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1351,
+      "toDate": "2026-11-27",
+      "lastClose": 1382.6,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -962,10 +961,10 @@
     },
     {
       "symbol": "AXISBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1388.6,
+      "toDate": "2026-11-27",
+      "lastClose": 1380.1,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1003,10 +1002,10 @@
     },
     {
       "symbol": "GOLDBEES",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 103.05,
+      "toDate": "2026-11-27",
+      "lastClose": 103.78,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -1095,10 +1094,10 @@
     },
     {
       "symbol": "EICHERMOT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 8172.5,
+      "toDate": "2026-11-27",
+      "lastClose": 8003.5,
       "slotEligible": false,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1134,9 +1133,9 @@
       },
       "breakout": {
         "trades": 12,
-        "winRate": 50,
-        "profitFactor": 0.36,
-        "totalReturnPct": -15.44
+        "winRate": 42,
+        "profitFactor": 0.28,
+        "totalReturnPct": -17.2
       }
     },
     {
@@ -1187,10 +1186,10 @@
     },
     {
       "symbol": "TITAN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 4680,
+      "toDate": "2026-11-27",
+      "lastClose": 4675.3,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -1222,7 +1221,7 @@
         "trades": 17,
         "winRate": 53,
         "profitFactor": 0.98,
-        "totalReturnPct": -2.45
+        "totalReturnPct": -2.54
       },
       "breakout": {
         "trades": 8,
@@ -1325,10 +1324,10 @@
     },
     {
       "symbol": "HDFCLIFE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 574.95,
+      "toDate": "2026-11-27",
+      "lastClose": 588.45,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1371,10 +1370,10 @@
     },
     {
       "symbol": "SBIN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1132.65,
+      "toDate": "2026-11-27",
+      "lastClose": 1123.9,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1417,10 +1416,10 @@
     },
     {
       "symbol": "LT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 4099.9,
+      "toDate": "2026-11-27",
+      "lastClose": 4108.5,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1463,10 +1462,10 @@
     },
     {
       "symbol": "INDUSINDBK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 963,
+      "toDate": "2026-11-27",
+      "lastClose": 958.4,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1509,10 +1508,10 @@
     },
     {
       "symbol": "ONGC",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 222.85,
+      "toDate": "2026-11-27",
+      "lastClose": 224.31,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1554,57 +1553,57 @@
       }
     },
     {
-      "symbol": "ADANIPORTS",
-      "tradingDays": 625,
+      "symbol": "HINDUNILVR",
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1919,
+      "toDate": "2026-11-27",
+      "lastClose": 2117.2,
       "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
+      "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
-      "trades": 14,
-      "winRate": 50,
-      "profitFactor": 0.97,
-      "avgReturnPct": -0.08,
-      "totalReturnPct": -3.67,
-      "expectancyRs": -2.37,
-      "maxDrawdownPct": 20.47,
+      "trades": 5,
+      "winRate": 60,
+      "profitFactor": 0.96,
+      "avgReturnPct": -0.06,
+      "totalReturnPct": -0.55,
+      "expectancyRs": -12,
+      "maxDrawdownPct": 7.4,
       "yearly": {
         "2024": {
-          "trades": 1,
-          "wins": 0,
-          "netRetPct": -6.23
+          "trades": 2,
+          "wins": 1,
+          "netRetPct": -2.43
         },
         "2025": {
-          "trades": 6,
-          "wins": 4,
-          "netRetPct": 12.62
+          "trades": 2,
+          "wins": 1,
+          "netRetPct": -0.6
         },
         "2026": {
-          "trades": 7,
-          "wins": 3,
-          "netRetPct": -7.48
+          "trades": 1,
+          "wins": 1,
+          "netRetPct": 2.71
         }
       },
       "pullback": {
-        "trades": 14,
+        "trades": 12,
         "winRate": 50,
-        "profitFactor": 0.97,
-        "totalReturnPct": -3.67
+        "profitFactor": 0.63,
+        "totalReturnPct": -10.29
       },
       "breakout": {
-        "trades": 8,
-        "winRate": 25,
-        "profitFactor": 0.41,
-        "totalReturnPct": -16.2
+        "trades": 5,
+        "winRate": 60,
+        "profitFactor": 0.96,
+        "totalReturnPct": -0.55
       }
     },
     {
       "symbol": "NIFTYBEES",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 289.43,
+      "toDate": "2026-11-27",
+      "lastClose": 292,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1641,25 +1640,71 @@
       "breakout": {
         "trades": 5,
         "winRate": 20,
-        "profitFactor": 0.16,
-        "totalReturnPct": -6.72
+        "profitFactor": 0.27,
+        "totalReturnPct": -5.9
+      }
+    },
+    {
+      "symbol": "ADANIPORTS",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 1880,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 14,
+      "winRate": 43,
+      "profitFactor": 0.91,
+      "avgReturnPct": -0.22,
+      "totalReturnPct": -5.64,
+      "expectancyRs": -7.95,
+      "maxDrawdownPct": 20.47,
+      "yearly": {
+        "2024": {
+          "trades": 1,
+          "wins": 0,
+          "netRetPct": -6.23
+        },
+        "2025": {
+          "trades": 6,
+          "wins": 4,
+          "netRetPct": 12.62
+        },
+        "2026": {
+          "trades": 7,
+          "wins": 2,
+          "netRetPct": -9.52
+        }
+      },
+      "pullback": {
+        "trades": 14,
+        "winRate": 43,
+        "profitFactor": 0.91,
+        "totalReturnPct": -5.64
+      },
+      "breakout": {
+        "trades": 8,
+        "winRate": 25,
+        "profitFactor": 0.41,
+        "totalReturnPct": -16.2
       }
     },
     {
       "symbol": "JIOFIN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 219.7,
+      "toDate": "2026-11-27",
+      "lastClose": 222.6,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
-      "trades": 13,
-      "winRate": 31,
-      "profitFactor": 0.91,
-      "avgReturnPct": -0.26,
-      "totalReturnPct": -5.83,
-      "expectancyRs": -13.26,
+      "trades": 14,
+      "winRate": 29,
+      "profitFactor": 0.88,
+      "avgReturnPct": -0.32,
+      "totalReturnPct": -6.8,
+      "expectancyRs": -15.93,
       "maxDrawdownPct": 18.65,
       "yearly": {
         "2024": {
@@ -1673,16 +1718,16 @@
           "netRetPct": 10.56
         },
         "2026": {
-          "trades": 5,
+          "trades": 6,
           "wins": 2,
-          "netRetPct": -3.5
+          "netRetPct": -4.53
         }
       },
       "pullback": {
-        "trades": 13,
-        "winRate": 31,
-        "profitFactor": 0.91,
-        "totalReturnPct": -5.83
+        "trades": 14,
+        "winRate": 29,
+        "profitFactor": 0.88,
+        "totalReturnPct": -6.8
       },
       "breakout": {
         "trades": 2,
@@ -1693,10 +1738,10 @@
     },
     {
       "symbol": "BEL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 395.8,
+      "toDate": "2026-11-27",
+      "lastClose": 411.45,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1739,10 +1784,10 @@
     },
     {
       "symbol": "NESTLEIND",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1305.9,
+      "toDate": "2026-11-27",
+      "lastClose": 1317,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1781,6 +1826,93 @@
         "winRate": 38,
         "profitFactor": 0.55,
         "totalReturnPct": -10.03
+      }
+    },
+    {
+      "symbol": "ITC",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 304.7,
+      "slotEligible": true,
+      "bestArchetype": "SWING_BREAKOUT",
+      "provenEdge": false,
+      "trades": 6,
+      "winRate": 50,
+      "profitFactor": 0.77,
+      "avgReturnPct": -0.48,
+      "totalReturnPct": -3.52,
+      "expectancyRs": -22.33,
+      "maxDrawdownPct": 12.07,
+      "yearly": {
+        "2024": {
+          "trades": 1,
+          "wins": 0,
+          "netRetPct": -0.58
+        },
+        "2025": {
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -11.83
+        },
+        "2026": {
+          "trades": 2,
+          "wins": 2,
+          "netRetPct": 9.55
+        }
+      },
+      "pullback": {
+        "trades": 8,
+        "winRate": 25,
+        "profitFactor": 0.25,
+        "totalReturnPct": -15.72
+      },
+      "breakout": {
+        "trades": 6,
+        "winRate": 50,
+        "profitFactor": 0.77,
+        "totalReturnPct": -3.52
+      }
+    },
+    {
+      "symbol": "CIPLA",
+      "tradingDays": 379,
+      "fromDate": "2025-05-19",
+      "toDate": "2026-11-27",
+      "lastClose": 1439.9,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 8,
+      "winRate": 50,
+      "profitFactor": 0.76,
+      "avgReturnPct": -0.44,
+      "totalReturnPct": -3.91,
+      "expectancyRs": -24.48,
+      "maxDrawdownPct": 9.29,
+      "yearly": {
+        "2025": {
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -5.17
+        },
+        "2026": {
+          "trades": 5,
+          "wins": 3,
+          "netRetPct": 1.67
+        }
+      },
+      "pullback": {
+        "trades": 8,
+        "winRate": 50,
+        "profitFactor": 0.76,
+        "totalReturnPct": -3.91
+      },
+      "breakout": {
+        "trades": 4,
+        "winRate": 0,
+        "profitFactor": 0,
+        "totalReturnPct": -14.9
       }
     },
     {
@@ -1876,57 +2008,11 @@
       }
     },
     {
-      "symbol": "ITC",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 301,
-      "slotEligible": true,
-      "bestArchetype": "SWING_BREAKOUT",
-      "provenEdge": false,
-      "trades": 6,
-      "winRate": 50,
-      "profitFactor": 0.67,
-      "avgReturnPct": -0.68,
-      "totalReturnPct": -4.69,
-      "expectancyRs": -32.19,
-      "maxDrawdownPct": 12.07,
-      "yearly": {
-        "2024": {
-          "trades": 1,
-          "wins": 0,
-          "netRetPct": -0.58
-        },
-        "2025": {
-          "trades": 3,
-          "wins": 1,
-          "netRetPct": -11.83
-        },
-        "2026": {
-          "trades": 2,
-          "wins": 2,
-          "netRetPct": 8.32
-        }
-      },
-      "pullback": {
-        "trades": 8,
-        "winRate": 25,
-        "profitFactor": 0.25,
-        "totalReturnPct": -15.72
-      },
-      "breakout": {
-        "trades": 6,
-        "winRate": 50,
-        "profitFactor": 0.67,
-        "totalReturnPct": -4.69
-      }
-    },
-    {
       "symbol": "TATASTEEL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 163,
+      "toDate": "2026-11-27",
+      "lastClose": 163.94,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -1968,11 +2054,57 @@
       }
     },
     {
-      "symbol": "BHARTIARTL",
-      "tradingDays": 625,
+      "symbol": "TECHM",
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2128.5,
+      "toDate": "2026-11-27",
+      "lastClose": 1813.9,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 15,
+      "winRate": 47,
+      "profitFactor": 0.66,
+      "avgReturnPct": -0.97,
+      "totalReturnPct": -15.31,
+      "expectancyRs": -40.07,
+      "maxDrawdownPct": 26.35,
+      "yearly": {
+        "2024": {
+          "trades": 5,
+          "wins": 3,
+          "netRetPct": 5.47
+        },
+        "2025": {
+          "trades": 2,
+          "wins": 1,
+          "netRetPct": -1.11
+        },
+        "2026": {
+          "trades": 8,
+          "wins": 3,
+          "netRetPct": -18.86
+        }
+      },
+      "pullback": {
+        "trades": 15,
+        "winRate": 47,
+        "profitFactor": 0.66,
+        "totalReturnPct": -15.31
+      },
+      "breakout": {
+        "trades": 9,
+        "winRate": 56,
+        "profitFactor": 0.53,
+        "totalReturnPct": -10.03
+      }
+    },
+    {
+      "symbol": "BHARTIARTL",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 2067.9,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2009,54 +2141,8 @@
       "breakout": {
         "trades": 10,
         "winRate": 50,
-        "profitFactor": 0.6,
-        "totalReturnPct": -9.36
-      }
-    },
-    {
-      "symbol": "TECHM",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1777.5,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 14,
-      "winRate": 43,
-      "profitFactor": 0.65,
-      "avgReturnPct": -1.07,
-      "totalReturnPct": -15.7,
-      "expectancyRs": -44.13,
-      "maxDrawdownPct": 26.35,
-      "yearly": {
-        "2024": {
-          "trades": 5,
-          "wins": 3,
-          "netRetPct": 5.47
-        },
-        "2025": {
-          "trades": 2,
-          "wins": 1,
-          "netRetPct": -1.11
-        },
-        "2026": {
-          "trades": 7,
-          "wins": 2,
-          "netRetPct": -19.33
-        }
-      },
-      "pullback": {
-        "trades": 14,
-        "winRate": 43,
-        "profitFactor": 0.65,
-        "totalReturnPct": -15.7
-      },
-      "breakout": {
-        "trades": 9,
-        "winRate": 56,
-        "profitFactor": 0.53,
-        "totalReturnPct": -10.03
+        "profitFactor": 0.46,
+        "totalReturnPct": -11.97
       }
     },
     {
@@ -2107,10 +2193,10 @@
     },
     {
       "symbol": "M&M",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 3487.4,
+      "toDate": "2026-11-27",
+      "lastClose": 3450,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2147,8 +2233,8 @@
       "breakout": {
         "trades": 10,
         "winRate": 30,
-        "profitFactor": 0.14,
-        "totalReturnPct": -22.65
+        "profitFactor": 0.13,
+        "totalReturnPct": -23.49
       }
     },
     {
@@ -2194,10 +2280,10 @@
     },
     {
       "symbol": "HDFCBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 817.8,
+      "toDate": "2026-11-27",
+      "lastClose": 857.25,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -2236,52 +2322,6 @@
         "winRate": 38,
         "profitFactor": 0.63,
         "totalReturnPct": -5.68
-      }
-    },
-    {
-      "symbol": "HINDUNILVR",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2019.1,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 12,
-      "winRate": 50,
-      "profitFactor": 0.63,
-      "avgReturnPct": -0.81,
-      "totalReturnPct": -10.29,
-      "expectancyRs": -44.76,
-      "maxDrawdownPct": 17.49,
-      "yearly": {
-        "2024": {
-          "trades": 2,
-          "wins": 2,
-          "netRetPct": 6.54
-        },
-        "2025": {
-          "trades": 5,
-          "wins": 3,
-          "netRetPct": 2.44
-        },
-        "2026": {
-          "trades": 5,
-          "wins": 1,
-          "netRetPct": -18.74
-        }
-      },
-      "pullback": {
-        "trades": 12,
-        "winRate": 50,
-        "profitFactor": 0.63,
-        "totalReturnPct": -10.29
-      },
-      "breakout": {
-        "trades": 5,
-        "winRate": 40,
-        "profitFactor": 0.47,
-        "totalReturnPct": -5.17
       }
     },
     {
@@ -2332,10 +2372,10 @@
     },
     {
       "symbol": "SUNPHARMA",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1860,
+      "toDate": "2026-11-27",
+      "lastClose": 1899.9,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2377,52 +2417,11 @@
       }
     },
     {
-      "symbol": "CIPLA",
-      "tradingDays": 376,
-      "fromDate": "2025-05-19",
-      "toDate": "2026-11-23",
-      "lastClose": 1399.9,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 8,
-      "winRate": 50,
-      "profitFactor": 0.56,
-      "avgReturnPct": -0.8,
-      "totalReturnPct": -6.59,
-      "expectancyRs": -39.48,
-      "maxDrawdownPct": 9.29,
-      "yearly": {
-        "2025": {
-          "trades": 3,
-          "wins": 1,
-          "netRetPct": -5.17
-        },
-        "2026": {
-          "trades": 5,
-          "wins": 3,
-          "netRetPct": -1.21
-        }
-      },
-      "pullback": {
-        "trades": 8,
-        "winRate": 50,
-        "profitFactor": 0.56,
-        "totalReturnPct": -6.59
-      },
-      "breakout": {
-        "trades": 4,
-        "winRate": 0,
-        "profitFactor": 0,
-        "totalReturnPct": -14.9
-      }
-    },
-    {
       "symbol": "JSWSTEEL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1311.9,
+      "toDate": "2026-11-27",
+      "lastClose": 1321.2,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2465,10 +2464,10 @@
     },
     {
       "symbol": "WIPRO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 187.29,
+      "toDate": "2026-11-27",
+      "lastClose": 192.1,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2511,10 +2510,10 @@
     },
     {
       "symbol": "NTPC",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 315.45,
+      "toDate": "2026-11-27",
+      "lastClose": 319.75,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -2603,10 +2602,10 @@
     },
     {
       "symbol": "TATACONSUM",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1133,
+      "toDate": "2026-11-27",
+      "lastClose": 1155,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2641,18 +2640,64 @@
         "totalReturnPct": -14.65
       },
       "breakout": {
+        "trades": 8,
+        "winRate": 13,
+        "profitFactor": 0.09,
+        "totalReturnPct": -24.99
+      }
+    },
+    {
+      "symbol": "GRASIM",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 3124.2,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 17,
+      "winRate": 41,
+      "profitFactor": 0.35,
+      "avgReturnPct": -1.31,
+      "totalReturnPct": -20.56,
+      "expectancyRs": -36.9,
+      "maxDrawdownPct": 22.25,
+      "yearly": {
+        "2024": {
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -7.67
+        },
+        "2025": {
+          "trades": 5,
+          "wins": 2,
+          "netRetPct": -6.86
+        },
+        "2026": {
+          "trades": 9,
+          "wins": 4,
+          "netRetPct": -7.66
+        }
+      },
+      "pullback": {
+        "trades": 17,
+        "winRate": 41,
+        "profitFactor": 0.35,
+        "totalReturnPct": -20.56
+      },
+      "breakout": {
         "trades": 7,
         "winRate": 14,
-        "profitFactor": 0.09,
-        "totalReturnPct": -23.2
+        "profitFactor": 0,
+        "totalReturnPct": -19.97
       }
     },
     {
       "symbol": "ADANIENT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2677.9,
+      "toDate": "2026-11-27",
+      "lastClose": 2640.4,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -2730,98 +2775,6 @@
       }
     },
     {
-      "symbol": "GRASIM",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 3075.2,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 17,
-      "winRate": 35,
-      "profitFactor": 0.32,
-      "avgReturnPct": -1.4,
-      "totalReturnPct": -21.8,
-      "expectancyRs": -39.79,
-      "maxDrawdownPct": 23.05,
-      "yearly": {
-        "2024": {
-          "trades": 3,
-          "wins": 1,
-          "netRetPct": -7.67
-        },
-        "2025": {
-          "trades": 5,
-          "wins": 2,
-          "netRetPct": -6.86
-        },
-        "2026": {
-          "trades": 9,
-          "wins": 3,
-          "netRetPct": -9.24
-        }
-      },
-      "pullback": {
-        "trades": 17,
-        "winRate": 35,
-        "profitFactor": 0.32,
-        "totalReturnPct": -21.8
-      },
-      "breakout": {
-        "trades": 7,
-        "winRate": 14,
-        "profitFactor": 0,
-        "totalReturnPct": -19.97
-      }
-    },
-    {
-      "symbol": "ULTRACEMCO",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 12650,
-      "slotEligible": false,
-      "bestArchetype": "SWING_BREAKOUT",
-      "provenEdge": false,
-      "trades": 8,
-      "winRate": 25,
-      "profitFactor": 0.29,
-      "avgReturnPct": -1.83,
-      "totalReturnPct": -14.06,
-      "expectancyRs": -227.77,
-      "maxDrawdownPct": 17.22,
-      "yearly": {
-        "2024": {
-          "trades": 1,
-          "wins": 0,
-          "netRetPct": -4.57
-        },
-        "2025": {
-          "trades": 2,
-          "wins": 0,
-          "netRetPct": -4.94
-        },
-        "2026": {
-          "trades": 5,
-          "wins": 2,
-          "netRetPct": -5.15
-        }
-      },
-      "pullback": {
-        "trades": 15,
-        "winRate": 33,
-        "profitFactor": 0.08,
-        "totalReturnPct": -31.77
-      },
-      "breakout": {
-        "trades": 8,
-        "winRate": 25,
-        "profitFactor": 0.29,
-        "totalReturnPct": -14.06
-      }
-    },
-    {
       "symbol": "BRITANNIA",
       "tradingDays": 624,
       "fromDate": "2024-05-15",
@@ -2869,20 +2822,20 @@
     },
     {
       "symbol": "INFY",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1103.4,
+      "toDate": "2026-11-27",
+      "lastClose": 1151.3,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
       "trades": 15,
-      "winRate": 33,
-      "profitFactor": 0.24,
-      "avgReturnPct": -1.92,
-      "totalReturnPct": -25.72,
-      "expectancyRs": -86.95,
-      "maxDrawdownPct": 28.75,
+      "winRate": 40,
+      "profitFactor": 0.27,
+      "avgReturnPct": -1.64,
+      "totalReturnPct": -22.49,
+      "expectancyRs": -74.18,
+      "maxDrawdownPct": 25.68,
       "yearly": {
         "2024": {
           "trades": 3,
@@ -2896,15 +2849,15 @@
         },
         "2026": {
           "trades": 4,
-          "wins": 1,
-          "netRetPct": -11.74
+          "wins": 2,
+          "netRetPct": -7.57
         }
       },
       "pullback": {
         "trades": 15,
-        "winRate": 33,
-        "profitFactor": 0.24,
-        "totalReturnPct": -25.72
+        "winRate": 40,
+        "profitFactor": 0.27,
+        "totalReturnPct": -22.49
       },
       "breakout": {
         "trades": 3,
@@ -2914,11 +2867,57 @@
       }
     },
     {
-      "symbol": "COALINDIA",
-      "tradingDays": 625,
+      "symbol": "ULTRACEMCO",
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 382,
+      "toDate": "2026-11-27",
+      "lastClose": 12578,
+      "slotEligible": false,
+      "bestArchetype": "SWING_BREAKOUT",
+      "provenEdge": false,
+      "trades": 8,
+      "winRate": 25,
+      "profitFactor": 0.26,
+      "avgReturnPct": -1.91,
+      "totalReturnPct": -14.55,
+      "expectancyRs": -236.77,
+      "maxDrawdownPct": 17.22,
+      "yearly": {
+        "2024": {
+          "trades": 1,
+          "wins": 0,
+          "netRetPct": -4.57
+        },
+        "2025": {
+          "trades": 2,
+          "wins": 0,
+          "netRetPct": -4.94
+        },
+        "2026": {
+          "trades": 5,
+          "wins": 2,
+          "netRetPct": -5.75
+        }
+      },
+      "pullback": {
+        "trades": 15,
+        "winRate": 33,
+        "profitFactor": 0.08,
+        "totalReturnPct": -31.77
+      },
+      "breakout": {
+        "trades": 8,
+        "winRate": 25,
+        "profitFactor": 0.26,
+        "totalReturnPct": -14.55
+      }
+    },
+    {
+      "symbol": "COALINDIA",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 388.85,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -2956,19 +2955,19 @@
     },
     {
       "symbol": "TCS",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2460,
+      "toDate": "2026-11-27",
+      "lastClose": 2572.5,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
-      "trades": 9,
-      "winRate": 33,
-      "profitFactor": 0.08,
-      "avgReturnPct": -2.51,
-      "totalReturnPct": -20.68,
-      "expectancyRs": -103.66,
+      "trades": 10,
+      "winRate": 40,
+      "profitFactor": 0.17,
+      "avgReturnPct": -2.04,
+      "totalReturnPct": -18.94,
+      "expectancyRs": -87.77,
       "maxDrawdownPct": 20.73,
       "yearly": {
         "2024": {
@@ -2982,16 +2981,16 @@
           "netRetPct": -9.81
         },
         "2026": {
-          "trades": 2,
-          "wins": 0,
-          "netRetPct": -9.04
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -6.84
         }
       },
       "pullback": {
-        "trades": 9,
-        "winRate": 33,
-        "profitFactor": 0.08,
-        "totalReturnPct": -20.68
+        "trades": 10,
+        "winRate": 40,
+        "profitFactor": 0.17,
+        "totalReturnPct": -18.94
       },
       "breakout": {
         "trades": 3,
@@ -3043,19 +3042,19 @@
     },
     {
       "symbol": "POWERGRID",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 264.85,
+      "toDate": "2026-11-27",
+      "lastClose": 268.2,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
       "trades": 11,
       "winRate": 27,
-      "profitFactor": 0.01,
-      "avgReturnPct": -3.55,
-      "totalReturnPct": -33.02,
-      "expectancyRs": -174.07,
+      "profitFactor": 0.05,
+      "avgReturnPct": -3.43,
+      "totalReturnPct": -32.17,
+      "expectancyRs": -168.29,
       "maxDrawdownPct": 33.34,
       "yearly": {
         "2024": {
@@ -3071,14 +3070,14 @@
         "2026": {
           "trades": 5,
           "wins": 3,
-          "netRetPct": -10.71
+          "netRetPct": -9.43
         }
       },
       "pullback": {
         "trades": 11,
         "winRate": 27,
-        "profitFactor": 0.01,
-        "totalReturnPct": -33.02
+        "profitFactor": 0.05,
+        "totalReturnPct": -32.17
       },
       "breakout": {
         "trades": 4,
@@ -3089,10 +3088,10 @@
     },
     {
       "symbol": "ASIANPAINT",
-      "tradingDays": 62,
+      "tradingDays": 65,
       "fromDate": "2026-08-24",
-      "toDate": "2026-11-23",
-      "lastClose": 2580.4,
+      "toDate": "2026-11-27",
+      "lastClose": 2532.6,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -3149,10 +3148,10 @@
     },
     {
       "symbol": "LIQUIDBEES",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 1000,
+      "toDate": "2026-11-27",
+      "lastClose": 999.99,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -3289,19 +3288,19 @@
     },
     "HEROMOTOCO": {
       "symbol": "HEROMOTOCO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 5535,
+      "toDate": "2026-11-27",
+      "lastClose": 5701,
       "slotEligible": false,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
       "trades": 9,
       "winRate": 78,
-      "profitFactor": 3.82,
-      "avgReturnPct": 2.71,
-      "totalReturnPct": 25.71,
-      "expectancyRs": 132.75,
+      "profitFactor": 4.16,
+      "avgReturnPct": 3.04,
+      "totalReturnPct": 29.5,
+      "expectancyRs": 151.19,
       "maxDrawdownPct": 4.39,
       "yearly": {
         "2024": {
@@ -3317,28 +3316,28 @@
         "2026": {
           "trades": 3,
           "wins": 3,
-          "netRetPct": 8.07
+          "netRetPct": 11.08
         }
       },
       "pullback": {
         "trades": 11,
         "winRate": 45,
-        "profitFactor": 1.36,
-        "totalReturnPct": 6.55
+        "profitFactor": 1.5,
+        "totalReturnPct": 9.75
       },
       "breakout": {
         "trades": 9,
         "winRate": 78,
-        "profitFactor": 3.82,
-        "totalReturnPct": 25.71
+        "profitFactor": 4.16,
+        "totalReturnPct": 29.5
       }
     },
     "BAJAJ-AUTO": {
       "symbol": "BAJAJ-AUTO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 10643,
+      "toDate": "2026-11-27",
+      "lastClose": 10485,
       "slotEligible": false,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -3367,10 +3366,10 @@
         }
       },
       "pullback": {
-        "trades": 17,
-        "winRate": 53,
-        "profitFactor": 1.22,
-        "totalReturnPct": 5.08
+        "trades": 18,
+        "winRate": 50,
+        "profitFactor": 1.12,
+        "totalReturnPct": 2.08
       },
       "breakout": {
         "trades": 9,
@@ -3381,10 +3380,10 @@
     },
     "SHRIRAMFIN": {
       "symbol": "SHRIRAMFIN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 995.9,
+      "toDate": "2026-11-27",
+      "lastClose": 923.5,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -3427,10 +3426,10 @@
     },
     "ETERNAL": {
       "symbol": "ETERNAL",
-      "tradingDays": 400,
+      "tradingDays": 403,
       "fromDate": "2025-04-09",
-      "toDate": "2026-11-23",
-      "lastClose": 362.1,
+      "toDate": "2026-11-27",
+      "lastClose": 363,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3466,62 +3465,21 @@
         "totalReturnPct": 4.57
       }
     },
-    "ADANIPOWER": {
-      "symbol": "ADANIPOWER",
-      "tradingDays": 624,
-      "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 207.9,
-      "slotEligible": true,
-      "bestArchetype": "SWING_BREAKOUT",
-      "provenEdge": true,
-      "trades": 8,
-      "winRate": 50,
-      "profitFactor": 2.07,
-      "avgReturnPct": 3.32,
-      "totalReturnPct": 24.57,
-      "expectancyRs": 161.46,
-      "maxDrawdownPct": 10.26,
-      "yearly": {
-        "2025": {
-          "trades": 4,
-          "wins": 2,
-          "netRetPct": 5.71
-        },
-        "2026": {
-          "trades": 4,
-          "wins": 2,
-          "netRetPct": 20.86
-        }
-      },
-      "pullback": {
-        "trades": 12,
-        "winRate": 50,
-        "profitFactor": 0.72,
-        "totalReturnPct": -14.08
-      },
-      "breakout": {
-        "trades": 8,
-        "winRate": 50,
-        "profitFactor": 2.07,
-        "totalReturnPct": 24.57
-      }
-    },
     "CANBK": {
       "symbol": "CANBK",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 133.75,
+      "toDate": "2026-11-27",
+      "lastClose": 131.11,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
       "trades": 8,
-      "winRate": 50,
-      "profitFactor": 1.94,
-      "avgReturnPct": 1.66,
-      "totalReturnPct": 12.47,
-      "expectancyRs": 81.09,
+      "winRate": 63,
+      "profitFactor": 2.01,
+      "avgReturnPct": 1.73,
+      "totalReturnPct": 13.08,
+      "expectancyRs": 84.42,
       "maxDrawdownPct": 9.55,
       "yearly": {
         "2025": {
@@ -3531,8 +3489,8 @@
         },
         "2026": {
           "trades": 2,
-          "wins": 0,
-          "netRetPct": -4.36
+          "wins": 1,
+          "netRetPct": -3.82
         }
       },
       "pullback": {
@@ -3543,17 +3501,17 @@
       },
       "breakout": {
         "trades": 8,
-        "winRate": 50,
-        "profitFactor": 1.94,
-        "totalReturnPct": 12.47
+        "winRate": 63,
+        "profitFactor": 2.01,
+        "totalReturnPct": 13.08
       }
     },
     "HCLTECH": {
       "symbol": "HCLTECH",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1364.3,
+      "toDate": "2026-11-27",
+      "lastClose": 1424.1,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3596,19 +3554,19 @@
     },
     "MARUTI": {
       "symbol": "MARUTI",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 14010,
+      "toDate": "2026-11-27",
+      "lastClose": 13765,
       "slotEligible": false,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
       "trades": 11,
       "winRate": 55,
-      "profitFactor": 1.89,
-      "avgReturnPct": 1.51,
-      "totalReturnPct": 16.16,
-      "expectancyRs": 192.77,
+      "profitFactor": 1.79,
+      "avgReturnPct": 1.35,
+      "totalReturnPct": 14.13,
+      "expectancyRs": 170.49,
       "maxDrawdownPct": 9.21,
       "yearly": {
         "2024": {
@@ -3624,7 +3582,7 @@
         "2026": {
           "trades": 3,
           "wins": 1,
-          "netRetPct": -6.55
+          "netRetPct": -8.35
         }
       },
       "pullback": {
@@ -3636,16 +3594,16 @@
       "breakout": {
         "trades": 11,
         "winRate": 55,
-        "profitFactor": 1.89,
-        "totalReturnPct": 16.16
+        "profitFactor": 1.79,
+        "totalReturnPct": 14.13
       }
     },
     "BAJFINANCE": {
       "symbol": "BAJFINANCE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1095.5,
+      "toDate": "2026-11-27",
+      "lastClose": 1080,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3688,10 +3646,10 @@
     },
     "BAJAJFINSV": {
       "symbol": "BAJAJFINSV",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1880.1,
+      "toDate": "2026-11-27",
+      "lastClose": 1849,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3726,18 +3684,18 @@
         "totalReturnPct": 16.66
       },
       "breakout": {
-        "trades": 9,
-        "winRate": 44,
-        "profitFactor": 0.89,
-        "totalReturnPct": -3.85
+        "trades": 10,
+        "winRate": 40,
+        "profitFactor": 0.75,
+        "totalReturnPct": -7.78
       }
     },
     "KOTAKBANK": {
       "symbol": "KOTAKBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 502.85,
+      "toDate": "2026-11-27",
+      "lastClose": 500,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3780,10 +3738,10 @@
     },
     "SBILIFE": {
       "symbol": "SBILIFE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1804.9,
+      "toDate": "2026-11-27",
+      "lastClose": 1856,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -3826,10 +3784,10 @@
     },
     "ICICIBANK": {
       "symbol": "ICICIBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1585.5,
+      "toDate": "2026-11-27",
+      "lastClose": 1593.4,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3866,16 +3824,16 @@
       "breakout": {
         "trades": 11,
         "winRate": 45,
-        "profitFactor": 0.85,
-        "totalReturnPct": -3.86
+        "profitFactor": 0.87,
+        "totalReturnPct": -3.37
       }
     },
     "HINDALCO": {
       "symbol": "HINDALCO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 900.45,
+      "toDate": "2026-11-27",
+      "lastClose": 923,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": true,
@@ -3918,10 +3876,10 @@
     },
     "APOLLOHOSP": {
       "symbol": "APOLLOHOSP",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 9257,
+      "toDate": "2026-11-27",
+      "lastClose": 9128,
       "slotEligible": false,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": true,
@@ -3956,27 +3914,27 @@
         "totalReturnPct": 10.05
       },
       "breakout": {
-        "trades": 10,
-        "winRate": 30,
-        "profitFactor": 0.24,
-        "totalReturnPct": -16.82
+        "trades": 11,
+        "winRate": 27,
+        "profitFactor": 0.22,
+        "totalReturnPct": -18.43
       }
     },
     "TRENT": {
       "symbol": "TRENT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 3208,
+      "toDate": "2026-11-27",
+      "lastClose": 3273,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
       "trades": 5,
       "winRate": 80,
-      "profitFactor": 3.3,
-      "avgReturnPct": 3.85,
-      "totalReturnPct": 18.89,
-      "expectancyRs": 152.37,
+      "profitFactor": 3.55,
+      "avgReturnPct": 4.28,
+      "totalReturnPct": 21.3,
+      "expectancyRs": 165.37,
       "maxDrawdownPct": 8.37,
       "yearly": {
         "2024": {
@@ -3992,7 +3950,7 @@
         "2026": {
           "trades": 1,
           "wins": 1,
-          "netRetPct": 5.43
+          "netRetPct": 7.57
         }
       },
       "pullback": {
@@ -4004,44 +3962,85 @@
       "breakout": {
         "trades": 5,
         "winRate": 80,
-        "profitFactor": 3.3,
-        "totalReturnPct": 18.89
+        "profitFactor": 3.55,
+        "totalReturnPct": 21.3
       }
     },
     "DRREDDY": {
       "symbol": "DRREDDY",
-      "tradingDays": 184,
+      "tradingDays": 187,
       "fromDate": "2026-02-23",
-      "toDate": "2026-11-23",
-      "lastClose": 1380.1,
+      "toDate": "2026-11-27",
+      "lastClose": 1381.7,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
-      "trades": 3,
-      "winRate": 67,
-      "profitFactor": 2.86,
-      "avgReturnPct": 3.41,
-      "totalReturnPct": 9.92,
-      "expectancyRs": 159.39,
+      "trades": 4,
+      "winRate": 50,
+      "profitFactor": 2.33,
+      "avgReturnPct": 2.24,
+      "totalReturnPct": 8.56,
+      "expectancyRs": 106.53,
       "maxDrawdownPct": 5.5,
       "yearly": {
         "2026": {
-          "trades": 3,
+          "trades": 4,
           "wins": 2,
-          "netRetPct": 10.22
+          "netRetPct": 8.98
         }
       },
       "pullback": {
-        "trades": 3,
-        "winRate": 67,
-        "profitFactor": 2.86,
-        "totalReturnPct": 9.92
+        "trades": 4,
+        "winRate": 50,
+        "profitFactor": 2.33,
+        "totalReturnPct": 8.56
       },
       "breakout": {
         "trades": 3,
         "winRate": 33,
-        "profitFactor": 0.61,
-        "totalReturnPct": -3.47
+        "profitFactor": 0.63,
+        "totalReturnPct": -3.36
+      }
+    },
+    "ADANIPOWER": {
+      "symbol": "ADANIPOWER",
+      "tradingDays": 627,
+      "fromDate": "2024-05-15",
+      "toDate": "2026-11-27",
+      "lastClose": 205.25,
+      "slotEligible": true,
+      "bestArchetype": "SWING_BREAKOUT",
+      "provenEdge": false,
+      "trades": 9,
+      "winRate": 44,
+      "profitFactor": 1.75,
+      "avgReturnPct": 2.45,
+      "totalReturnPct": 18.94,
+      "expectancyRs": 118.81,
+      "maxDrawdownPct": 11.59,
+      "yearly": {
+        "2025": {
+          "trades": 4,
+          "wins": 2,
+          "netRetPct": 5.71
+        },
+        "2026": {
+          "trades": 5,
+          "wins": 2,
+          "netRetPct": 16.34
+        }
+      },
+      "pullback": {
+        "trades": 12,
+        "winRate": 50,
+        "profitFactor": 0.72,
+        "totalReturnPct": -14.08
+      },
+      "breakout": {
+        "trades": 9,
+        "winRate": 44,
+        "profitFactor": 1.75,
+        "totalReturnPct": 18.94
       }
     },
     "DLF": {
@@ -4092,10 +4091,10 @@
     },
     "RELIANCE": {
       "symbol": "RELIANCE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1351,
+      "toDate": "2026-11-27",
+      "lastClose": 1382.6,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4138,10 +4137,10 @@
     },
     "AXISBANK": {
       "symbol": "AXISBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1388.6,
+      "toDate": "2026-11-27",
+      "lastClose": 1380.1,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4179,10 +4178,10 @@
     },
     "GOLDBEES": {
       "symbol": "GOLDBEES",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 103.05,
+      "toDate": "2026-11-27",
+      "lastClose": 103.78,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -4271,10 +4270,10 @@
     },
     "EICHERMOT": {
       "symbol": "EICHERMOT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 8172.5,
+      "toDate": "2026-11-27",
+      "lastClose": 8003.5,
       "slotEligible": false,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4310,9 +4309,9 @@
       },
       "breakout": {
         "trades": 12,
-        "winRate": 50,
-        "profitFactor": 0.36,
-        "totalReturnPct": -15.44
+        "winRate": 42,
+        "profitFactor": 0.28,
+        "totalReturnPct": -17.2
       }
     },
     "ABB": {
@@ -4363,10 +4362,10 @@
     },
     "TITAN": {
       "symbol": "TITAN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 4680,
+      "toDate": "2026-11-27",
+      "lastClose": 4675.3,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -4398,7 +4397,7 @@
         "trades": 17,
         "winRate": 53,
         "profitFactor": 0.98,
-        "totalReturnPct": -2.45
+        "totalReturnPct": -2.54
       },
       "breakout": {
         "trades": 8,
@@ -4501,10 +4500,10 @@
     },
     "HDFCLIFE": {
       "symbol": "HDFCLIFE",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 574.95,
+      "toDate": "2026-11-27",
+      "lastClose": 588.45,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4547,10 +4546,10 @@
     },
     "SBIN": {
       "symbol": "SBIN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1132.65,
+      "toDate": "2026-11-27",
+      "lastClose": 1123.9,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4593,10 +4592,10 @@
     },
     "LT": {
       "symbol": "LT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 4099.9,
+      "toDate": "2026-11-27",
+      "lastClose": 4108.5,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4639,10 +4638,10 @@
     },
     "INDUSINDBK": {
       "symbol": "INDUSINDBK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 963,
+      "toDate": "2026-11-27",
+      "lastClose": 958.4,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4685,10 +4684,10 @@
     },
     "ONGC": {
       "symbol": "ONGC",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 222.85,
+      "toDate": "2026-11-27",
+      "lastClose": 224.31,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4729,58 +4728,58 @@
         "totalReturnPct": -17.43
       }
     },
-    "ADANIPORTS": {
-      "symbol": "ADANIPORTS",
-      "tradingDays": 625,
+    "HINDUNILVR": {
+      "symbol": "HINDUNILVR",
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1919,
+      "toDate": "2026-11-27",
+      "lastClose": 2117.2,
       "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
+      "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
-      "trades": 14,
-      "winRate": 50,
-      "profitFactor": 0.97,
-      "avgReturnPct": -0.08,
-      "totalReturnPct": -3.67,
-      "expectancyRs": -2.37,
-      "maxDrawdownPct": 20.47,
+      "trades": 5,
+      "winRate": 60,
+      "profitFactor": 0.96,
+      "avgReturnPct": -0.06,
+      "totalReturnPct": -0.55,
+      "expectancyRs": -12,
+      "maxDrawdownPct": 7.4,
       "yearly": {
         "2024": {
-          "trades": 1,
-          "wins": 0,
-          "netRetPct": -6.23
+          "trades": 2,
+          "wins": 1,
+          "netRetPct": -2.43
         },
         "2025": {
-          "trades": 6,
-          "wins": 4,
-          "netRetPct": 12.62
+          "trades": 2,
+          "wins": 1,
+          "netRetPct": -0.6
         },
         "2026": {
-          "trades": 7,
-          "wins": 3,
-          "netRetPct": -7.48
+          "trades": 1,
+          "wins": 1,
+          "netRetPct": 2.71
         }
       },
       "pullback": {
-        "trades": 14,
+        "trades": 12,
         "winRate": 50,
-        "profitFactor": 0.97,
-        "totalReturnPct": -3.67
+        "profitFactor": 0.63,
+        "totalReturnPct": -10.29
       },
       "breakout": {
-        "trades": 8,
-        "winRate": 25,
-        "profitFactor": 0.41,
-        "totalReturnPct": -16.2
+        "trades": 5,
+        "winRate": 60,
+        "profitFactor": 0.96,
+        "totalReturnPct": -0.55
       }
     },
     "NIFTYBEES": {
       "symbol": "NIFTYBEES",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 289.43,
+      "toDate": "2026-11-27",
+      "lastClose": 292,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4817,25 +4816,71 @@
       "breakout": {
         "trades": 5,
         "winRate": 20,
-        "profitFactor": 0.16,
-        "totalReturnPct": -6.72
+        "profitFactor": 0.27,
+        "totalReturnPct": -5.9
+      }
+    },
+    "ADANIPORTS": {
+      "symbol": "ADANIPORTS",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 1880,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 14,
+      "winRate": 43,
+      "profitFactor": 0.91,
+      "avgReturnPct": -0.22,
+      "totalReturnPct": -5.64,
+      "expectancyRs": -7.95,
+      "maxDrawdownPct": 20.47,
+      "yearly": {
+        "2024": {
+          "trades": 1,
+          "wins": 0,
+          "netRetPct": -6.23
+        },
+        "2025": {
+          "trades": 6,
+          "wins": 4,
+          "netRetPct": 12.62
+        },
+        "2026": {
+          "trades": 7,
+          "wins": 2,
+          "netRetPct": -9.52
+        }
+      },
+      "pullback": {
+        "trades": 14,
+        "winRate": 43,
+        "profitFactor": 0.91,
+        "totalReturnPct": -5.64
+      },
+      "breakout": {
+        "trades": 8,
+        "winRate": 25,
+        "profitFactor": 0.41,
+        "totalReturnPct": -16.2
       }
     },
     "JIOFIN": {
       "symbol": "JIOFIN",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 219.7,
+      "toDate": "2026-11-27",
+      "lastClose": 222.6,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
-      "trades": 13,
-      "winRate": 31,
-      "profitFactor": 0.91,
-      "avgReturnPct": -0.26,
-      "totalReturnPct": -5.83,
-      "expectancyRs": -13.26,
+      "trades": 14,
+      "winRate": 29,
+      "profitFactor": 0.88,
+      "avgReturnPct": -0.32,
+      "totalReturnPct": -6.8,
+      "expectancyRs": -15.93,
       "maxDrawdownPct": 18.65,
       "yearly": {
         "2024": {
@@ -4849,16 +4894,16 @@
           "netRetPct": 10.56
         },
         "2026": {
-          "trades": 5,
+          "trades": 6,
           "wins": 2,
-          "netRetPct": -3.5
+          "netRetPct": -4.53
         }
       },
       "pullback": {
-        "trades": 13,
-        "winRate": 31,
-        "profitFactor": 0.91,
-        "totalReturnPct": -5.83
+        "trades": 14,
+        "winRate": 29,
+        "profitFactor": 0.88,
+        "totalReturnPct": -6.8
       },
       "breakout": {
         "trades": 2,
@@ -4869,10 +4914,10 @@
     },
     "BEL": {
       "symbol": "BEL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 395.8,
+      "toDate": "2026-11-27",
+      "lastClose": 411.45,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4915,10 +4960,10 @@
     },
     "NESTLEIND": {
       "symbol": "NESTLEIND",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1305.9,
+      "toDate": "2026-11-27",
+      "lastClose": 1317,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -4957,6 +5002,93 @@
         "winRate": 38,
         "profitFactor": 0.55,
         "totalReturnPct": -10.03
+      }
+    },
+    "ITC": {
+      "symbol": "ITC",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 304.7,
+      "slotEligible": true,
+      "bestArchetype": "SWING_BREAKOUT",
+      "provenEdge": false,
+      "trades": 6,
+      "winRate": 50,
+      "profitFactor": 0.77,
+      "avgReturnPct": -0.48,
+      "totalReturnPct": -3.52,
+      "expectancyRs": -22.33,
+      "maxDrawdownPct": 12.07,
+      "yearly": {
+        "2024": {
+          "trades": 1,
+          "wins": 0,
+          "netRetPct": -0.58
+        },
+        "2025": {
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -11.83
+        },
+        "2026": {
+          "trades": 2,
+          "wins": 2,
+          "netRetPct": 9.55
+        }
+      },
+      "pullback": {
+        "trades": 8,
+        "winRate": 25,
+        "profitFactor": 0.25,
+        "totalReturnPct": -15.72
+      },
+      "breakout": {
+        "trades": 6,
+        "winRate": 50,
+        "profitFactor": 0.77,
+        "totalReturnPct": -3.52
+      }
+    },
+    "CIPLA": {
+      "symbol": "CIPLA",
+      "tradingDays": 379,
+      "fromDate": "2025-05-19",
+      "toDate": "2026-11-27",
+      "lastClose": 1439.9,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 8,
+      "winRate": 50,
+      "profitFactor": 0.76,
+      "avgReturnPct": -0.44,
+      "totalReturnPct": -3.91,
+      "expectancyRs": -24.48,
+      "maxDrawdownPct": 9.29,
+      "yearly": {
+        "2025": {
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -5.17
+        },
+        "2026": {
+          "trades": 5,
+          "wins": 3,
+          "netRetPct": 1.67
+        }
+      },
+      "pullback": {
+        "trades": 8,
+        "winRate": 50,
+        "profitFactor": 0.76,
+        "totalReturnPct": -3.91
+      },
+      "breakout": {
+        "trades": 4,
+        "winRate": 0,
+        "profitFactor": 0,
+        "totalReturnPct": -14.9
       }
     },
     "ADANIGREEN": {
@@ -5051,58 +5183,12 @@
         "totalReturnPct": -3.88
       }
     },
-    "ITC": {
-      "symbol": "ITC",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 301,
-      "slotEligible": true,
-      "bestArchetype": "SWING_BREAKOUT",
-      "provenEdge": false,
-      "trades": 6,
-      "winRate": 50,
-      "profitFactor": 0.67,
-      "avgReturnPct": -0.68,
-      "totalReturnPct": -4.69,
-      "expectancyRs": -32.19,
-      "maxDrawdownPct": 12.07,
-      "yearly": {
-        "2024": {
-          "trades": 1,
-          "wins": 0,
-          "netRetPct": -0.58
-        },
-        "2025": {
-          "trades": 3,
-          "wins": 1,
-          "netRetPct": -11.83
-        },
-        "2026": {
-          "trades": 2,
-          "wins": 2,
-          "netRetPct": 8.32
-        }
-      },
-      "pullback": {
-        "trades": 8,
-        "winRate": 25,
-        "profitFactor": 0.25,
-        "totalReturnPct": -15.72
-      },
-      "breakout": {
-        "trades": 6,
-        "winRate": 50,
-        "profitFactor": 0.67,
-        "totalReturnPct": -4.69
-      }
-    },
     "TATASTEEL": {
       "symbol": "TATASTEEL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 163,
+      "toDate": "2026-11-27",
+      "lastClose": 163.94,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5143,12 +5229,58 @@
         "totalReturnPct": -35.05
       }
     },
+    "TECHM": {
+      "symbol": "TECHM",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 1813.9,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 15,
+      "winRate": 47,
+      "profitFactor": 0.66,
+      "avgReturnPct": -0.97,
+      "totalReturnPct": -15.31,
+      "expectancyRs": -40.07,
+      "maxDrawdownPct": 26.35,
+      "yearly": {
+        "2024": {
+          "trades": 5,
+          "wins": 3,
+          "netRetPct": 5.47
+        },
+        "2025": {
+          "trades": 2,
+          "wins": 1,
+          "netRetPct": -1.11
+        },
+        "2026": {
+          "trades": 8,
+          "wins": 3,
+          "netRetPct": -18.86
+        }
+      },
+      "pullback": {
+        "trades": 15,
+        "winRate": 47,
+        "profitFactor": 0.66,
+        "totalReturnPct": -15.31
+      },
+      "breakout": {
+        "trades": 9,
+        "winRate": 56,
+        "profitFactor": 0.53,
+        "totalReturnPct": -10.03
+      }
+    },
     "BHARTIARTL": {
       "symbol": "BHARTIARTL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2128.5,
+      "toDate": "2026-11-27",
+      "lastClose": 2067.9,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5185,54 +5317,8 @@
       "breakout": {
         "trades": 10,
         "winRate": 50,
-        "profitFactor": 0.6,
-        "totalReturnPct": -9.36
-      }
-    },
-    "TECHM": {
-      "symbol": "TECHM",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1777.5,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 14,
-      "winRate": 43,
-      "profitFactor": 0.65,
-      "avgReturnPct": -1.07,
-      "totalReturnPct": -15.7,
-      "expectancyRs": -44.13,
-      "maxDrawdownPct": 26.35,
-      "yearly": {
-        "2024": {
-          "trades": 5,
-          "wins": 3,
-          "netRetPct": 5.47
-        },
-        "2025": {
-          "trades": 2,
-          "wins": 1,
-          "netRetPct": -1.11
-        },
-        "2026": {
-          "trades": 7,
-          "wins": 2,
-          "netRetPct": -19.33
-        }
-      },
-      "pullback": {
-        "trades": 14,
-        "winRate": 43,
-        "profitFactor": 0.65,
-        "totalReturnPct": -15.7
-      },
-      "breakout": {
-        "trades": 9,
-        "winRate": 56,
-        "profitFactor": 0.53,
-        "totalReturnPct": -10.03
+        "profitFactor": 0.46,
+        "totalReturnPct": -11.97
       }
     },
     "CGPOWER": {
@@ -5283,10 +5369,10 @@
     },
     "M&M": {
       "symbol": "M&M",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 3487.4,
+      "toDate": "2026-11-27",
+      "lastClose": 3450,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5323,8 +5409,8 @@
       "breakout": {
         "trades": 10,
         "winRate": 30,
-        "profitFactor": 0.14,
-        "totalReturnPct": -22.65
+        "profitFactor": 0.13,
+        "totalReturnPct": -23.49
       }
     },
     "CHOLAFIN": {
@@ -5370,10 +5456,10 @@
     },
     "HDFCBANK": {
       "symbol": "HDFCBANK",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 817.8,
+      "toDate": "2026-11-27",
+      "lastClose": 857.25,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -5412,52 +5498,6 @@
         "winRate": 38,
         "profitFactor": 0.63,
         "totalReturnPct": -5.68
-      }
-    },
-    "HINDUNILVR": {
-      "symbol": "HINDUNILVR",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2019.1,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 12,
-      "winRate": 50,
-      "profitFactor": 0.63,
-      "avgReturnPct": -0.81,
-      "totalReturnPct": -10.29,
-      "expectancyRs": -44.76,
-      "maxDrawdownPct": 17.49,
-      "yearly": {
-        "2024": {
-          "trades": 2,
-          "wins": 2,
-          "netRetPct": 6.54
-        },
-        "2025": {
-          "trades": 5,
-          "wins": 3,
-          "netRetPct": 2.44
-        },
-        "2026": {
-          "trades": 5,
-          "wins": 1,
-          "netRetPct": -18.74
-        }
-      },
-      "pullback": {
-        "trades": 12,
-        "winRate": 50,
-        "profitFactor": 0.63,
-        "totalReturnPct": -10.29
-      },
-      "breakout": {
-        "trades": 5,
-        "winRate": 40,
-        "profitFactor": 0.47,
-        "totalReturnPct": -5.17
       }
     },
     "BANKBARODA": {
@@ -5508,10 +5548,10 @@
     },
     "SUNPHARMA": {
       "symbol": "SUNPHARMA",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1860,
+      "toDate": "2026-11-27",
+      "lastClose": 1899.9,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5552,53 +5592,12 @@
         "totalReturnPct": -4.23
       }
     },
-    "CIPLA": {
-      "symbol": "CIPLA",
-      "tradingDays": 376,
-      "fromDate": "2025-05-19",
-      "toDate": "2026-11-23",
-      "lastClose": 1399.9,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 8,
-      "winRate": 50,
-      "profitFactor": 0.56,
-      "avgReturnPct": -0.8,
-      "totalReturnPct": -6.59,
-      "expectancyRs": -39.48,
-      "maxDrawdownPct": 9.29,
-      "yearly": {
-        "2025": {
-          "trades": 3,
-          "wins": 1,
-          "netRetPct": -5.17
-        },
-        "2026": {
-          "trades": 5,
-          "wins": 3,
-          "netRetPct": -1.21
-        }
-      },
-      "pullback": {
-        "trades": 8,
-        "winRate": 50,
-        "profitFactor": 0.56,
-        "totalReturnPct": -6.59
-      },
-      "breakout": {
-        "trades": 4,
-        "winRate": 0,
-        "profitFactor": 0,
-        "totalReturnPct": -14.9
-      }
-    },
     "JSWSTEEL": {
       "symbol": "JSWSTEEL",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1311.9,
+      "toDate": "2026-11-27",
+      "lastClose": 1321.2,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5641,10 +5640,10 @@
     },
     "WIPRO": {
       "symbol": "WIPRO",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 187.29,
+      "toDate": "2026-11-27",
+      "lastClose": 192.1,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5687,10 +5686,10 @@
     },
     "NTPC": {
       "symbol": "NTPC",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 315.45,
+      "toDate": "2026-11-27",
+      "lastClose": 319.75,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -5779,10 +5778,10 @@
     },
     "TATACONSUM": {
       "symbol": "TATACONSUM",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1133,
+      "toDate": "2026-11-27",
+      "lastClose": 1155,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5817,18 +5816,64 @@
         "totalReturnPct": -14.65
       },
       "breakout": {
+        "trades": 8,
+        "winRate": 13,
+        "profitFactor": 0.09,
+        "totalReturnPct": -24.99
+      }
+    },
+    "GRASIM": {
+      "symbol": "GRASIM",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 3124.2,
+      "slotEligible": true,
+      "bestArchetype": "SWING_PULLBACK",
+      "provenEdge": false,
+      "trades": 17,
+      "winRate": 41,
+      "profitFactor": 0.35,
+      "avgReturnPct": -1.31,
+      "totalReturnPct": -20.56,
+      "expectancyRs": -36.9,
+      "maxDrawdownPct": 22.25,
+      "yearly": {
+        "2024": {
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -7.67
+        },
+        "2025": {
+          "trades": 5,
+          "wins": 2,
+          "netRetPct": -6.86
+        },
+        "2026": {
+          "trades": 9,
+          "wins": 4,
+          "netRetPct": -7.66
+        }
+      },
+      "pullback": {
+        "trades": 17,
+        "winRate": 41,
+        "profitFactor": 0.35,
+        "totalReturnPct": -20.56
+      },
+      "breakout": {
         "trades": 7,
         "winRate": 14,
-        "profitFactor": 0.09,
-        "totalReturnPct": -23.2
+        "profitFactor": 0,
+        "totalReturnPct": -19.97
       }
     },
     "ADANIENT": {
       "symbol": "ADANIENT",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2677.9,
+      "toDate": "2026-11-27",
+      "lastClose": 2640.4,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -5905,98 +5950,6 @@
         "totalReturnPct": -6.4
       }
     },
-    "GRASIM": {
-      "symbol": "GRASIM",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 3075.2,
-      "slotEligible": true,
-      "bestArchetype": "SWING_PULLBACK",
-      "provenEdge": false,
-      "trades": 17,
-      "winRate": 35,
-      "profitFactor": 0.32,
-      "avgReturnPct": -1.4,
-      "totalReturnPct": -21.8,
-      "expectancyRs": -39.79,
-      "maxDrawdownPct": 23.05,
-      "yearly": {
-        "2024": {
-          "trades": 3,
-          "wins": 1,
-          "netRetPct": -7.67
-        },
-        "2025": {
-          "trades": 5,
-          "wins": 2,
-          "netRetPct": -6.86
-        },
-        "2026": {
-          "trades": 9,
-          "wins": 3,
-          "netRetPct": -9.24
-        }
-      },
-      "pullback": {
-        "trades": 17,
-        "winRate": 35,
-        "profitFactor": 0.32,
-        "totalReturnPct": -21.8
-      },
-      "breakout": {
-        "trades": 7,
-        "winRate": 14,
-        "profitFactor": 0,
-        "totalReturnPct": -19.97
-      }
-    },
-    "ULTRACEMCO": {
-      "symbol": "ULTRACEMCO",
-      "tradingDays": 625,
-      "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 12650,
-      "slotEligible": false,
-      "bestArchetype": "SWING_BREAKOUT",
-      "provenEdge": false,
-      "trades": 8,
-      "winRate": 25,
-      "profitFactor": 0.29,
-      "avgReturnPct": -1.83,
-      "totalReturnPct": -14.06,
-      "expectancyRs": -227.77,
-      "maxDrawdownPct": 17.22,
-      "yearly": {
-        "2024": {
-          "trades": 1,
-          "wins": 0,
-          "netRetPct": -4.57
-        },
-        "2025": {
-          "trades": 2,
-          "wins": 0,
-          "netRetPct": -4.94
-        },
-        "2026": {
-          "trades": 5,
-          "wins": 2,
-          "netRetPct": -5.15
-        }
-      },
-      "pullback": {
-        "trades": 15,
-        "winRate": 33,
-        "profitFactor": 0.08,
-        "totalReturnPct": -31.77
-      },
-      "breakout": {
-        "trades": 8,
-        "winRate": 25,
-        "profitFactor": 0.29,
-        "totalReturnPct": -14.06
-      }
-    },
     "BRITANNIA": {
       "symbol": "BRITANNIA",
       "tradingDays": 624,
@@ -6045,20 +5998,20 @@
     },
     "INFY": {
       "symbol": "INFY",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 1103.4,
+      "toDate": "2026-11-27",
+      "lastClose": 1151.3,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
       "trades": 15,
-      "winRate": 33,
-      "profitFactor": 0.24,
-      "avgReturnPct": -1.92,
-      "totalReturnPct": -25.72,
-      "expectancyRs": -86.95,
-      "maxDrawdownPct": 28.75,
+      "winRate": 40,
+      "profitFactor": 0.27,
+      "avgReturnPct": -1.64,
+      "totalReturnPct": -22.49,
+      "expectancyRs": -74.18,
+      "maxDrawdownPct": 25.68,
       "yearly": {
         "2024": {
           "trades": 3,
@@ -6072,15 +6025,15 @@
         },
         "2026": {
           "trades": 4,
-          "wins": 1,
-          "netRetPct": -11.74
+          "wins": 2,
+          "netRetPct": -7.57
         }
       },
       "pullback": {
         "trades": 15,
-        "winRate": 33,
-        "profitFactor": 0.24,
-        "totalReturnPct": -25.72
+        "winRate": 40,
+        "profitFactor": 0.27,
+        "totalReturnPct": -22.49
       },
       "breakout": {
         "trades": 3,
@@ -6089,12 +6042,58 @@
         "totalReturnPct": -4.88
       }
     },
+    "ULTRACEMCO": {
+      "symbol": "ULTRACEMCO",
+      "tradingDays": 628,
+      "fromDate": "2024-05-14",
+      "toDate": "2026-11-27",
+      "lastClose": 12578,
+      "slotEligible": false,
+      "bestArchetype": "SWING_BREAKOUT",
+      "provenEdge": false,
+      "trades": 8,
+      "winRate": 25,
+      "profitFactor": 0.26,
+      "avgReturnPct": -1.91,
+      "totalReturnPct": -14.55,
+      "expectancyRs": -236.77,
+      "maxDrawdownPct": 17.22,
+      "yearly": {
+        "2024": {
+          "trades": 1,
+          "wins": 0,
+          "netRetPct": -4.57
+        },
+        "2025": {
+          "trades": 2,
+          "wins": 0,
+          "netRetPct": -4.94
+        },
+        "2026": {
+          "trades": 5,
+          "wins": 2,
+          "netRetPct": -5.75
+        }
+      },
+      "pullback": {
+        "trades": 15,
+        "winRate": 33,
+        "profitFactor": 0.08,
+        "totalReturnPct": -31.77
+      },
+      "breakout": {
+        "trades": 8,
+        "winRate": 25,
+        "profitFactor": 0.26,
+        "totalReturnPct": -14.55
+      }
+    },
     "COALINDIA": {
       "symbol": "COALINDIA",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 382,
+      "toDate": "2026-11-27",
+      "lastClose": 388.85,
       "slotEligible": true,
       "bestArchetype": "SWING_BREAKOUT",
       "provenEdge": false,
@@ -6132,19 +6131,19 @@
     },
     "TCS": {
       "symbol": "TCS",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 2460,
+      "toDate": "2026-11-27",
+      "lastClose": 2572.5,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
-      "trades": 9,
-      "winRate": 33,
-      "profitFactor": 0.08,
-      "avgReturnPct": -2.51,
-      "totalReturnPct": -20.68,
-      "expectancyRs": -103.66,
+      "trades": 10,
+      "winRate": 40,
+      "profitFactor": 0.17,
+      "avgReturnPct": -2.04,
+      "totalReturnPct": -18.94,
+      "expectancyRs": -87.77,
       "maxDrawdownPct": 20.73,
       "yearly": {
         "2024": {
@@ -6158,16 +6157,16 @@
           "netRetPct": -9.81
         },
         "2026": {
-          "trades": 2,
-          "wins": 0,
-          "netRetPct": -9.04
+          "trades": 3,
+          "wins": 1,
+          "netRetPct": -6.84
         }
       },
       "pullback": {
-        "trades": 9,
-        "winRate": 33,
-        "profitFactor": 0.08,
-        "totalReturnPct": -20.68
+        "trades": 10,
+        "winRate": 40,
+        "profitFactor": 0.17,
+        "totalReturnPct": -18.94
       },
       "breakout": {
         "trades": 3,
@@ -6219,19 +6218,19 @@
     },
     "POWERGRID": {
       "symbol": "POWERGRID",
-      "tradingDays": 625,
+      "tradingDays": 628,
       "fromDate": "2024-05-14",
-      "toDate": "2026-11-23",
-      "lastClose": 264.85,
+      "toDate": "2026-11-27",
+      "lastClose": 268.2,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
       "trades": 11,
       "winRate": 27,
-      "profitFactor": 0.01,
-      "avgReturnPct": -3.55,
-      "totalReturnPct": -33.02,
-      "expectancyRs": -174.07,
+      "profitFactor": 0.05,
+      "avgReturnPct": -3.43,
+      "totalReturnPct": -32.17,
+      "expectancyRs": -168.29,
       "maxDrawdownPct": 33.34,
       "yearly": {
         "2024": {
@@ -6247,14 +6246,14 @@
         "2026": {
           "trades": 5,
           "wins": 3,
-          "netRetPct": -10.71
+          "netRetPct": -9.43
         }
       },
       "pullback": {
         "trades": 11,
         "winRate": 27,
-        "profitFactor": 0.01,
-        "totalReturnPct": -33.02
+        "profitFactor": 0.05,
+        "totalReturnPct": -32.17
       },
       "breakout": {
         "trades": 4,
@@ -6265,10 +6264,10 @@
     },
     "ASIANPAINT": {
       "symbol": "ASIANPAINT",
-      "tradingDays": 62,
+      "tradingDays": 65,
       "fromDate": "2026-08-24",
-      "toDate": "2026-11-23",
-      "lastClose": 2580.4,
+      "toDate": "2026-11-27",
+      "lastClose": 2532.6,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,
@@ -6325,10 +6324,10 @@
     },
     "LIQUIDBEES": {
       "symbol": "LIQUIDBEES",
-      "tradingDays": 624,
+      "tradingDays": 627,
       "fromDate": "2024-05-15",
-      "toDate": "2026-11-23",
-      "lastClose": 1000,
+      "toDate": "2026-11-27",
+      "lastClose": 999.99,
       "slotEligible": true,
       "bestArchetype": "SWING_PULLBACK",
       "provenEdge": false,

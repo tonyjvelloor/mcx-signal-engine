@@ -507,7 +507,7 @@ function evaluateStrategyBandit(db, { regime = null, swingBacktestData = null, a
 
   if (db) {
     const closed = db.prepare(`
-      SELECT symbol, net_pnl, brokerage, exit_reason FROM paper_trades
+      SELECT symbol, net_pnl, brokerage, exit_reason, COALESCE(exit_time, created_at) AS closed_at FROM paper_trades
       WHERE status != 'OPEN' AND symbol NOT LIKE '%TEST%'
       ORDER BY id ASC
     `).all();
@@ -515,7 +515,7 @@ function evaluateStrategyBandit(db, { regime = null, swingBacktestData = null, a
       const reason = String(t.exit_reason || '').toUpperCase();
       const sym = String(t.symbol || '').toUpperCase();
       let key = 'MIS_INTRADAY';
-      if (reason.includes('AUTO_AW_') || reason.includes('CNC_WASHOUT') || reason.includes('CNC_GOLD')) {
+      if (reason.includes('AUTO_AW_') || reason.includes('CNC_WASHOUT') || reason.includes('CNC_GOLD') || reason.includes('CNC_LIQUID')) {
         key = 'ALL_WEATHER_CNC';
       } else if (reason.includes('CNC_SWING') || (Number(t.brokerage || 0) === 0 && !/GOLD|SILVER|CRUDE|NATGAS|COPPER/.test(sym))) {
         key = 'CNC_SWING_CHAMPIONS';
@@ -528,6 +528,7 @@ function evaluateStrategyBandit(db, { regime = null, swingBacktestData = null, a
       if (pnl > 0) e.wins++;
       e.netPnl = +(e.netPnl + pnl).toFixed(2);
       e.recentPnls.push(pnl);
+      e.lastClosedAt = t.closed_at || e.lastClosedAt;
     }
   }
 
@@ -558,11 +559,47 @@ function evaluateStrategyBandit(db, { regime = null, swingBacktestData = null, a
     const compositeScore = Math.max(5, Math.min(98, Math.round(e.priorScore + liveAdj + regimeAdj)));
     const isDecaying = last4.length >= 4 && (last4Wins / last4.length) < 0.35 && last4Net < -180;
 
+    // Anti-Deadlock Shadow Recovery Escape Hatch:
+    // Prevents permanent SHADOW_PAUSED freeze once live 78%+ shadow signals turn positive OR >=36h cooldown elapses
+    let recovered = null;
+    if (isDecaying && e.lastClosedAt) {
+      if (db) {
+        try {
+          const shadowBkt = e.id === 'MCX_COMMODITY' ? 'MCX_COMMODITY' : (e.id === 'CNC_SWING_CHAMPIONS' ? 'CNC_SWING' : 'MIS_INTRADAY');
+          const shRows = db.prepare(`
+            SELECT sim_net_pnl FROM signal_audit_log
+            WHERE bucket = ? AND status != 'OPEN' AND source = 'LIVE_SCAN'
+              AND confidence >= 78 AND created_at > ?
+            ORDER BY id DESC LIMIT 5
+          `).all(shadowBkt, e.lastClosedAt);
+          if (shRows.length >= 5) {
+            const shWins = shRows.filter(r => Number(r.sim_net_pnl || 0) > 0).length;
+            const shNet = shRows.reduce((s, r) => s + Number(r.sim_net_pnl || 0), 0);
+            if ((shWins / shRows.length) >= 0.55 && shNet > 0) {
+              recovered = { status: 'ACTIVE', mult: 0.75, reason: `Shadow-recovered (${shWins}/5 wins, +₹${Math.round(shNet)})` };
+            }
+          }
+        } catch (_) {}
+      }
+      if (!recovered) {
+        const hrs = (Date.now() - new Date(e.lastClosedAt).getTime()) / 3600000;
+        if (Number.isFinite(hrs) && hrs >= 36) {
+          recovered = { status: 'PROBE', mult: 0.50, reason: `Cooldown probe (50% size after ${Math.round(hrs)}h pause)` };
+        }
+      }
+    }
+
     let status = 'ACTIVE';
     let sizeMultiplier = 1.0;
-    if (isDecaying) {
+    let shadowReason = null;
+    if (isDecaying && !recovered) {
       status = 'SHADOW_PAUSED';
       sizeMultiplier = 0.0;
+      shadowReason = `Strategy decay: ${last4Wins}/4 wins (₹${last4Net.toFixed(0)}) — paused in shadow mode`;
+    } else if (isDecaying && recovered) {
+      status = recovered.status;
+      sizeMultiplier = recovered.mult;
+      shadowReason = recovered.reason;
     } else if (compositeScore >= 75) {
       status = 'PRIMARY';
       sizeMultiplier = 1.0;
@@ -583,7 +620,7 @@ function evaluateStrategyBandit(db, { regime = null, swingBacktestData = null, a
       netPnl: e.netPnl,
       status,
       sizeMultiplier,
-      shadowReason: isDecaying ? `Strategy decay: ${last4Wins}/4 wins (₹${last4Net.toFixed(0)}) — paused in shadow mode` : null
+      shadowReason
     };
   });
 

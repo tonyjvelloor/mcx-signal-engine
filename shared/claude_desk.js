@@ -23,6 +23,8 @@ const DEFAULT_AI_LIMITS = {
 
 const deskCache = new Map();
 let lastErrorCooldownUntil = 0;
+let lastErrorMessage = null;
+let lastErrorAt = null;
 
 function getIstStamps(d = new Date()) {
   const ist = new Date(d.getTime() + 5.5 * 3600000);
@@ -135,6 +137,9 @@ function getAiBudgetStatus(db, customLimits = {}) {
     model: 'claude-haiku-4-5',
     allowed: !blockedReason,
     blockedReason,
+    lastErrorMessage,
+    lastErrorAt,
+    cooldownEndsAt: lastErrorCooldownUntil > Date.now() ? new Date(lastErrorCooldownUntil).toISOString() : null,
     todayCalls,
     dailyCallCap: limits.dailyCallCap,
     todayCostInr,
@@ -201,11 +206,15 @@ function callAnthropicHaiku({ db = null, endpoint = 'claude_desk', apiKey, syste
         try {
           const parsed = JSON.parse(raw);
           if (res.statusCode !== 200) {
+            const errMsg = parsed?.error?.message || `Anthropic HTTP ${res.statusCode}`;
+            lastErrorMessage = `HTTP ${res.statusCode}: ${errMsg}`;
+            lastErrorAt = new Date().toISOString();
+            console.warn(`⚠️ [CLAUDE DESK ${endpoint}] ${lastErrorMessage}`);
             // Activate 15m error cooldown on auth/billing/rate-limit errors so we NEVER hammer Anthropic!
             if (res.statusCode === 401 || res.statusCode === 402 || res.statusCode === 429 || res.statusCode >= 500) {
               lastErrorCooldownUntil = Date.now() + 15 * 60 * 1000;
             }
-            return reject(new Error(parsed?.error?.message || `Anthropic HTTP ${res.statusCode}`));
+            return reject(new Error(errMsg));
           }
           const usage = parsed.usage || {};
           const billed = recordAiUsage(db, {
@@ -249,6 +258,7 @@ async function reviewCandidateWithClaude({
   brainState = null,
   recentLessons = [],
   macroSummary = null,
+  shadowStats = null,
   forceFresh = false
 } = {}) {
   const p = candidate?.executionPlan || {};
@@ -273,7 +283,7 @@ async function reviewCandidateWithClaude({
     return { ...fallback, budgetBlocked: budget.blockedReason };
   }
 
-  // Ultra-compact JSON context (~180 input tokens -> ~₹0.04 per call!)
+  // Ultra-compact JSON context (~200 input tokens -> ~₹0.04 per call!)
   const ctx = {
     sym,
     side,
@@ -283,9 +293,11 @@ async function reviewCandidateWithClaude({
     sl: p.stopLoss,
     t1: p.target1,
     rr: p.netRR,
+    fee: p.stopFees || 0,
     sc: candidate?.compositeRankScore || candidate?.confidence,
     h60: candidate?.historicalEdge ? `${candidate.historicalEdge.winRate}%/${candidate.historicalEdge.profitFactor}x` : '-',
     y25: candidate?.multiYearSwingEdge ? `${candidate.multiYearSwingEdge.profitFactor}x` : '-',
+    shd: shadowStats ? `${shadowStats.graded}sig/${shadowStats.winRate}%WR/₹${Math.round(shadowStats.netPnlRs)}` : '-',
     rg: `${brainState?.regime?.regime || 'NA'}(${brainState?.regime?.advPct ?? 50}%)`,
     gov: brainState?.equityGovernor?.state || 'NORMAL',
     mac: macroSummary ? `${macroSummary.greenCount}/12` : '-',
@@ -299,7 +311,7 @@ async function reviewCandidateWithClaude({
       apiKey,
       maxTokens: 140,
       timeoutMs: 6000,
-      system: 'CRO reviewing a pre-validated Indian ₹15K trade. Only VETO for a clear contradiction or repeated losing lesson. Strict JSON: {"verdict":"CONFIRM"|"HALVE_SIZE"|"VETO","rationale":"<max 14 words>"}',
+      system: 'Strict Quant CRO protecting a ₹15K Zerodha account. VETO if fee drag is high, shadow WR<40% with losses, or lessons/regime contradict the trade. Strict JSON: {"verdict":"CONFIRM"|"HALVE_SIZE"|"VETO","rationale":"<max 14 words>"}',
       userContent: JSON.stringify(ctx)
     });
     const parsed = parseJsonSafe(resp.text);
@@ -319,7 +331,81 @@ async function reviewCandidateWithClaude({
 }
 
 /**
- * Nightly EOD AI Brain Post-Mortem Analyst (Max 1×/day per dateIst · ~₹0.10/day).
+ * 09:05 IST Pre-Market CNC Washout & Champion Trap Screener (Max 1×/day · ~₹0.12/day).
+ * Screens All-Weather RSI(2)<=5 washouts & top CNC Swing Champions to block fundamental
+ * value traps (fraud, SEBI action, earnings collapse) while confirming panic dips.
+ */
+async function screenCncCandidatesWithClaude({
+  db = null,
+  apiKey,
+  candidates = [],
+  regime = null,
+  macroSummary = null,
+  forceFresh = false
+} = {}) {
+  const clean = (candidates || []).filter(c => c && c.symbol).slice(0, 8);
+  if (!clean.length) return { ok: true, source: 'NO_CANDIDATES', decisions: {}, vetoSet: [] };
+  const dateKey = `claude_cnc_screen_${getIstStamps().dateIst}`;
+  if (!forceFresh) {
+    const cached = getCached(dateKey);
+    if (cached) return { ...cached, cached: true };
+  }
+  const fallback = {
+    ok: true,
+    source: 'DETERMINISTIC_FALLBACK',
+    decisions: Object.fromEntries(clean.map(c => [c.symbol, { verdict: 'BUY_PANIC_DIP', rationale: 'Quant CNC criteria passed' }])),
+    vetoSet: []
+  };
+  if (!apiKey || apiKey.length < 10) return fallback;
+  const budget = getAiBudgetStatus(db);
+  if (!budget.allowed) return { ...fallback, budgetBlocked: budget.blockedReason };
+
+  const ctx = {
+    dt: getIstStamps().dateIst,
+    rg: regime ? `${regime.regime}(Br ${regime.advPct}%)` : 'NA',
+    mac: macroSummary ? `${macroSummary.verdict || ''} ${macroSummary.greenCount}/12` : '-',
+    stocks: clean.map(c => ({
+      sym: c.symbol,
+      mode: c.mode || 'CNC',
+      px: c.price,
+      drop3: c.drop3dPct ?? null,
+      rsi2: c.rsi2 ?? null,
+      pf25y: c.pf25y ?? null
+    }))
+  };
+
+  try {
+    const resp = await callAnthropicHaiku({
+      db,
+      endpoint: 'cnc_trap_screen',
+      apiKey,
+      maxTokens: 280,
+      timeoutMs: 8000,
+      system: 'Indian equity CNC portfolio manager screening Nifty-50 washouts/swing leaders for ₹0-brokerage delivery. Flag TRAP_VETO only for severe governance/structural risk or extreme macro headwind; otherwise BUY_PANIC_DIP or HALVE_SIZE. Strict JSON: {"decisions":{"SYMBOL":{"verdict":"BUY_PANIC_DIP"|"HALVE_SIZE"|"TRAP_VETO","rationale":"<max 10 words>"}}}',
+      userContent: JSON.stringify(ctx)
+    });
+    const parsed = parseJsonSafe(resp.text);
+    const decisions = parsed.decisions || {};
+    const vetoSet = Object.entries(decisions)
+      .filter(([, v]) => String(v?.verdict || '').toUpperCase() === 'TRAP_VETO')
+      .map(([k]) => String(k).toUpperCase());
+    const result = {
+      ok: true,
+      source: 'CLAUDE_HAIKU_CNC_SCREENER',
+      decisions,
+      vetoSet,
+      costInr: resp.usage?.costInr || 0,
+      screenedAt: new Date().toISOString()
+    };
+    return setCached(dateKey, result, 18 * 3600 * 1000);
+  } catch (err) {
+    return { ...fallback, error: err.message };
+  }
+}
+
+/**
+ * Nightly EOD AI Brain Post-Mortem Analyst (Max 1×/day per dateIst · ~₹0.12/day).
+ * Now ingests BOTH real paper_trades AND full-day signal_audit_log shadow accuracy!
  */
 async function generateClaudePostMortemSummary({
   db = null,
@@ -327,6 +413,7 @@ async function generateClaudePostMortemSummary({
   report,
   dayTrades = [],
   brainState = null,
+  signalAccuracy = null,
   forceFresh = false
 } = {}) {
   if (!apiKey || apiKey.length < 10) return null;
@@ -338,11 +425,13 @@ async function generateClaudePostMortemSummary({
   const budget = getAiBudgetStatus(db);
   if (!budget.allowed) return null;
 
+  const shSum = signalAccuracy?.summary || null;
   const ctx = {
     dt: report?.dateIst,
     rg: `${report?.regime}(Nifty ${report?.niftyPct}%, Br ${report?.advPct}%)`,
     ex: report?.executionScore,
     day: `${report?.tradesCount || 0}tr (${report?.wins || 0}W/${report?.losses || 0}L, Net ₹${report?.netPnlDay || 0}, Fee ₹${report?.feesDay || 0})`,
+    shd: shSum ? `${shSum.todayTotal || 0}sig today (${shSum.graded} grd 30d, ${shSum.winRate}%WR, PF ${shSum.profitFactor}x, Net ₹${Math.round(shSum.netPnlRs || 0)})` : '-',
     ch: (report?.championMovers || []).slice(0, 4),
     tr: (dayTrades || []).slice(0, 6).map(t => `${t.symbol} ${t.side} ₹${t.net_pnl} (${t.exit_reason}, MFE ${t.mfe_r ?? '-'}R)`)
   };
@@ -352,9 +441,9 @@ async function generateClaudePostMortemSummary({
       db,
       endpoint: 'eod_post_mortem',
       apiKey,
-      maxTokens: 240,
+      maxTokens: 260,
       timeoutMs: 8000,
-      system: 'Quant CIO reviewing today\'s Indian NSE/MCX session. Cite exact symbols/P&L/MFE. Strict JSON: {"insights":["<i1>","<i2>","<i3>"],"tomorrowFocus":"<1 concise 09:15 directive>"}',
+      system: 'Quant CIO reviewing today\'s Indian NSE/MCX session & shadow signal accuracy. Cite exact symbols/P&L/MFE & propose 1 concrete Shadow Challenger improvement. Strict JSON: {"insights":["<i1>","<i2>","<i3>"],"tomorrowFocus":"<1 concise 09:15 directive>"}',
       userContent: JSON.stringify(ctx)
     });
     const parsed = parseJsonSafe(resp.text);
@@ -379,5 +468,6 @@ module.exports = {
   recordAiUsage,
   callAnthropicHaiku,
   reviewCandidateWithClaude,
+  screenCncCandidatesWithClaude,
   generateClaudePostMortemSummary
 };
