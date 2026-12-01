@@ -228,6 +228,10 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
       </div>
 
       <div id="lt-checks-list" style="display:flex;flex-direction:column;gap:4px;font-family:var(--fm);font-size:9.8px"></div>
+      <div style="margin-top:8px;display:flex;gap:6px;align-items:center;font-family:var(--fm);font-size:9.5px">
+        <input id="lt-manual-token" type="text" placeholder="Redirect failed? Paste full redirected URL or request_token here..." style="flex:1;background:var(--bg3);border:1px solid var(--br);border-radius:5px;padding:5px 8px;color:var(--tx);font-family:var(--fm);font-size:9.5px">
+        <button onclick="submitManualKiteToken()" class="btn-sm" style="margin-left:0;color:var(--cya);border-color:rgba(6,182,212,0.45)">Link Token</button>
+      </div>
     </div>
 
     <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-color:rgba(245,197,66,0.35)">
@@ -1526,6 +1530,38 @@ async function toggleEmergencyKillSwitch() {
   showLiveMsg(d.active ? '🛑 KILL SWITCH ENGAGED — ALL ORDERS HALTED' : '✅ Kill Switch Disarmed', Boolean(d.active));
   loadLiveTradingDesk();
 }
+
+async function submitManualKiteToken() {
+  const inp = document.getElementById('lt-manual-token');
+  const val = (inp?.value || '').trim();
+  if (!val) { showLiveMsg('Paste the redirected URL or request_token first.', true); return; }
+  try {
+    const r = await fetch('/api/kite/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_token: val })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      if (inp) inp.value = '';
+      showLiveMsg(`✅ Zerodha Kite Connected (${d.user || d.userId})!`);
+      loadLiveTradingDesk();
+    } else {
+      showLiveMsg(`Kite Token Error: ${d.error}`, true);
+    }
+  } catch (e) { showLiveMsg(`Kite Token Error: ${e.message}`, true); }
+}
+
+// Surface ?kite_connected=true or ?kite_error=... immediately after Zerodha OAuth redirect
+(function checkKiteRedirectToast() {
+  const qp = new URLSearchParams(window.location.search);
+  if (qp.get('kite_connected') === 'true') {
+    showLiveMsg('✅ Zerodha Kite Connected! Syncing live cash balance & Demat holdings...');
+    history.replaceState({}, '', window.location.pathname);
+  } else if (qp.get('kite_error')) {
+    showLiveMsg(`⚠️ Zerodha Kite Login Error: ${qp.get('kite_error')}`, true);
+    history.replaceState({}, '', window.location.pathname);
+  }
+})();
 
 setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); }, 8000);
 loadLogs();

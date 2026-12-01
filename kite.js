@@ -108,9 +108,9 @@ function loadConfig() {
     }
 
     return {
-      apiKey,
-      apiSecret,
-      redirectUrl
+      apiKey: String(apiKey).trim(),
+      apiSecret: String(apiSecret).trim(),
+      redirectUrl: String(redirectUrl).trim()
     };
   } catch (e) {
     throw new Error(`Failed to load Kite configuration: ${e.message}`);
@@ -225,16 +225,18 @@ function getLoginUrl() {
 
 async function generateSession(requestToken) {
   const config = loadConfig();
-  const hashString = `${config.apiKey}${requestToken}${config.apiSecret}`;
+  const cleanToken = String(requestToken || '').trim();
+  if (!cleanToken) throw new Error('Empty request_token provided.');
+  const hashString = `${config.apiKey}${cleanToken}${config.apiSecret}`;
   const checksum = crypto.createHash('sha256').update(hashString).digest('hex');
-  const postData = `api_key=${encodeURIComponent(config.apiKey)}&request_token=${encodeURIComponent(requestToken)}&checksum=${encodeURIComponent(checksum)}`;
+  const postData = `api_key=${encodeURIComponent(config.apiKey)}&request_token=${encodeURIComponent(cleanToken)}&checksum=${encodeURIComponent(checksum)}`;
 
   const res = await kiteRequest('/session/token', 'POST', postData);
   if (res && res.data && res.data.access_token) {
     saveSession(res.data);
     return res.data;
   }
-  throw new Error('Failed to retrieve access token from Kite');
+  throw new Error(res?.message || 'Failed to retrieve access token from Kite');
 }
 
 async function getProfile() {

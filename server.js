@@ -15,6 +15,7 @@ const https = require('https');
 const url = require('url');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const kite = require('./kite');
 const riskEngine = require('./risk');
 const ticker = require('./kite-ticker');
@@ -980,7 +981,7 @@ function getFallbackMacro(notice) {
 // ─────────────────────────────────────────────────────────────
 // 5. SERVER ROUTER
 // ─────────────────────────────────────────────────────────────
-const server = http.createServer(async (req, res) => {
+const handleHttpRequest = async (req, res) => {
   const origin = req.headers.origin;
 
   // Strict Hostile Origin Rejection for Mutations
@@ -2030,6 +2031,7 @@ const server = http.createServer(async (req, res) => {
     // 4. Kite Universal Request Token Interceptor & Login
     if (query.request_token) {
       const targetReturn = (lastKiteLoginReturnPath && lastKiteLoginReturnPath.startsWith('/')) ? lastKiteLoginReturnPath : '/mcx-logger.html';
+      console.log(`🔑 [KITE CALLBACK] Received request_token on ${pathname} (returnTo=${targetReturn})`);
       try {
         await kite.generateSession(query.request_token);
         console.log('✅ Kite session successfully authenticated via request_token');
@@ -2051,6 +2053,7 @@ const server = http.createServer(async (req, res) => {
         lastKiteLoginReturnPath = String(query.returnTo);
       }
       const loginUrl = kite.getLoginUrl();
+      console.log(`🔐 [KITE LOGIN] Redirecting user to Zerodha Kite Connect OAuth (returnTo=${lastKiteLoginReturnPath})`);
       // If client requests JSON explicitly via Accept header or query param json=true, return JSON.
       // Otherwise, redirect directly to Kite login portal for seamless browser navigation.
       const wantsJson = query.json === 'true' || (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers.accept.includes('text/html'));
@@ -2060,6 +2063,34 @@ const server = http.createServer(async (req, res) => {
       }
       res.writeHead(302, { 'Location': loginUrl });
       return res.end();
+    }
+
+    // 4b. Manual Kite Request Token / Redirect URL Exchange Fallback (POST /api/kite/token)
+    if (pathname === '/api/kite/token' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          let raw = String(data.request_token || data.token || data.url || '').trim();
+          // Allow pasting the entire Zerodha redirect URL containing ?request_token=...
+          const m = raw.match(/request_token=([^&\s]+)/i);
+          if (m && m[1]) raw = decodeURIComponent(m[1]);
+          if (!raw) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Missing request_token (paste either the token or full redirect URL).' }));
+          }
+          const sess = await kite.generateSession(raw);
+          console.log(`✅ Kite session authenticated via manual token paste (${sess.user_name || sess.user_id})`);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, user: sess.user_name || sess.user_id, userId: sess.user_id }));
+        } catch (err) {
+          console.warn('⚠️ Manual Kite token exchange error:', err.message);
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
     }
 
     // 5. Kite Auth Callback
@@ -3248,7 +3279,33 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: err.message }));
   }
+};
+
+const server = http.createServer(handleHttpRequest);
+// Secondary IPv6 loopback (::1) server so http://localhost:8000 works seamlessly on macOS (e.g. Kite OAuth redirects!)
+const serverV6 = http.createServer(handleHttpRequest);
+serverV6.on('error', (err) => {
+  if (err && err.code !== 'EADDRINUSE' && err.code !== 'EAFNOSUPPORT') {
+    console.warn('⚠️ IPv6 loopback listener notice:', err.message);
+  }
 });
+
+function spawnBackgroundScript(relScriptPath, label) {
+  try {
+    const absPath = path.join(__dirname, relScriptPath);
+    const child = spawn(process.execPath, [absPath], {
+      cwd: __dirname,
+      stdio: 'ignore',
+      detached: false
+    });
+    child.on('error', (e) => console.error(`⚠️ [BG ${label}] spawn error:`, e.message));
+    child.on('exit', (code) => console.log(`✅ [BG ${label}] finished (exit ${code})`));
+    return child;
+  } catch (e) {
+    console.error(`⚠️ [BG ${label}] failed:`, e.message);
+    return null;
+  }
+}
 
 /**
  * Safe Online SQLite Backup via `VACUUM INTO` (works cleanly alongside WAL mode).
@@ -3277,12 +3334,17 @@ function createSafeSqliteBackup(database, dateLabel = null, maxRetention = 14) {
   }
 }
 
-// Explicitly bind to loopback 127.0.0.1
+// Explicitly bind to IPv4 (127.0.0.1) AND IPv6 (::1) strict loopback so BOTH 127.0.0.1:8000 and localhost:8000 respond instantly
 server.listen(PORT, HOST, () => {
   console.log(`🔒 Hardened Server running securely on http://${HOST}:${PORT}`);
   console.log(`🛡️ Paper Trading Mode: ${process.env.ENABLE_LIVE_ORDERS === 'true' ? 'DISABLED (LIVE)' : 'ACTIVE (SAFE)'}`);
-  
-  // On startup catch-up: detect any missing sessions from the last 60 days
+  try {
+    serverV6.listen(PORT, '::1', () => {
+      console.log(`🔒 IPv6 Loopback mirror active on http://[::1]:${PORT} (localhost compatible)`);
+    });
+  } catch (_) {}
+
+  // On startup catch-up: run 5m archiver check in a non-blocking background child process
   setTimeout(() => {
     try {
       const { catchUpMissingSessions } = require('./scripts/archive_candles');
@@ -3305,7 +3367,11 @@ server.listen(PORT, HOST, () => {
 // Secondary Gap-Fill Run: 08:30 IST next morning on weekdays (pre-market audit)
 // ─────────────────────────────────────────────────────────────
 const { getKolkataTime, isNseTradingDay } = require('./shared/nse_holidays');
-let lastArchivedPrimaryDate = null;
+// Skip duplicate EOD re-runs after daemon restarts if today's EOD backup already completed!
+const _initDateIst = getKolkataTime().dateStr;
+let lastArchivedPrimaryDate = fs.existsSync(path.join(__dirname, 'backups', `market_data_${_initDateIst}.db`))
+  ? _initDateIst
+  : null;
 let lastArchivedMorningDate = null;
 
 setInterval(() => {
@@ -3313,21 +3379,21 @@ setInterval(() => {
     const kt = getKolkataTime();
     if (!isNseTradingDay(kt.dateStr)) return; // Quietly skip weekends and holidays
 
-    // 1. Primary Run: Once past 16:30 IST — 5m Archiver + Official NSE Daily Bhavcopy + 2.5Y Champion Re-Score + Brain Post-Mortem
+    // 1. Primary Run: Once past 16:30 IST — Non-blocking BG 5m Archiver + NSE Bhavcopy + Brain Post-Mortem + BG Proof
     if (kt.hour > 16 || (kt.hour === 16 && kt.minute >= 30)) {
       if (lastArchivedPrimaryDate !== kt.dateStr) {
         lastArchivedPrimaryDate = kt.dateStr;
-        console.log(`⏰ [SCHEDULER 16:30 IST] Running primary EOD pipeline (5m + NSE Bhavcopy + Brain Post-Mortem) for ${kt.dateStr}...`);
-        const { runArchiver } = require('./scripts/archive_candles');
-        runArchiver().catch(e => console.error('Scheduler EOD archiver error:', e.message));
+        console.log(`⏰ [SCHEDULER 16:30 IST] Launching non-blocking EOD pipeline for ${kt.dateStr}...`);
+        // Run heavy 5m archiver in separate child process so HTTP server & Kite OAuth callbacks NEVER freeze!
+        spawnBackgroundScript('scripts/archive_candles.js', 'EOD-5M-ARCHIVER');
 
-        // Incremental Official NSE Bhavcopy sync (latest 3m chunk across all 50 Nifty stocks) + Brain Post-Mortem
+        // Incremental Official NSE Bhavcopy sync + Brain Post-Mortem
         (async () => {
           try {
             const { archiveDailyNseHistory } = require('./scripts/archive_daily_nse');
             await archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 300 });
-            const bt = swingBacktest.runMultiYearSwingBacktest(db, { saveToFile: true });
-            const awBt = allWeatherEngine.runAllWeatherBacktest(db, { saveToFile: true });
+            const bt = swingBacktest.loadCachedSwingBacktest() || swingBacktest.runMultiYearSwingBacktest(db, { saveToFile: true });
+            const awBt = allWeatherEngine.loadCachedAllWeatherBacktest() || allWeatherEngine.runAllWeatherBacktest(db, { saveToFile: true });
             const ov = await nseMcpClient.getLiveMarketOverview(true).catch(() => autoPilotState.nseMcpOverview);
             if (ov) autoPilotState.nseMcpOverview = ov;
             const brainEod = tradingBrain.evaluateBrainState({
@@ -3371,13 +3437,9 @@ setInterval(() => {
               dateIst: kt.dateStr
             });
             const bk = createSafeSqliteBackup(db, kt.dateStr);
-            try {
-              const { runHistoricalSignalReplay } = require('./scripts/replay_historical_signals');
-              runHistoricalSignalReplay();
-            } catch (_) {}
-            try {
-              modelProofSuite.runModelProofSuite({ db, saveToFile: true });
-            } catch (_) {}
+            // Offload heavy replay & 10K Monte Carlo proof refreshes to background child processes
+            spawnBackgroundScript('scripts/replay_historical_signals.js', 'EOD-SIGNAL-REPLAY');
+            spawnBackgroundScript('scripts/model_proof_suite.js', 'EOD-MODEL-PROOF');
             console.log(`🧠 [EOD BRAIN ${kt.dateStr} · ${pm.source}] Regime: ${pm.regime} | ExecScore: ${pm.executionScore}/100 | Day P&L: ₹${pm.netPnlDay} | Champions: ${bt.provenChampionsCount} | Backup: ${bk.ok ? bk.file : 'skipped'}`);
           } catch (e) {
             console.error('Scheduler EOD Brain pipeline error:', e.message);
