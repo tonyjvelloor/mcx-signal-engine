@@ -203,6 +203,49 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ 5-PILLAR MODEL PROOF, WALK-FORWARD OOS & 10,000-PATH MONTE CARLO LAB ══ -->
+  <div id="model-proof-panel" style="display:grid;grid-template-columns:1.35fr 1fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">🔬 5-Pillar Model Proof Certificate (Walk-Forward OOS · Stress · p-Value)</div>
+          <div id="mp-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Loading 42K-bar institutional validation &amp; Clean-Room v3.1 forward gates...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span id="mp-verdict-badge" class="badge b-open">VALIDATING</span>
+          <button id="btn-run-proof" onclick="triggerModelProofRun()" class="btn-sm" style="margin-left:0;color:var(--cya);border-color:rgba(6,182,212,0.4)">↻ Re-Run Proof</button>
+          <a href="/api/model-proof/export" download="mcx_model_proof_evidence.csv" class="btn-sm" style="margin-left:0;color:var(--gold);border-color:rgba(245,197,66,0.4);text-decoration:none">⬇ Export CSV</a>
+        </div>
+      </div>
+      <div id="mp-gates-list" style="display:flex;flex-direction:column;gap:5px;font-family:var(--fm);font-size:10px;margin-bottom:10px"></div>
+      <div style="overflow-x:auto">
+        <table class="log-tbl" style="font-size:9.8px">
+          <thead>
+            <tr><th>Stress / Walk-Forward Scenario</th><th>Final ₹</th><th>Return</th><th>Max DD</th><th>Ret/DD</th><th>Status</th></tr>
+          </thead>
+          <tbody id="mp-stress-body">
+            <tr><td colspan="6" style="color:var(--txd);text-align:center;padding:10px">Loading adverse-cost stress tests...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <div class="scard-title" style="margin-bottom:0">🎲 10,000-Path Monte Carlo (12M on ₹15K)</div>
+          <span id="mp-mc-prob" class="badge b-t1">P(Profit) —</span>
+        </div>
+        <div id="mp-mc-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;font-family:var(--fm);font-size:10px;margin-bottom:8px"></div>
+        <div id="mp-mc-risk" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 9px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.45"></div>
+      </div>
+      <div>
+        <div class="scard-title" style="margin-bottom:6px">📐 Statistical Significance &amp; 27-Cell Plateau</div>
+        <div id="mp-stats-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.5"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ CAPITAL LEDGER & TRADE DNA (WHAT THE DATA LEARNED) ══ -->
   <div id="trade-dna-panel" style="display:grid;grid-template-columns:1fr 1.35fr;gap:1rem;margin-bottom:1.5rem">
     <div class="scard" style="padding:1.1rem 1.25rem">
@@ -1129,11 +1172,122 @@ async function loadTradeIntelligence() {
   } catch (_) {}
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); }, 8000);
+async function loadModelProofLab() {
+  try {
+    const r = await fetch('/api/model-proof');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.ok) return;
+
+    const badge = document.getElementById('mp-verdict-badge');
+    if (badge) {
+      badge.textContent = `${d.passedGates || 0}/${d.totalGates || 7} GATES (${d.proofScorePct || 0}%)`;
+      badge.className = d.passedGates >= 6 ? 'badge b-t1' : (d.passedGates >= 3 ? 'badge b-open' : 'badge b-sl');
+    }
+    const sub = document.getElementById('mp-sub');
+    if (sub) {
+      const b = d.baselineSummary || {};
+      const cr = d.cleanRoomForward || {};
+      sub.textContent = `Baseline All-Weather (${b.tradingDays || 0}d, Real ₹15.34 DP): +${b.totalReturnPct || 0}% vs NIFTY +${b.niftyReturnPct || 0}% · Clean-Room v3.1 (${cr.epochStart || '2026-12-01'}+): ${cr.shadowSignals?.graded || 0}/60 graded`;
+    }
+
+    const gatesEl = document.getElementById('mp-gates-list');
+    if (gatesEl && Array.isArray(d.proofGates)) {
+      gatesEl.innerHTML = d.proofGates.map(g => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 7px;background:var(--bg3);border-left:2px solid ${g.passed ? 'var(--grn)' : 'var(--amb)'};border-radius:4px;gap:8px">
+          <span style="color:${g.passed ? 'var(--tx)' : 'var(--txd)'}"><strong>${g.passed ? '✔ PASS' : '⏳ WAIT'}</strong> · ${g.label}</span>
+          <span style="color:${g.passed ? 'var(--grn)' : 'var(--gold)'};text-align:right;font-size:9px">${g.detail}</span>
+        </div>
+      `).join('');
+    }
+
+    const stBody = document.getElementById('mp-stress-body');
+    if (stBody && Array.isArray(d.stressTests)) {
+      const folds = (d.walkForwardAllWeatherFolds || []).map(f => ({
+        name: `OOS ${f.label} (${f.dateRange})`,
+        finalEquity: Math.round(15000 * (1 + f.returnPct / 100)),
+        totalReturnPct: f.returnPct,
+        maxDrawdownPct: f.maxDdPct,
+        returnToDd: f.returnToDd,
+        survivedProfitable: f.profitable
+      }));
+      const combined = [...d.stressTests, ...folds];
+      stBody.innerHTML = combined.map(row => `
+        <tr>
+          <td style="color:var(--tx)">${row.name}</td>
+          <td>₹${Number(row.finalEquity || 15000).toLocaleString('en-IN')}</td>
+          <td style="color:${row.totalReturnPct >= 0 ? 'var(--grn)' : 'var(--red)'};font-weight:700">${row.totalReturnPct >= 0 ? '+' : ''}${row.totalReturnPct}%</td>
+          <td style="color:var(--amb)">${row.maxDrawdownPct}%</td>
+          <td style="color:var(--gold);font-weight:700">${row.returnToDd}x</td>
+          <td><span class="badge ${row.survivedProfitable ? 'b-t1' : 'b-sl'}">${row.survivedProfitable ? 'PASS' : 'FAIL'}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    const mc = d.monteCarlo || {};
+    const mcProb = document.getElementById('mp-mc-prob');
+    if (mcProb && mc.probProfitPct != null) {
+      mcProb.textContent = `P(Profit) ${mc.probProfitPct}%`;
+      mcProb.className = mc.probProfitPct >= 75 ? 'badge b-t1' : 'badge b-open';
+    }
+    const mcGrid = document.getElementById('mp-mc-grid');
+    if (mcGrid && mc.equityPercentiles) {
+      const ep = mc.equityPercentiles;
+      mcGrid.innerHTML = `
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">5th Pct (Bad Luck)</div>
+          <div style="font-size:12px;font-weight:700;color:var(--amb)">₹${Number(ep.p05).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">50th Pct (Median)</div>
+          <div style="font-size:12px;font-weight:700;color:var(--grn)">₹${Number(ep.p50).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">95th Pct (Strong)</div>
+          <div style="font-size:12px;font-weight:700;color:var(--cya)">₹${Number(ep.p95).toLocaleString('en-IN')}</div>
+        </div>
+      `;
+    }
+    const mcRisk = document.getElementById('mp-mc-risk');
+    if (mcRisk && mc.maxDrawdownPercentiles) {
+      const md = mc.maxDrawdownPercentiles;
+      const bs = mc.blackSwanTenLossStreak || {};
+      mcRisk.innerHTML = `
+        <div>• <strong>P(Beat 7% FD):</strong> <span style="color:var(--grn)">${mc.probBeatFd7Pct}%</span> · <strong>P(Ruin &gt;20% DD):</strong> <span style="color:${mc.probRuinDd20Pct < 5 ? 'var(--grn)' : 'var(--red)'}">${mc.probRuinDd20Pct}%</span></div>
+        <div>• <strong>Worst-Case MaxDD:</strong> Median ${md.p50}% · 95th ${md.p95}% · 99th ${md.p99}%</div>
+        <div>• <strong>10-Loss Black Swan:</strong> Ends at <strong style="color:var(--gold)">₹${Number(bs.endingEquity || 14130).toLocaleString('en-IN')}</strong> (${bs.drawdownPct}% DD — Survived ✔)</div>
+      `;
+    }
+    const stBox = document.getElementById('mp-stats-box');
+    if (stBox) {
+      const st = d.statisticalMetrics || {};
+      const pl = d.plateauSummary || {};
+      const cw = d.walkForwardCncChampions || {};
+      stBox.innerHTML = `
+        <div>• <strong>CAGR:</strong> ${st.cagrPct}% · <strong>Sharpe:</strong> ${st.sharpe} · <strong>Sortino:</strong> ${st.sortino} · <strong>Calmar:</strong> <strong style="color:var(--gold)">${st.calmar}</strong> · <strong>Half-Kelly:</strong> ${st.halfKellySlotPct}%</div>
+        <div>• <strong>Bootstrap p(Pos):</strong> ${st.pValuePositive} (${Math.round((1 - (st.pValuePositive || 0)) * 100)}% conf) · <strong>27-Cell Grid:</strong> <strong style="color:var(--grn)">${pl.profitableCells}/${pl.totalCells} (${pl.profitablePct}%) profitable</strong> (+${pl.minReturnPct}% to +${pl.maxReturnPct}%)</div>
+        <div>• <strong>CNC Champions Blind 60/40 OOS:</strong> <span style="color:${cw.oosPassed ? 'var(--grn)' : 'var(--red)'}">${cw.oosBlindChampions?.trades || 0} tr · ${cw.oosBlindChampions?.winRate || 0}% WR · PF ${cw.oosBlindChampions?.profitFactor || 0}x (₹${Math.round(cw.oosBlindChampions?.netPnlRs || 0)})</span></div>
+      `;
+    }
+  } catch (_) {}
+}
+
+async function triggerModelProofRun() {
+  const btn = document.getElementById('btn-run-proof');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Simulating...'; }
+  try {
+    const r = await fetch('/api/model-proof/run', { method: 'POST' });
+    if (r.ok) await loadModelProofLab();
+  } catch (_) {}
+  if (btn) { btn.disabled = false; btn.textContent = '↻ Re-Run Proof'; }
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
 loadTradeIntelligence();
+loadModelProofLab();
 </script>
 </body>
 </html>

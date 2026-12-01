@@ -34,6 +34,7 @@ const allWeatherEngine = require('./shared/all_weather_engine');
 const claudeDesk = require('./shared/claude_desk');
 const signalAuditor = require('./shared/signal_auditor');
 const tradeIntelligence = require('./shared/trade_intelligence');
+const modelProofSuite = require('./scripts/model_proof_suite');
 
 const PORT = process.env.PORT || 8000;
 const HOST = '127.0.0.1'; // Strict loopback binding
@@ -1369,6 +1370,59 @@ const server = http.createServer(async (req, res) => {
         const dna = tradeIntelligence.analyzeTradeDNA(trades, patternMemory);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: true, capitalLedger, dna, patternMemory, trades }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    // 1d2l. 5-Pillar Institutional Model Proof, Walk-Forward OOS & 10,000-Path Monte Carlo Suite
+    if (pathname === '/api/model-proof' && req.method === 'GET') {
+      try {
+        let proof = modelProofSuite.loadCachedModelProof();
+        if (!proof || !proof.ok) {
+          proof = modelProofSuite.runModelProofSuite({ db, saveToFile: true });
+        } else {
+          // <1ms live refresh of Clean-Room v3.1 forward counters without re-running 10K MC on every poll
+          const cr = modelProofSuite.auditCleanRoomForwardEpoch(db);
+          proof.cleanRoomForward = cr;
+          if (Array.isArray(proof.proofGates)) {
+            const g = proof.proofGates.find(x => x.id === 'clean_forward');
+            if (g) {
+              g.passed = cr.shadowSignals.graded >= 60 && cr.paperTrades.netPnlRs >= 0;
+              g.detail = `${cr.shadowSignals.graded}/60 graded shadows · ${cr.paperTrades.closed} closed v3.1 trades (Net ₹${cr.paperTrades.netPnlRs})`;
+            }
+            proof.passedGates = proof.proofGates.filter(x => x.passed).length;
+            proof.proofScorePct = Math.round((proof.passedGates / proof.proofGates.length) * 100);
+          }
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(proof));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/model-proof/run' && req.method === 'POST') {
+      try {
+        const proof = modelProofSuite.runModelProofSuite({ db, saveToFile: true });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(proof));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/model-proof/export' && req.method === 'GET') {
+      try {
+        const csv = modelProofSuite.exportProofEvidenceCsv(db);
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="mcx_model_proof_evidence.csv"'
+        });
+        return res.end(csv);
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -3096,6 +3150,9 @@ setInterval(() => {
               const { runHistoricalSignalReplay } = require('./scripts/replay_historical_signals');
               runHistoricalSignalReplay();
             } catch (_) {}
+            try {
+              modelProofSuite.runModelProofSuite({ db, saveToFile: true });
+            } catch (_) {}
             console.log(`🧠 [EOD BRAIN ${kt.dateStr} · ${pm.source}] Regime: ${pm.regime} | ExecScore: ${pm.executionScore}/100 | Day P&L: ₹${pm.netPnlDay} | Champions: ${bt.provenChampionsCount} | Backup: ${bk.ok ? bk.file : 'skipped'}`);
           } catch (e) {
             console.error('Scheduler EOD Brain pipeline error:', e.message);
@@ -3114,8 +3171,10 @@ setInterval(() => {
       }
     }
 
-    // 3. Automated All-Weather CNC Morning Rebalance: 09:20 IST on NSE trading days (Next-Day Open Fill)
-    if (kt.hour === 9 && kt.minute >= 20 && kt.minute < 35 && autoPilotState.enabled && !killSwitchState.active) {
+    // 3. Automated All-Weather CNC Once-Per-Day Rebalance: 09:20–15:10 IST on NSE trading days
+    //    (Widened window ensures rebalance + LIQUIDBEES yield park still runs cleanly if Mac woke after 09:35!)
+    const awMins = kt.hour * 60 + kt.minute;
+    if (awMins >= (9 * 60 + 20) && awMins <= (15 * 60 + 10) && autoPilotState.enabled && !killSwitchState.active) {
       if (autoPilotState.lastAllWeatherRebalanceDate !== kt.dateStr) {
         autoPilotState.lastAllWeatherRebalanceDate = kt.dateStr;
         console.log(`🌍 [ALL-WEATHER 09:20 IST] Running daily ₹0-brokerage CNC rebalance for ${kt.dateStr}...`);

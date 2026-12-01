@@ -1133,5 +1133,45 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   });
   assert.strictEqual(cncEodRes.closed.length, 0, 'Ratcheted CNC_SWING winner must stay open multi-day past 15:20 IST');
 
-  console.log('✓ Test 28 Passed: Winning-Side v3.1 (Candle Sanitizer, Local SQLite CNC Swing, Anti-Deadlock Probe, CNC Ratchet Preservation & Claude CNC Trap Screener) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 28 Passed: Winning-Side v3.1 (Candle Sanitizer, Local SQLite CNC Swing, Anti-Deadlock Probe, CNC Ratchet Preservation & Claude CNC Trap Screener) verified.');
+
+  // =========================================================================
+  // Test 29: 5-Pillar Model Proof Suite, +0.70R Shadow Ratchet Parity & CSV Export
+  // =========================================================================
+  const proofMod = require('../scripts/model_proof_suite');
+  const shRatDb = new DatabaseSync(':memory:');
+  signalAuditor.ensureSignalAuditSchema(shRatDb);
+  // Open shadow signal: Entry 1000, SL 990 (1R = 10), T1 1020
+  signalAuditor.recordAuditedSignal(shRatDb, {
+    evalObj: {
+      assetType: 'STOCK', symbol: 'SBIN', action: 'BUY', confidence: 82, archetype: 'TREND_RUNNER',
+      executionPlan: { tradingsymbol: 'SBIN', exchange: 'NSE', bucket: 'MIS_INTRADAY', side: 'BUY', qty: 10, lotMultiplier: 1, entryPrice: 1000, stopLoss: 990, target1: 1020, netRR: 1.8 }
+    },
+    decision: 'EXECUTED',
+    applyEntrySlippage: false
+  });
+  // Step 1: Move to +0.85R (1008.5) -> updates mfe_r = 0.85 without hitting T1
+  signalAuditor.gradeOpenShadowSignals(shRatDb, {
+    latestPrices: { SBIN: { price: 1008.5, high: 1008.5, low: 1000, isLive: true } },
+    sessionInfo: { isNseEodCutoff: false, isMcxEodCutoff: false },
+    applyExitSlippage: false
+  });
+  // Step 2: Pull back to 998 -> MUST trigger SHADOW_BE_RATCHET at ~1000.8 instead of full SL loss at 990!
+  const ratGraded = signalAuditor.gradeOpenShadowSignals(shRatDb, {
+    latestPrices: { SBIN: { price: 998, high: 1001, low: 998, isLive: true } },
+    sessionInfo: { isNseEodCutoff: false, isMcxEodCutoff: false },
+    applyExitSlippage: false
+  });
+  assert.strictEqual(ratGraded.graded.length, 1);
+  assert.strictEqual(ratGraded.graded[0].exitReason, 'SHADOW_BE_RATCHET', 'Shadow signal >=+0.70R MFE must close via SHADOW_BE_RATCHET instead of full SL');
+  assert.ok(ratGraded.graded[0].exitPrice > 1000, 'Breakeven ratchet exit must be above entry');
+
+  // Verify CSV export produces valid header + rows
+  const csvOut = proofMod.exportProofEvidenceCsv(shRatDb);
+  assert.ok(csvOut.startsWith('SECTION,DATE_IST,SYMBOL,'), 'CSV export must start with standard audit header');
+  assert.ok(csvOut.includes('SHADOW_SIGNAL') && csvOut.includes('SBIN'), 'CSV export must contain shadow signal evidence row');
+
+  const crEmpty = proofMod.auditCleanRoomForwardEpoch(shRatDb);
+  assert.strictEqual(crEmpty.epochStart, '2026-12-01');
+  console.log('✓ Test 29 Passed: 5-Pillar Model Proof Suite, +0.70R Shadow Ratchet Parity, Clean-Room Epoch & CSV Export verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

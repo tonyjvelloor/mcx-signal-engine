@@ -330,13 +330,21 @@ function gradeOpenShadowSignals(db, {
     let exitReason = null;
     let rawExitPrice = null;
 
+    // Mirror live +0.70R Breakeven Ratchet parity: if this shadow signal previously reached >= +0.70R MFE,
+    // its effective stop trails to breakeven (+0.08% fee buffer) so shadow accuracy matches real Auto-Pilot!
+    const prevMfeR = Number(row.mfe_r || 0);
+    const ratchetArmed = prevMfeR >= 0.70;
+    const effectiveSl = ratchetArmed
+      ? (side === 'BUY' ? +(entry * 1.0008).toFixed(2) : +(entry * 0.9992).toFixed(2))
+      : sl;
+
     // 1. Check SL FIRST (conservative — never assumes favorable intrabar ordering)
-    if (side === 'BUY' && barLow <= sl) {
-      exitReason = 'SHADOW_SL_LOSS';
-      rawExitPrice = sl;
-    } else if (side === 'SELL' && barHigh >= sl) {
-      exitReason = 'SHADOW_SL_LOSS';
-      rawExitPrice = sl;
+    if (side === 'BUY' && barLow <= effectiveSl) {
+      exitReason = ratchetArmed ? 'SHADOW_BE_RATCHET' : 'SHADOW_SL_LOSS';
+      rawExitPrice = effectiveSl;
+    } else if (side === 'SELL' && barHigh >= effectiveSl) {
+      exitReason = ratchetArmed ? 'SHADOW_BE_RATCHET' : 'SHADOW_SL_LOSS';
+      rawExitPrice = effectiveSl;
     } else if (side === 'BUY' && barHigh >= t1) {
       exitReason = 'SHADOW_T1_WIN';
       rawExitPrice = t1;
@@ -639,8 +647,10 @@ function getSignalAccuracyReport(db, { days = 30, limitRecent = 60, formingSetup
   `).all(cutoffIst);
 
   const todayRows = rows.filter(r => r.date_ist === todayIst);
+  const cleanEpochRows = rows.filter(r => r.date_ist >= '2026-12-01');
   const summary = summarizeGroup(rows);
   const todaySummary = summarizeGroup(todayRows);
+  const cleanEpochSummary = summarizeGroup(cleanEpochRows);
 
   // Group by Decision / Filter
   const decisionMap = {};
@@ -759,6 +769,10 @@ function getSignalAccuracyReport(db, { days = 30, limitRecent = 60, formingSetup
     byArchetype,
     bySessionWindow,
     bySymbol,
+    cleanEpoch: {
+      epochStart: '2026-12-01',
+      ...cleanEpochSummary
+    },
     formingSetups: Array.isArray(formingSetups) ? formingSetups : [],
     recentSignals: rows.slice(0, limitRecent),
     historicalReplay: loadHistoricalReplayReport()
