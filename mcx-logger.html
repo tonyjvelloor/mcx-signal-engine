@@ -213,7 +213,8 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span id="lt-ready-badge" class="badge b-open">CHECKING</span>
-          <a href="/api/kite/login?returnTo=/mcx-logger.html" class="btn-sm" style="margin-left:0;color:var(--grn);border-color:rgba(16,185,129,0.5);text-decoration:none;font-weight:700">🔐 Connect Zerodha Kite</a>
+          <a id="lt-kite-connect-a" href="/api/kite/login?returnTo=/mcx-logger.html" target="_blank" rel="noopener" class="btn-sm" style="margin-left:0;color:var(--grn);border-color:rgba(16,185,129,0.5);text-decoration:none;font-weight:700">🔐 Connect Zerodha Kite ↗</a>
+          <button onclick="copyLoggerKiteUrl()" class="btn-sm" style="margin-left:0;color:var(--gold);border-color:rgba(245,197,66,0.45)">📋 Copy Login URL</button>
         </div>
       </div>
 
@@ -1530,6 +1531,30 @@ async function toggleEmergencyKillSwitch() {
   showLiveMsg(d.active ? '🛑 KILL SWITCH ENGAGED — ALL ORDERS HALTED' : '✅ Kill Switch Disarmed', Boolean(d.active));
   loadLiveTradingDesk();
 }
+
+let _loggerKiteUrl = '';
+async function syncLoggerKiteLink() {
+  try {
+    const r = await fetch('/api/kite/login?json=true&returnTo=/mcx-logger.html');
+    const d = await r.json();
+    if (d && d.loginUrl) {
+      _loggerKiteUrl = d.loginUrl;
+      const a = document.getElementById('lt-kite-connect-a');
+      if (a) a.href = d.loginUrl;
+    }
+  } catch (_) {}
+}
+async function copyLoggerKiteUrl() {
+  if (!_loggerKiteUrl) await syncLoggerKiteLink();
+  if (!_loggerKiteUrl) return;
+  try {
+    await navigator.clipboard.writeText(_loggerKiteUrl);
+    showLiveMsg('✅ Copied Kite Login URL! Open it in Chrome/Safari to log in — this dashboard will connect automatically.');
+  } catch (_) {
+    showLiveMsg(`Open in Chrome/Safari: ${_loggerKiteUrl}`);
+  }
+}
+syncLoggerKiteLink();
 
 async function submitManualKiteToken() {
   const inp = document.getElementById('lt-manual-token');

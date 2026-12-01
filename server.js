@@ -39,6 +39,7 @@ const modelProofSuite = require('./scripts/model_proof_suite');
 const liveExecutor = require('./shared/live_executor');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
+let lastKiteCallbackDebug = null;
 
 async function fetchAllWeatherLiveQuotes(extraSyms = []) {
   const syms = [...new Set(['NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', ...extraSyms.map(s => String(s || '').toUpperCase())].filter(Boolean))];
@@ -2029,21 +2030,30 @@ const handleHttpRequest = async (req, res) => {
     }
 
     // 4. Kite Universal Request Token Interceptor & Login
+    if ((pathname === '/mcx-beginner.html' || pathname === '/mcx-logger.html' || pathname === '/api/kite/callback') && Object.keys(query).length > 0 && !query.kite_connected && !query.kite_error) {
+      const safeQ = { ...query };
+      if (safeQ.request_token) safeQ.request_token = `${String(safeQ.request_token).slice(0, 4)}***`;
+      lastKiteCallbackDebug = { at: new Date().toISOString(), pathname, query: safeQ };
+      console.log(`🔎 [KITE REDIRECT ARRIVED] ${pathname} params=${JSON.stringify(safeQ)}`);
+    }
+
     if (query.request_token) {
       const targetReturn = (lastKiteLoginReturnPath && lastKiteLoginReturnPath.startsWith('/')) ? lastKiteLoginReturnPath : '/mcx-logger.html';
       console.log(`🔑 [KITE CALLBACK] Received request_token on ${pathname} (returnTo=${targetReturn})`);
       try {
-        await kite.generateSession(query.request_token);
-        console.log('✅ Kite session successfully authenticated via request_token');
+        const sess = await kite.generateSession(query.request_token);
+        lastKiteCallbackDebug = { at: new Date().toISOString(), ok: true, user: sess.user_name || sess.user_id };
+        console.log(`✅ Kite session successfully authenticated via request_token (${sess.user_name || sess.user_id})`);
         if (req.headers.accept && req.headers.accept.includes('application/json')) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ success: true, message: 'Kite connected successfully' }));
         }
-        res.writeHead(302, { 'Location': `http://127.0.0.1:8000${targetReturn}?kite_connected=true` });
+        res.writeHead(302, { 'Location': `http://127.0.0.1:8000${targetReturn}?kite_connected=true`, 'Cache-Control': 'no-store' });
         return res.end();
       } catch (err) {
+        lastKiteCallbackDebug = { at: new Date().toISOString(), ok: false, error: err.message };
         console.warn('⚠️ Kite token exchange notice:', err.message);
-        res.writeHead(302, { 'Location': `http://127.0.0.1:8000${targetReturn}?kite_error=` + encodeURIComponent(err.message) });
+        res.writeHead(302, { 'Location': `http://127.0.0.1:8000${targetReturn}?kite_error=` + encodeURIComponent(err.message), 'Cache-Control': 'no-store' });
         return res.end();
       }
     }
@@ -2053,15 +2063,14 @@ const handleHttpRequest = async (req, res) => {
         lastKiteLoginReturnPath = String(query.returnTo);
       }
       const loginUrl = kite.getLoginUrl();
-      console.log(`🔐 [KITE LOGIN] Redirecting user to Zerodha Kite Connect OAuth (returnTo=${lastKiteLoginReturnPath})`);
-      // If client requests JSON explicitly via Accept header or query param json=true, return JSON.
-      // Otherwise, redirect directly to Kite login portal for seamless browser navigation.
+      const cfg = kite.loadConfig();
+      console.log(`🔐 [KITE LOGIN] returnTo=${lastKiteLoginReturnPath} json=${query.json || 'false'} ua=${String(req.headers['user-agent'] || '').slice(0, 60)}`);
       const wantsJson = query.json === 'true' || (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers.accept.includes('text/html'));
       if (wantsJson) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ loginUrl }));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: true, loginUrl, redirectUrl: cfg.redirectUrl, lastCallback: lastKiteCallbackDebug }));
       }
-      res.writeHead(302, { 'Location': loginUrl });
+      res.writeHead(302, { 'Location': loginUrl, 'Cache-Control': 'no-store, no-cache, must-revalidate' });
       return res.end();
     }
 

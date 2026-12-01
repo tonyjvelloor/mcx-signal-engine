@@ -55,7 +55,7 @@
     <button class="rfbtn" id="killSwitchBtn" onclick="toggleKillSwitch()" title="Emergency Kill Switch — Immediately halts Kite, Paper, GTT & Olymp Co-Pilot" style="font-size:10px;color:var(--red);border:1px solid rgba(239,68,68,0.4);padding:4px 8px">🛑 Kill</button>
     <button class="rfbtn" id="audioToggleBtn" onclick="toggleAudio()" title="Toggle Signal Audio Chimes" style="font-size:11px;padding:4px 7px"><span id="audioIcon">🔊</span></button>
     <button class="rfbtn" id="briefingBtn" onclick="openBriefingModal()" title="Pre-Market Daily Briefing & Cross-Asset Screener" style="font-size:10px;color:var(--cya);padding:4px 8px">📋 Briefing</button>
-    <a class="rfbtn" id="kiteBtn" href="/api/kite/login" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:var(--gold);border:1px solid rgba(245,197,66,0.45);background:var(--goldbg);padding:4px 10px;white-space:nowrap"><span id="kiteDot" class="dot doff"></span><span id="kiteTxt">Connect Kite</span></a>
+    <a class="rfbtn" id="kiteBtn" href="/api/kite/login?returnTo=/mcx-beginner.html" onclick="openKiteLoginModal(event)" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:var(--gold);border:1px solid rgba(245,197,66,0.45);background:var(--goldbg);padding:4px 10px;white-space:nowrap"><span id="kiteDot" class="dot doff"></span><span id="kiteTxt">Connect Kite</span></a>
     <button class="rfbtn" id="rfbtn" onclick="fullRefresh()" title="Shortcut: R" style="padding:4px 8px"><span id="rfIcon">↻</span></button>
     <button class="rfbtn" onclick="openSettings()" style="padding:4px 8px"><span style="font-size:12px">⚙</span></button>
   </div>
@@ -68,6 +68,32 @@
 
 <!-- NON-BLOCKING TOAST NOTIFICATION STACK -->
 <div id="toast-stack" style="position:fixed;bottom:18px;right:18px;z-index:9998;display:flex;flex-direction:column;gap:8px;max-width:360px;pointer-events:none"></div>
+
+<!-- KITE CONNECT LOGIN & TOKEN LINK MODAL (ZERO-FAIL FALLBACK) -->
+<div id="kite-login-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.78);z-index:650;align-items:center;justify-content:center;padding:16px">
+  <div style="background:var(--bg2);border:1px solid rgba(245,197,66,0.45);border-radius:12px;max-width:470px;width:100%;padding:18px;font-family:var(--fm)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <strong style="color:var(--gold);font-size:13px">🔐 Connect Zerodha Kite (Daily OAuth)</strong>
+      <button onclick="document.getElementById('kite-login-modal').style.display='none'" style="background:transparent;border:1px solid var(--br);color:var(--txd);border-radius:4px;padding:2px 8px;cursor:pointer">✕</button>
+    </div>
+    <div id="klm-status" style="font-size:10px;color:var(--txd);background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;margin-bottom:10px;line-height:1.5">Loading Kite OAuth URL...</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      <a id="klm-direct-same" href="/api/kite/login?returnTo=/mcx-beginner.html" style="flex:1;text-align:center;text-decoration:none;background:rgba(34,197,94,0.16);border:1px solid rgba(34,197,94,0.55);color:var(--grn);font-weight:700;font-size:11px;padding:8px 10px;border-radius:6px;cursor:pointer">🚀 Open Zerodha Login</a>
+      <a id="klm-direct-tab" href="/api/kite/login?returnTo=/mcx-beginner.html" target="_blank" rel="noopener" style="text-decoration:none;background:rgba(6,182,212,0.14);border:1px solid rgba(6,182,212,0.5);color:var(--cya);font-weight:700;font-size:11px;padding:8px 10px;border-radius:6px;cursor:pointer">↗ New Tab</a>
+      <button id="klm-copy-btn" onclick="copyKiteLoginUrl()" style="background:var(--bg3);border:1px solid var(--brl);color:var(--gold);font-family:var(--fm);font-size:11px;padding:8px 10px;border-radius:6px;cursor:pointer">📋 Copy URL</button>
+    </div>
+    <div style="font-size:9.5px;color:var(--txd);margin-bottom:6px;line-height:1.45">
+      • If an embedded browser blocks Zerodha login, click <strong>📋 Copy URL</strong> and open it in Chrome/Safari — your local server authenticates across all tabs automatically.<br>
+      • Registered Redirect URL expected: <code style="color:var(--tx)">http://127.0.0.1:8000/mcx-beginner.html</code><br>
+      • Or paste the redirected URL / <code style="color:var(--tx)">request_token</code> below:
+    </div>
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <input id="klm-token-input" type="text" placeholder="Paste redirected URL or request_token..." style="flex:1;background:var(--bg3);border:1px solid var(--brl);color:var(--tx);padding:7px 9px;border-radius:6px;font-family:var(--fm);font-size:10px">
+      <button onclick="submitKiteModalToken()" style="background:rgba(245,197,66,0.18);border:1px solid rgba(245,197,66,0.55);color:var(--gold);font-family:var(--fm);font-size:10px;font-weight:700;padding:7px 12px;border-radius:6px;cursor:pointer">Link Token</button>
+    </div>
+    <div id="klm-feedback" style="display:none;margin-top:8px;font-size:10px;padding:6px 8px;border-radius:5px;background:var(--bg3);border:1px solid var(--br)"></div>
+  </div>
+</div>
 
 <!-- INLINE CLOSE TRADE MODAL (REPLACES BLOCKING PROMPT) -->
 <div id="close-trade-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:600;align-items:center;justify-content:center;padding:16px">
@@ -4141,7 +4167,7 @@ async function initKiteTickerStream() {
 async function checkKiteStatus() {
   const urlParams = new URLSearchParams(window.location.search);
   const reqToken = urlParams.get('request_token');
-  const kiteErr = urlParams.get('kite_error');
+  const kiteErr = urlParams.get('kite_error') || (urlParams.get('status') === 'error' ? (urlParams.get('message') || 'Zerodha returned status=error') : null) || (urlParams.get('status') === 'cancelled' ? 'Zerodha login cancelled' : null);
   const kiteOk = urlParams.get('kite_connected');
 
   if (reqToken) {
@@ -4163,7 +4189,7 @@ async function checkKiteStatus() {
     const dot = document.getElementById('kiteDot');
     const txt = document.getElementById('kiteTxt');
     if (d && d.connected) {
-      if (dot) dot.className = 'dot don';
+      if (dot) dot.className = 'dot dlive';
       if (txt) {
         const cash = d.margins?.equity?.available?.cash ? ` (₹${Math.round(d.margins.equity.available.cash).toLocaleString('en-IN')})` : '';
         txt.innerText = `Kite: ${d.user}${cash}`;
@@ -4175,16 +4201,83 @@ async function checkKiteStatus() {
   reconcileKiteDesk();
 }
 
-async function handleKiteConnect() {
+let _cachedKiteLoginUrl = '';
+
+async function openKiteLoginModal(ev) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  const modal = document.getElementById('kite-login-modal');
+  const stEl = document.getElementById('klm-status');
+  const fbEl = document.getElementById('klm-feedback');
+  if (fbEl) fbEl.style.display = 'none';
+  if (modal) modal.style.display = 'flex';
   try {
-    const res = await fetch('/api/kite/login?json=true');
-    const d = await res.json();
-    if (d.loginUrl) {
-      window.location.href = d.loginUrl;
-      return;
+    const [loginRes, statusRes] = await Promise.all([
+      fetch('/api/kite/login?json=true&returnTo=/mcx-beginner.html'),
+      fetch('/api/kite/status')
+    ]);
+    const ld = await loginRes.json();
+    const sd = await statusRes.json();
+    _cachedKiteLoginUrl = ld.loginUrl || '';
+    const sameA = document.getElementById('klm-direct-same');
+    const tabA = document.getElementById('klm-direct-tab');
+    if (_cachedKiteLoginUrl) {
+      if (sameA) sameA.href = _cachedKiteLoginUrl;
+      if (tabA) tabA.href = _cachedKiteLoginUrl;
     }
-  } catch(e) {}
-  window.location.href = '/api/kite/login';
+    if (stEl) {
+      if (sd && sd.connected) {
+        const cash = Number(sd.margins?.equity?.available?.live_balance ?? sd.margins?.equity?.available?.cash ?? 0);
+        stEl.innerHTML = `<strong style="color:var(--grn)">✅ CONNECTED:</strong> ${sd.user} · Available Equity Cash: <strong style="color:var(--gold)">₹${cash.toLocaleString('en-IN')}</strong>`;
+      } else {
+        const cbNote = ld.lastCallback?.error ? `<div style="color:var(--red);margin-top:3px">Last callback error: ${ld.lastCallback.error}</div>` : '';
+        stEl.innerHTML = `<strong style="color:var(--amb)">⏳ NOT CONNECTED TODAY</strong> (Zerodha sessions expire daily at 06:00 IST). Click <strong>Open Zerodha Login</strong> or <strong>Copy URL</strong> into Chrome/Safari.${cbNote}`;
+      }
+    }
+  } catch (e) {
+    if (stEl) stEl.textContent = `Error contacting local server: ${e.message}`;
+  }
+}
+
+async function copyKiteLoginUrl() {
+  if (!_cachedKiteLoginUrl) return;
+  const fb = document.getElementById('klm-feedback');
+  try {
+    await navigator.clipboard.writeText(_cachedKiteLoginUrl);
+    if (fb) { fb.style.display = 'block'; fb.style.color = 'var(--grn)'; fb.textContent = '✅ Copied Kite Login URL! Paste it in Chrome/Safari to log in — this terminal will connect automatically.'; }
+  } catch (_) {
+    if (fb) { fb.style.display = 'block'; fb.style.color = 'var(--gold)'; fb.textContent = _cachedKiteLoginUrl; }
+  }
+}
+
+async function submitKiteModalToken() {
+  const inp = document.getElementById('klm-token-input');
+  const fb = document.getElementById('klm-feedback');
+  const val = (inp?.value || '').trim();
+  if (!val) {
+    if (fb) { fb.style.display = 'block'; fb.style.color = 'var(--red)'; fb.textContent = 'Paste the redirected URL or request_token first.'; }
+    return;
+  }
+  try {
+    const r = await fetch('/api/kite/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_token: val })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      if (inp) inp.value = '';
+      if (fb) { fb.style.display = 'block'; fb.style.color = 'var(--grn)'; fb.textContent = `✅ Connected as ${d.user || d.userId}! Refreshing live status...`; }
+      await checkKiteStatus();
+      setTimeout(() => { const m = document.getElementById('kite-login-modal'); if (m) m.style.display = 'none'; }, 1200);
+    } else {
+      if (fb) { fb.style.display = 'block'; fb.style.color = 'var(--red)'; fb.textContent = `❌ ${d.error}`; }
+    }
+  } catch (e) {
+    if (fb) { fb.style.display = 'block'; fb.style.color = 'var(--red)'; fb.textContent = `❌ ${e.message}`; }
+  }
+}
+
+async function handleKiteConnect() {
+  return openKiteLoginModal();
 }
 
 // DYNAMIC BACKTEST STATS LOADER (FAIL-SAFE & EXPLICIT METADATA)
