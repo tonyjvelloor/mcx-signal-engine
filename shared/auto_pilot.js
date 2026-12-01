@@ -1132,8 +1132,8 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
     const totalFees = Number(t.brokerage || 40) + Number(t.stt_gst || 5);
     const feePerUnit = totalFees / Math.max(1, lotMult * qty);
     const curReason = String(t.exit_reason || '');
-    // All-Weather multi-day CNC Delivery positions (Washout, GOLDBEES & LIQUIDBEES) are managed strictly on daily close/open rules
-    if (curReason.includes('CNC_WASHOUT') || curReason.includes('CNC_GOLD') || curReason.includes('CNC_LIQUID')) continue;
+    // All-Weather multi-day CNC Delivery positions (Washout, NIFTYBEES, GOLDBEES & LIQUIDBEES) are managed strictly on daily close/open rules
+    if (curReason.includes('CNC_WASHOUT') || curReason.includes('CNC_GOLD') || curReason.includes('CNC_LIQUID') || curReason.includes('CNC_NIFTY')) continue;
     const isCncSwingTrade = curReason.includes('CNC_SWING') || (segment === 'equity' && Number(t.brokerage || 0) === 0);
     const tagPrefix = isCncSwingTrade ? 'CNC_SWING_' : '';
     const isAlreadyBe = curReason.includes('BE_ARMED') || curReason.includes('RUNNER');

@@ -1173,5 +1173,51 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
 
   const crEmpty = proofMod.auditCleanRoomForwardEpoch(shRatDb);
   assert.strictEqual(crEmpty.epochStart, '2026-12-01');
-  console.log('✓ Test 29 Passed: 5-Pillar Model Proof Suite, +0.70R Shadow Ratchet Parity, Clean-Room Epoch & CSV Export verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+
+  // Verify All-Weather v2 Core ETF (NIFTYBEES > 100-DMA + GOLDBEES > 50-DMA), Satellite Reserve & EOD Immunity
+  const aw2Db = new DatabaseSync(':memory:');
+  aw2Db.exec(`
+    CREATE TABLE IF NOT EXISTS daily_candles (
+      symbol TEXT NOT NULL, date TEXT NOT NULL,
+      open REAL, high REAL, low REAL, close REAL, volume INTEGER DEFAULT 0, turnover REAL DEFAULT 0, source TEXT,
+      PRIMARY KEY (symbol, date)
+    );
+    CREATE TABLE IF NOT EXISTS paper_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, qty INTEGER,
+      entry_price REAL, entry_time TEXT, stop_loss REAL, target REAL,
+      exit_price REAL, exit_time TEXT, net_pnl REAL DEFAULT 0,
+      brokerage REAL DEFAULT 0, stt_gst REAL DEFAULT 0, status TEXT, exit_reason TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  const insAw2 = aw2Db.prepare(`INSERT INTO daily_candles (symbol, date, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, 100000)`);
+  for (let d = 0; d < 120; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1 + d)).toISOString().slice(0, 10);
+    const nPx = 220 + d * 0.45; // well above 100-DMA * 1.01
+    const gPx = 70 + d * 0.25;  // well above 50-DMA * 1.01
+    insAw2.run('NIFTYBEES', dt, nPx, nPx + 1, nPx - 1, nPx);
+    insAw2.run('GOLDBEES', dt, gPx, gPx + 0.5, gPx - 0.5, gPx);
+    insAw2.run('LIQUIDBEES', dt, 1000, 1000.01, 999.99, 1000);
+  }
+  const aw2Exec = allWeather.executeAllWeatherPaperCycle(aw2Db, { capital: 15000 });
+  assert.ok(aw2Exec.opened.some(o => o.symbol === 'NIFTYBEES' && o.bucket === 'CNC_NIFTY_CORE'), 'All-Weather v2 must open NIFTYBEES > 100-DMA core ETF');
+  assert.ok(aw2Exec.opened.some(o => o.symbol === 'GOLDBEES' && o.bucket === 'CNC_GOLD_SAFE_HAVEN'), 'All-Weather v2 must open GOLDBEES > 50-DMA safe-haven ETF');
+  const aw2Ledger = tradeInt.computePortfolioCapitalLedger(aw2Db, 15000);
+  assert.ok(aw2Ledger.freeCash >= 3750, `Must preserve ₹3,750 Satellite MIS reserve (got ₹${aw2Ledger.freeCash})`);
+  assert.ok(aw2Ledger.lockedCncCash > 0, 'NIFTYBEES & GOLDBEES must be tracked in lockedCncCash');
+  // Verify NIFTYBEES CNC_NIFTY is exempt from 15:20 IST intraday EOD square-off
+  const eodCheck = autoPilot.manageOpenPaperPositions({
+    db: aw2Db,
+    latestPrices: { NIFTYBEES: { price: 274, isLive: true }, GOLDBEES: { price: 100, isLive: true } },
+    sessionInfo: { isNseEodCutoff: true, isMcxEodCutoff: true }
+  });
+  assert.strictEqual((eodCheck.closed || []).length, 0, 'All-Weather v2 CNC_NIFTY & CNC_GOLD must NOT be squared off at 15:20 IST EOD');
+  // Verify breakdown below 100-DMA * 0.99 cleanly exits NIFTYBEES
+  const aw2Exit = allWeather.executeAllWeatherPaperCycle(aw2Db, {
+    capital: aw2Ledger.freeCash,
+    liveQuotes: { NIFTYBEES: { ltp: 230 }, GOLDBEES: { ltp: 100 } }
+  });
+  assert.ok(aw2Exit.closed.some(c => c.symbol === 'NIFTYBEES' && c.exitReason === 'AUTO_AW_NIFTY_BELOW_100DMA'), 'NIFTYBEES < 100-DMA * 0.99 must trigger AUTO_AW_NIFTY_BELOW_100DMA exit');
+
+  console.log('✓ Test 29 Passed: 5-Pillar Model Proof Suite, +0.70R Shadow Ratchet Parity, All-Weather v2 Core ETF & CSV Export verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

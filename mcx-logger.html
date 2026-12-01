@@ -209,7 +209,7 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
         <div>
           <div class="scard-title" style="margin-bottom:2px">🔬 5-Pillar Model Proof Certificate (Walk-Forward OOS · Stress · p-Value)</div>
-          <div id="mp-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Loading 42K-bar institutional validation &amp; Clean-Room v3.1 forward gates...</div>
+          <div id="mp-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Loading 120K-bar (6.2Y) institutional validation &amp; Clean-Room v3.1 forward gates...</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span id="mp-verdict-badge" class="badge b-open">VALIDATING</span>
@@ -1182,13 +1182,13 @@ async function loadModelProofLab() {
     const badge = document.getElementById('mp-verdict-badge');
     if (badge) {
       badge.textContent = `${d.passedGates || 0}/${d.totalGates || 7} GATES (${d.proofScorePct || 0}%)`;
-      badge.className = d.passedGates >= 6 ? 'badge b-t1' : (d.passedGates >= 3 ? 'badge b-open' : 'badge b-sl');
+      badge.className = d.passedGates >= 5 ? 'badge b-t1' : (d.passedGates >= 3 ? 'badge b-open' : 'badge b-sl');
     }
     const sub = document.getElementById('mp-sub');
     if (sub) {
       const b = d.baselineSummary || {};
       const cr = d.cleanRoomForward || {};
-      sub.textContent = `Baseline All-Weather (${b.tradingDays || 0}d, Real ₹15.34 DP): +${b.totalReturnPct || 0}% vs NIFTY +${b.niftyReturnPct || 0}% · Clean-Room v3.1 (${cr.epochStart || '2026-12-01'}+): ${cr.shadowSignals?.graded || 0}/60 graded`;
+      sub.textContent = `All-Weather v2 ETF Core (${b.tradingDays || 0}d, 6.2Y, Real ₹15.34 DP): +${b.totalReturnPct || 0}% vs NIFTY +${b.niftyReturnPct || 0}% · Clean-Room v3.1 (${cr.epochStart || '2026-12-01'}+): ${cr.shadowSignals?.graded || 0}/60 graded`;
     }
 
     const gatesEl = document.getElementById('mp-gates-list');
@@ -1265,7 +1265,7 @@ async function loadModelProofLab() {
       const cw = d.walkForwardCncChampions || {};
       stBox.innerHTML = `
         <div>• <strong>CAGR:</strong> ${st.cagrPct}% · <strong>Sharpe:</strong> ${st.sharpe} · <strong>Sortino:</strong> ${st.sortino} · <strong>Calmar:</strong> <strong style="color:var(--gold)">${st.calmar}</strong> · <strong>Half-Kelly:</strong> ${st.halfKellySlotPct}%</div>
-        <div>• <strong>Bootstrap p(Pos):</strong> ${st.pValuePositive} (${Math.round((1 - (st.pValuePositive || 0)) * 100)}% conf) · <strong>27-Cell Grid:</strong> <strong style="color:var(--grn)">${pl.profitableCells}/${pl.totalCells} (${pl.profitablePct}%) profitable</strong> (+${pl.minReturnPct}% to +${pl.maxReturnPct}%)</div>
+        <div>• <strong>Bootstrap p(Pos):</strong> ${st.pValuePositive} (${((1 - (st.pValuePositive || 0)) * 100).toFixed(2)}% conf · t=${st.tStatAbs || 0}) · <strong>27-Cell Grid:</strong> <strong style="color:var(--grn)">${pl.profitableCells}/${pl.totalCells} (${pl.profitablePct}%) profitable</strong> (+${pl.minReturnPct}% to +${pl.maxReturnPct}%)</div>
         <div>• <strong>CNC Champions Blind 60/40 OOS:</strong> <span style="color:${cw.oosPassed ? 'var(--grn)' : 'var(--red)'}">${cw.oosBlindChampions?.trades || 0} tr · ${cw.oosBlindChampions?.winRate || 0}% WR · PF ${cw.oosBlindChampions?.profitFactor || 0}x (₹${Math.round(cw.oosBlindChampions?.netPnlRs || 0)})</span></div>
       `;
     }

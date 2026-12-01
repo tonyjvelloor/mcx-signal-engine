@@ -107,24 +107,26 @@ function loadDailyArchive(db) {
 }
 
 /**
- * Simulates the 3-Engine All-Weather CNC portfolio over [fromIdx, toIdx]
- * returning daily equity series, daily returns, NIFTYBEES benchmark returns, and trade list.
+ * Simulates All-Weather v2 (Zero-Survivorship-Bias Weekly Dual-Trend ETF Core:
+ * 60% NIFTYBEES > 100-DMA + 40% GOLDBEES > 50-DMA, ±1% Hysteresis, Idle in LIQUIDBEES)
+ * strictly zero-look-ahead (Day T close -> Day T+1 open), net of 0.29% + ₹15.34 CDSL DP fee.
  */
 function simulateAllWeatherRange(archive, {
   startIdx = 205,
   endIdx = null,
   startingCapital = 15000,
-  goldMa = 35,
-  rsiMax = 5,
-  drop3Max = -0.035,
-  brMin = 55,
-  goldIdleFrac = 0.50,
+  niftyMa = 100,
+  goldMa = 50,
+  niftyWeight = 0.60,
+  goldWeight = 0.40,
+  checkEveryDays = 5,
+  hysteresisBuf = 0.01,
   feeOneSide = 0.00145,
   dpFee = CDSL_DP_FEE,
   liquidDailyRate = 0.00025, // ~6.5% p.a. LIQUIDBEES yield
   adverseFillFrac = 0.0      // 0 = exact T+1 open; 0.35 = penalize buy 35% toward high & sell 35% toward low
 } = {}) {
-  const { eqSyms, data, dIdx, dates, breadth } = archive;
+  const { data, dates } = archive;
   const lastDi = endIdx != null ? Math.min(endIdx, dates.length - 2) : dates.length - 2;
   if (lastDi <= startIdx + 5 || !data['GOLDBEES'] || !data['NIFTYBEES']) return null;
 
@@ -139,103 +141,101 @@ function simulateAllWeatherRange(archive, {
     return op - (op - lo) * adverseFillFrac;
   };
 
+  const nRows = data['NIFTYBEES'].rows;
+  const gRows = data['GOLDBEES'].rows;
+  const nCl = data['NIFTYBEES'].closes;
+  const gCl = data['GOLDBEES'].closes;
+
   let cash = startingCapital;
-  let goldSh = 0;
-  const openPos = [];
+  let nSh = 0;
+  let gSh = 0;
+  let nState = false;
+  let gState = false;
   const closedTrades = [];
+  let nCostBasis = 0;
+  let gCostBasis = 0;
+  let tradeActions = 0;
+
   let peakEq = startingCapital;
   let maxDd = 0;
   let prevEq = startingCapital;
-
   const dailyRecords = [];
-  const niftyRows = data['NIFTYBEES'].rows;
-  let prevNifty = Number(niftyRows[startIdx].open || niftyRows[startIdx].close);
+
+  let prevNifty = Number(nRows[startIdx].open || nRows[startIdx].close);
   let niftyPeak = prevNifty;
   let niftyMaxDd = 0;
 
   for (let di = startIdx; di <= lastDi; di++) {
-    const d = dates[di];
     const dN = dates[di + 1];
-    const gNow = data['GOLDBEES'].rows[di];
-    const gNxt = data['GOLDBEES'].rows[di + 1];
-    const gBull = gNow.close > sma(data['GOLDBEES'].closes, di, goldMa);
-    const br = breadth[d] || 50;
+    const nNxt = nRows[di + 1];
+    const gNxt = gRows[di + 1];
 
-    // 1. Check exits on open washout equity slots
-    for (let p = openPos.length - 1; p >= 0; p--) {
-      const pos = openPos[p];
-      const si = dIdx[pos.sym][d], siN = dIdx[pos.sym][dN];
-      if (si == null || siN == null) continue;
-      const cl = data[pos.sym].closes;
-      if (cl[si] >= sma(cl, si, 5) || (di - pos.entryDi) >= 12 || br < 45) {
-        const ex = sellPrice(data[pos.sym].rows[siN]);
-        const proc = Math.max(0, pos.sh * ex * (1 - feeOneSide) - dpFee);
-        const pnl = proc - pos.cost;
-        cash += proc;
-        closedTrades.push({ sym: pos.sym, entryDate: pos.entryDate, exitDate: dN, cost: pos.cost, pnl, retPct: (pnl / pos.cost) * 100 });
-        openPos.splice(p, 1);
+    if ((di - startIdx) % checkEveryDays === 0) {
+      const mN = sma(nCl, di, niftyMa);
+      const mG = sma(gCl, di, goldMa);
+      if (mN) {
+        if (!nState && nCl[di] > mN * (1 + hysteresisBuf)) nState = true;
+        else if (nState && nCl[di] < mN * (1 - hysteresisBuf)) nState = false;
       }
-    }
+      if (mG) {
+        if (!gState && gCl[di] > mG * (1 + hysteresisBuf)) gState = true;
+        else if (gState && gCl[di] < mG * (1 - hysteresisBuf)) gState = false;
+      }
 
-    // 2. Open new RSI(2) washout entries on RISK_ON
-    if (br >= brMin && openPos.length < 3) {
-      const cands = [];
-      for (const s of eqSyms) {
-        if (!data[s] || openPos.some(p => p.sym === s)) continue;
-        const si = dIdx[s][d], siN = dIdx[s][dN];
-        if (si == null || siN == null || si < 200) continue;
-        const cl = data[s].closes;
-        const r2 = calcRsi2(cl, si);
-        const drop3 = (cl[si] - cl[si - 3]) / cl[si - 3];
-        const nx = buyPrice(data[s].rows[siN]);
-        if (cl[si] > sma(cl, si, 200) && r2 <= rsiMax && drop3 <= drop3Max && cl[si] < sma(cl, si, 5) && nx > 0 && nx <= 5000) {
-          cands.push({ sym: s, r2, drop3, nx });
+      const eqOpen = cash + nSh * nNxt.open + gSh * gNxt.open;
+      const tgtNW = nState ? niftyWeight : 0;
+      const tgtGW = gState ? goldWeight : 0;
+
+      // Sells first (only on regime exit or >=15% drift trim to minimize DP drag)
+      if ((tgtNW === 0 && nSh > 0) || ((nSh * nNxt.open) / eqOpen - tgtNW >= 0.15 && nSh > 0)) {
+        const sellSh = Math.max(0, nSh - Math.floor((eqOpen * tgtNW) / nNxt.open));
+        if (sellSh > 0) {
+          const proc = Math.max(0, sellSh * sellPrice(nNxt) * (1 - feeOneSide) - dpFee);
+          const fracCost = nSh > 0 ? nCostBasis * (sellSh / nSh) : 0;
+          cash += proc;
+          nSh -= sellSh;
+          nCostBasis = Math.max(0, nCostBasis - fracCost);
+          tradeActions++;
+          if (fracCost > 0) closedTrades.push({ sym: 'NIFTYBEES', exitDate: dN, cost: fracCost, pnl: proc - fracCost, retPct: ((proc - fracCost) / fracCost) * 100 });
         }
       }
-      cands.sort((a, b) => a.r2 - b.r2 || a.drop3 - b.drop3);
-      for (const c of cands) {
-        if (openPos.length >= 3) break;
-        const eqVal = cash + goldSh * gNxt.open + openPos.reduce((a, p) => a + p.sh * (dIdx[p.sym][dN] != null ? data[p.sym].rows[dIdx[p.sym][dN]].open : p.ep), 0);
-        const slot = eqVal / 3;
-        if (cash < slot && goldSh > 0) {
-          const gSell = sellPrice(gNxt);
-          const sSh = Math.min(goldSh, Math.ceil((slot - cash) / (gSell * (1 - feeOneSide))));
-          cash += Math.max(0, sSh * gSell * (1 - feeOneSide) - dpFee);
-          goldSh -= sSh;
-        }
-        const sh = Math.floor(Math.min(cash, slot) / (c.nx * (1 + feeOneSide)));
-        if (sh >= 1) {
-          const cost = sh * c.nx * (1 + feeOneSide);
-          cash -= cost;
-          openPos.push({ sym: c.sym, sh, ep: c.nx, entryDi: di + 1, entryDate: dN, cost });
+      if ((tgtGW === 0 && gSh > 0) || ((gSh * gNxt.open) / eqOpen - tgtGW >= 0.15 && gSh > 0)) {
+        const sellSh = Math.max(0, gSh - Math.floor((eqOpen * tgtGW) / gNxt.open));
+        if (sellSh > 0) {
+          const proc = Math.max(0, sellSh * sellPrice(gNxt) * (1 - feeOneSide) - dpFee);
+          const fracCost = gSh > 0 ? gCostBasis * (sellSh / gSh) : 0;
+          cash += proc;
+          gSh -= sellSh;
+          gCostBasis = Math.max(0, gCostBasis - fracCost);
+          tradeActions++;
+          if (fracCost > 0) closedTrades.push({ sym: 'GOLDBEES', exitDate: dN, cost: fracCost, pnl: proc - fracCost, retPct: ((proc - fracCost) / fracCost) * 100 });
         }
       }
-    }
 
-    // 3. GOLDBEES 35-DMA Safe-Haven + LIQUIDBEES Idle Cash Yield
-    const idle = cash + goldSh * gNxt.open;
-    const tgtGold = gBull ? idle * goldIdleFrac : 0;
-    const curGold = goldSh * gNxt.open;
-    if (gBull && (tgtGold - curGold) > 1200 && cash > 1200) {
-      const gBuy = buyPrice(gNxt);
-      const bSh = Math.floor(Math.min(cash, tgtGold - curGold) / (gBuy * (1 + feeOneSide)));
-      if (bSh >= 1) { cash -= bSh * gBuy * (1 + feeOneSide); goldSh += bSh; }
-    } else if (!gBull && goldSh > 0) {
-      const gSell = sellPrice(gNxt);
-      cash += Math.max(0, goldSh * gSell * (1 - feeOneSide) - dpFee);
-      goldSh = 0;
+      // Buys (redeploy cash when underweight by >=12%)
+      const eqNow = cash + nSh * nNxt.open + gSh * gNxt.open;
+      if (tgtNW - (nSh * nNxt.open) / eqNow >= 0.12 && cash > 1200) {
+        const bPx = buyPrice(nNxt) * (1 + feeOneSide);
+        const bSh = Math.floor(Math.min(cash, eqNow * tgtNW - nSh * nNxt.open) / bPx);
+        if (bSh >= 1) { const c = bSh * bPx; cash -= c; nSh += bSh; nCostBasis += c; tradeActions++; }
+      }
+      if (tgtGW - (gSh * gNxt.open) / eqNow >= 0.12 && cash > 1200) {
+        const bPx = buyPrice(gNxt) * (1 + feeOneSide);
+        const bSh = Math.floor(Math.min(cash, eqNow * tgtGW - gSh * gNxt.open) / bPx);
+        if (bSh >= 1) { const c = bSh * bPx; cash -= c; gSh += bSh; gCostBasis += c; tradeActions++; }
+      }
     }
 
     cash *= (1 + liquidDailyRate);
 
-    const eodEq = cash + goldSh * gNxt.close + openPos.reduce((a, p) => a + p.sh * (dIdx[p.sym][dN] != null ? data[p.sym].rows[dIdx[p.sym][dN]].close : p.ep), 0);
+    const eodEq = cash + nSh * nNxt.close + gSh * gNxt.close;
     const stratRet = (eodEq - prevEq) / prevEq;
     prevEq = eodEq;
     if (eodEq > peakEq) peakEq = eodEq;
     const dd = ((peakEq - eodEq) / peakEq) * 100;
     if (dd > maxDd) maxDd = dd;
 
-    const niftyCl = Number(niftyRows[di + 1].close);
+    const niftyCl = Number(nNxt.close);
     const niftyRet = (niftyCl - prevNifty) / prevNifty;
     prevNifty = niftyCl;
     if (niftyCl > niftyPeak) niftyPeak = niftyCl;
@@ -247,8 +247,8 @@ function simulateAllWeatherRange(archive, {
 
   const finalEq = dailyRecords[dailyRecords.length - 1].equity;
   const totalRetPct = +(((finalEq - startingCapital) / startingCapital) * 100).toFixed(2);
-  const nStart = Number(niftyRows[startIdx].open || niftyRows[startIdx].close);
-  const nEnd = Number(niftyRows[lastDi + 1].close);
+  const nStart = Number(nRows[startIdx].open || nRows[startIdx].close);
+  const nEnd = Number(nRows[lastDi + 1].close);
   const niftyRetPct = +(((nEnd - nStart) / nStart) * 100).toFixed(2);
   const wins = closedTrades.filter(t => t.pnl > 0).length;
 
@@ -263,7 +263,8 @@ function simulateAllWeatherRange(archive, {
     niftyReturnPct: niftyRetPct,
     niftyMaxDdPct: +niftyMaxDd.toFixed(2),
     excessReturnPct: +(totalRetPct - niftyRetPct).toFixed(2),
-    trades: closedTrades.length,
+    trades: tradeActions,
+    closedExits: closedTrades.length,
     winRate: closedTrades.length ? Math.round((wins / closedTrades.length) * 100) : 0,
     dailyRecords,
     closedTrades
@@ -614,12 +615,12 @@ function runModelProofSuite({
     const baseline = simulateAllWeatherRange(archive, { startIdx, endIdx: totalEnd });
     if (!baseline) return { ok: false, error: 'Insufficient daily_candles archive' };
 
-    // Pillar 1A: 3 Non-Overlapping Regime Walk-Forward Folds
+    // Pillar 1A: 3 Non-Overlapping Multi-Year Regime Walk-Forward Folds (2020-2026)
     const foldSpan = Math.floor((totalEnd - startIdx) / 3);
     const awFolds = [
-      { label: 'Fold 1 (Early 2025)', s: startIdx, e: startIdx + foldSpan },
-      { label: 'Fold 2 (Late 2025)', s: startIdx + foldSpan + 1, e: startIdx + foldSpan * 2 },
-      { label: 'Fold 3 (2026 OOS)', s: startIdx + foldSpan * 2 + 1, e: totalEnd }
+      { label: 'Fold 1 (2020–22 Bull+Bear)', s: startIdx, e: startIdx + foldSpan },
+      { label: 'Fold 2 (2022–24 Rally)', s: startIdx + foldSpan + 1, e: startIdx + foldSpan * 2 },
+      { label: 'Fold 3 (2024–26 Tariff/Chop)', s: startIdx + foldSpan * 2 + 1, e: totalEnd }
     ].map(f => {
       const r = simulateAllWeatherRange(archive, { startIdx: f.s, endIdx: f.e });
       return r ? {
@@ -671,21 +672,21 @@ function runModelProofSuite({
       survivedProfitable: t.res.totalReturnPct > 0
     }));
 
-    // Pillar 3B: 27-Cell Parameter Plateau Sensitivity Grid (Gold DMA × RSI(2) × Breadth)
-    const goldMas = [20, 35, 50];
-    const rsiMaxs = [3, 5, 7];
-    const brMins = [50, 55, 60];
+    // Pillar 3B: 27-Cell Parameter Plateau Sensitivity Grid (NIFTY DMA × GOLD DMA × Hysteresis Buffer)
+    const niftyMas = [80, 100, 140];
+    const goldMas = [35, 50, 75];
+    const bufs = [0.005, 0.01, 0.015];
     const niftyRetDd = +(baseline.niftyReturnPct / Math.max(0.1, baseline.niftyMaxDdPct)).toFixed(2);
     const plateauCells = [];
-    for (const gm of goldMas) {
-      for (const rm of rsiMaxs) {
-        for (const bm of brMins) {
-          const r = simulateAllWeatherRange(archive, { startIdx, endIdx: totalEnd, goldMa: gm, rsiMax: rm, brMin: bm });
+    for (const nm of niftyMas) {
+      for (const gm of goldMas) {
+        for (const bf of bufs) {
+          const r = simulateAllWeatherRange(archive, { startIdx, endIdx: totalEnd, niftyMa: nm, goldMa: gm, hysteresisBuf: bf });
           if (r) {
             plateauCells.push({
+              niftyMa: nm,
               goldMa: gm,
-              rsiMax: rm,
-              brMin: bm,
+              hysteresisBuf: bf,
               returnPct: r.totalReturnPct,
               maxDdPct: r.maxDrawdownPct,
               returnToDd: r.returnToDd,

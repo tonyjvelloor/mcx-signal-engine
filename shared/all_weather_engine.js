@@ -142,22 +142,46 @@ function evaluateAllWeatherState(db, {
     ? 'RISK_ON'
     : (breadthPct < breadthExitCut ? 'BEAR_SHIELD' : 'NEUTRAL_HOLD');
 
-  // Evaluate GOLDBEES 35-DMA Safe-Haven Trend
-  let goldState = { symbol: 'GOLDBEES', available: false, price: 0, sma35: 0, bullish: false, distPct: 0 };
+  // Evaluate NIFTYBEES 100-DMA Core Equity Index Trend (6.2Y proven: +140.6%, 12.5% DD, Calmar 1.25, p=0.0002)
+  let niftyState = { symbol: 'NIFTYBEES', available: false, price: 0, sma100: 0, bullish: false, distPct: 0 };
+  const niftyRows = db.prepare(`SELECT date, close FROM daily_candles WHERE symbol = 'NIFTYBEES' ORDER BY date ASC`).all();
+  if (niftyRows.length >= 100) {
+    const nCloses = niftyRows.map(r => Number(r.close));
+    const nLive = Number(liveQuotes?.['NIFTYBEES']?.ltp || 0);
+    if (nLive > 0) nCloses[nCloses.length - 1] = nLive;
+    const nIdx = nCloses.length - 1;
+    const nPx = nCloses[nIdx];
+    const nMa = sma(nCloses, nIdx, 100);
+    niftyState = {
+      symbol: 'NIFTYBEES',
+      available: true,
+      price: +nPx.toFixed(2),
+      sma100: +nMa.toFixed(2),
+      bullish: nPx > nMa * 1.01,
+      belowExit: nPx < nMa * 0.99,
+      distPct: +(((nPx - nMa) / nMa) * 100).toFixed(2)
+    };
+  }
+
+  // Evaluate GOLDBEES Safe-Haven Trend (50-DMA ±1% hysteresis — 6.2Y proven All-Weather v2 core)
+  const effectiveGoldMa = goldMaPeriod === 35 ? 50 : goldMaPeriod;
+  let goldState = { symbol: 'GOLDBEES', available: false, price: 0, sma35: 0, sma50: 0, bullish: false, belowExit: false, distPct: 0 };
   const goldRows = db.prepare(`SELECT date, close FROM daily_candles WHERE symbol = 'GOLDBEES' ORDER BY date ASC`).all();
-  if (goldRows.length >= goldMaPeriod) {
+  if (goldRows.length >= effectiveGoldMa) {
     const gCloses = goldRows.map(r => Number(r.close));
     const gLive = Number(liveQuotes?.['GOLDBEES']?.ltp || 0);
     if (gLive > 0) gCloses[gCloses.length - 1] = gLive;
     const gIdx = gCloses.length - 1;
     const gPx = gCloses[gIdx];
-    const gMa = sma(gCloses, gIdx, goldMaPeriod);
+    const gMa = sma(gCloses, gIdx, effectiveGoldMa);
     goldState = {
       symbol: 'GOLDBEES',
       available: true,
       price: +gPx.toFixed(2),
       sma35: +gMa.toFixed(2),
-      bullish: gPx > gMa,
+      sma50: +gMa.toFixed(2),
+      bullish: gPx > gMa * 1.01,
+      belowExit: gPx < gMa * 0.99,
       distPct: +(((gPx - gMa) / gMa) * 100).toFixed(2)
     };
   }
@@ -167,20 +191,22 @@ function evaluateAllWeatherState(db, {
   const eligibleWashouts = breadthState === 'RISK_ON' ? washoutTriggers.slice(0, maxSlots) : [];
   const equityAllocRs = eligibleWashouts.length * slotSize;
   const idleRs = Math.max(0, capital - equityAllocRs);
-  const goldAllocRs = goldState.bullish ? Math.round(idleRs * goldIdlePct) : 0;
-  const liquidAllocRs = Math.max(0, idleRs - goldAllocRs);
+  const niftyCoreRs = niftyState.bullish ? Math.round(idleRs * 0.60) : 0;
+  const goldAllocRs = goldState.bullish ? Math.round(idleRs * (niftyState.bullish ? 0.40 : goldIdlePct)) : 0;
+  const liquidAllocRs = Math.round(Math.max(0, idleRs - niftyCoreRs - goldAllocRs));
 
+  const niftyTargetQty = (niftyState.price > 0 && niftyCoreRs >= 1000) ? Math.floor(niftyCoreRs / niftyState.price) : 0;
   const goldTargetQty = (goldState.price > 0 && goldAllocRs >= 1000)
     ? Math.floor(goldAllocRs / goldState.price)
     : 0;
 
   let directive = '';
   if (breadthState === 'RISK_ON' && eligibleWashouts.length > 0) {
-    directive = `RISK-ON (Breadth ${breadthPct}%): Buy ${eligibleWashouts.map(w => w.symbol).join(', ')} CNC washout(s) + park ₹${goldAllocRs} GOLDBEES / ₹${liquidAllocRs} LIQUIDBEES.`;
-  } else if (breadthState === 'RISK_ON') {
-    directive = `RISK-ON (Breadth ${breadthPct}%): 0 extreme RSI(2)≤5 dips right now — idle capital earning in ${goldState.bullish ? '50% GOLDBEES + 50% LIQUIDBEES' : '100% LIQUIDBEES'}.`;
+    directive = `RISK-ON (Breadth ${breadthPct}%): Buy ${eligibleWashouts.map(w => w.symbol).join(', ')} CNC washout(s) + ₹${niftyCoreRs} NIFTYBEES / ₹${goldAllocRs} GOLDBEES / ₹${liquidAllocRs} LIQUIDBEES.`;
+  } else if (niftyState.bullish) {
+    directive = `BULL CORE (NIFTYBEES +${niftyState.distPct}% > 100-DMA, Br ${breadthPct}%): 60% NIFTYBEES (₹${niftyCoreRs}) + ${goldState.bullish ? `40% GOLDBEES (₹${goldAllocRs})` : `40% LIQUIDBEES (₹${liquidAllocRs})`}.`;
   } else {
-    directive = `${breadthState} (Breadth ${breadthPct}% < 55%): Equity washout longs paused — capital shielded in ${goldState.bullish ? `₹${goldAllocRs} GOLDBEES (>35-DMA) + ₹${liquidAllocRs} LIQUIDBEES` : `100% LIQUIDBEES (₹${liquidAllocRs})`}.`;
+    directive = `${breadthState} (NIFTYBEES < 100-DMA, Br ${breadthPct}%): Equity core shielded in ${goldState.bullish ? `GOLDBEES (₹${goldAllocRs}) + LIQUIDBEES (₹${liquidAllocRs})` : `100% LIQUIDBEES (₹${liquidAllocRs})`}.`;
   }
 
   return {
@@ -192,11 +218,14 @@ function evaluateAllWeatherState(db, {
     above50Count: above50,
     totalUniverse: totalBreadth,
     breadthState,
+    niftyCoreTrend: niftyState,
     goldSafeHaven: goldState,
     washoutTriggers,
     nearMissWatchlist: nearMissWatchlist.slice(0, 6),
     allocation: {
       equityWashoutRs: equityAllocRs,
+      niftyBeesRs: niftyCoreRs,
+      niftyBeesTargetQty: niftyTargetQty,
       goldBeesRs: goldAllocRs,
       goldBeesTargetQty: goldTargetQty,
       liquidBeesRs: liquidAllocRs,
@@ -237,10 +266,11 @@ function executeAllWeatherPaperCycle(db, {
   for (const t of openCnc) {
     const sym = String(t.symbol || '').toUpperCase();
     if (sym === 'LIQUIDBEES' && String(t.exit_reason) === 'AUTO_PILOT_CNC_LIQUID') {
-      // Liquidate LIQUIDBEES only if new washouts or GOLDBEES entry needs capital
+      // Liquidate LIQUIDBEES only if new washouts, NIFTYBEES, or GOLDBEES entry needs capital
       const needsCashForEquity = state.breadthState === 'RISK_ON' && (state.allocation.slots || []).some(w => !vetoSet.has(w.symbol));
+      const needsCashForNifty = Boolean(state.niftyCoreTrend?.bullish) && !openCnc.some(x => String(x.symbol).toUpperCase() === 'NIFTYBEES');
       const needsCashForGold = state.goldSafeHaven.bullish && !openCnc.some(x => String(x.symbol).toUpperCase() === 'GOLDBEES');
-      if (!needsCashForEquity && !needsCashForGold) continue;
+      if (!needsCashForEquity && !needsCashForNifty && !needsCashForGold) continue;
       const qty = Number(t.qty || 1);
       const entry = Number(t.entry_price);
       const heldDays = Math.max(0, (Date.now() - new Date(t.entry_time || t.created_at).getTime()) / 86400000);
@@ -256,7 +286,7 @@ function executeAllWeatherPaperCycle(db, {
         SET exit_price = ?, exit_time = ?, net_pnl = ?, brokerage = 0, stt_gst = ?, status = ?, exit_reason = 'AUTO_AW_LIQUID_DEPLOY'
         WHERE id = ?
       `).run(exitPx, new Date().toISOString(), netPnl, sttGst, status, t.id);
-      closed.push({ tradeId: t.id, symbol: 'LIQUIDBEES', exitPrice: exitPx, netPnl, status, exitReason: 'AUTO_AW_LIQUID_DEPLOY' });
+      closed.push({ tradeId: t.id, symbol: 'LIQUIDBEES', qty, exitPrice: exitPx, netPnl, status, exitReason: 'AUTO_AW_LIQUID_DEPLOY' });
       continue;
     }
 
@@ -268,9 +298,13 @@ function executeAllWeatherPaperCycle(db, {
     const idx = closes.length - 1;
 
     let exitReason = null;
-    if (sym === 'GOLDBEES' && String(t.exit_reason) === 'AUTO_PILOT_CNC_GOLD') {
-      if (!state.goldSafeHaven.bullish) {
-        exitReason = 'AUTO_AW_GOLD_BELOW_35DMA';
+    if (sym === 'NIFTYBEES' && String(t.exit_reason) === 'AUTO_PILOT_CNC_NIFTY') {
+      if (state.niftyCoreTrend?.belowExit) {
+        exitReason = 'AUTO_AW_NIFTY_BELOW_100DMA';
+      }
+    } else if (sym === 'GOLDBEES' && String(t.exit_reason) === 'AUTO_PILOT_CNC_GOLD') {
+      if (state.goldSafeHaven.belowExit) {
+        exitReason = 'AUTO_AW_GOLD_BELOW_50DMA';
       }
     } else if (String(t.exit_reason) === 'AUTO_PILOT_CNC_WASHOUT') {
       const ma5 = sma(closes, idx, 5);
@@ -293,7 +327,7 @@ function executeAllWeatherPaperCycle(db, {
         SET exit_price = ?, exit_time = ?, net_pnl = ?, brokerage = 0, stt_gst = ?, status = ?, exit_reason = ?
         WHERE id = ?
       `).run(livePx, new Date().toISOString(), netPnl, sttGst, status, exitReason, t.id);
-      closed.push({ tradeId: t.id, symbol: sym, exitPrice: livePx, netPnl, status, exitReason });
+      closed.push({ tradeId: t.id, symbol: sym, qty, exitPrice: livePx, netPnl, status, exitReason });
     }
   }
 
@@ -302,10 +336,9 @@ function executeAllWeatherPaperCycle(db, {
   const openSyms = new Set(allOpenRows.map(t => String(t.symbol).toUpperCase()));
   const hasGoldOpen = allOpenRows.some(t => String(t.symbol).toUpperCase().includes('GOLD'));
   const openWashoutCount = allOpenRows.filter(t => String(t.exit_reason) === 'AUTO_PILOT_CNC_WASHOUT').length;
-  // Core 75% CNC budget respects reconciled freeCash passed in (add proceeds from any LIQUIDBEES just released)
-  const releasedCash = closed.reduce((s, c) => s + (c.symbol === 'LIQUIDBEES' ? Number(capital || 0) * 0.5 : 0), 0);
-  let remainingCash = Math.max(0, Number(capital || 0));
-  if (releasedCash > 0 && remainingCash < 1500) remainingCash = Math.max(remainingCash, releasedCash);
+  // Core 75% CNC budget respects reconciled freeCash passed in + exact cash proceeds freed by Step-1 exits
+  const releasedCash = closed.reduce((s, c) => s + Number(c.exitPrice || 0) * Number(c.qty || 0), 0);
+  let remainingCash = Math.max(0, Number(capital || 0)) + releasedCash;
 
   // 2. Open New Washout CNC Entries when RISK_ON (strictly within reconciled freeCash & Claude Trap Filter)
   let slotsLeft = Math.max(0, 3 - openWashoutCount);
@@ -331,13 +364,41 @@ function executeAllWeatherPaperCycle(db, {
     }
   }
 
-  // 3. Open GOLDBEES Safe-Haven CNC Holding if GOLDBEES > 35-DMA & no gold exposure open & freeCash allows
-  if (state.goldSafeHaven.bullish && !openSyms.has('GOLDBEES') && !hasGoldOpen && remainingCash >= state.goldSafeHaven.price) {
-    const entry = state.goldSafeHaven.price;
-    const qty = Math.min(state.allocation.goldBeesTargetQty, Math.floor((remainingCash * 0.50) / Math.max(1, entry)));
+  // 3. All-Weather v2 Core Dual-Trend ETF Allocation (60% NIFTYBEES > 100-DMA + 40% GOLDBEES > 50-DMA, reserving ₹3,750 Satellite MIS)
+  const coreReserveForMis = 3750;
+  const corePoolInitial = Math.max(0, remainingCash - coreReserveForMis);
+  const bothCoreBullish = Boolean(state.niftyCoreTrend?.bullish) && Boolean(state.goldSafeHaven?.bullish) && !hasGoldOpen;
+
+  // 3a. Open 6.2Y Proven NIFTYBEES > 100-DMA Core Equity ETF Position (60% core sleeve)
+  if (state.niftyCoreTrend?.bullish && !openSyms.has('NIFTYBEES') && corePoolInitial >= 1000) {
+    const entry = state.niftyCoreTrend.price;
+    const targetRs = Math.min(corePoolInitial, Math.round(corePoolInitial * 0.60));
+    const qty = Math.floor(targetRs / Math.max(1, entry));
     if (qty >= 1) {
-      const sl = state.goldSafeHaven.sma35;
-      const tgt = +(entry * 1.12).toFixed(2);
+      const sl = +(state.niftyCoreTrend.sma100 * 0.99).toFixed(2);
+      const tgt = +(entry * 1.18).toFixed(2);
+      const sttEst = +(entry * qty * 0.0029 + 15.34).toFixed(2);
+      const info = db.prepare(`
+        INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason)
+        VALUES ('NIFTYBEES', 'BUY', ?, ?, ?, ?, ?, 0, ?, 'OPEN', 'AUTO_PILOT_CNC_NIFTY')
+      `).run(qty, entry, new Date().toISOString(), sl, tgt, sttEst);
+      remainingCash = Math.max(0, remainingCash - entry * qty);
+      opened.push({ tradeId: Number(info.lastInsertRowid), bucket: 'CNC_NIFTY_CORE', symbol: 'NIFTYBEES', qty, entry, stopLoss: sl });
+      openSyms.add('NIFTYBEES');
+    }
+  }
+
+  // 3b. Open GOLDBEES > 50-DMA Safe-Haven Core ETF Position (40% core sleeve, zero gold overlap)
+  const goldDeployableCash = Math.max(0, remainingCash - coreReserveForMis);
+  if (state.goldSafeHaven.bullish && !openSyms.has('GOLDBEES') && !hasGoldOpen && goldDeployableCash >= state.goldSafeHaven.price) {
+    const entry = state.goldSafeHaven.price;
+    const targetGoldRs = bothCoreBullish
+      ? goldDeployableCash
+      : Math.min(goldDeployableCash, Math.round(corePoolInitial * 0.40));
+    const qty = Math.min(Math.max(1, state.allocation.goldBeesTargetQty), Math.floor(targetGoldRs / Math.max(1, entry)));
+    if (qty >= 1) {
+      const sl = +(state.goldSafeHaven.sma50 * 0.99).toFixed(2);
+      const tgt = +(entry * 1.15).toFixed(2);
       const sttEst = +(entry * qty * 0.0029 + 15.34).toFixed(2);
       const info = db.prepare(`
         INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason)
