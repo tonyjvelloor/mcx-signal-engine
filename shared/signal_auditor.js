@@ -297,19 +297,42 @@ function gradeOpenShadowSignals(db, {
   if (!openRows.length) return { checked: 0, graded: [] };
 
   const todayIst = getIstDateStr(nowDate);
+  const istNow = new Date(nowDate.getTime() + 5.5 * 3600 * 1000);
+  const istTime = `${String(istNow.getUTCHours()).padStart(2, '0')}:${String(istNow.getUTCMinutes()).padStart(2, '0')}`;
   const nowIso = nowDate.toISOString();
   const graded = [];
 
   for (const row of openRows) {
     const sym = String(row.symbol || '').toUpperCase();
     const baseSym = sym.replace(/\d{2}[A-Z]{3}FUT$/, '');
-    const pxObj = latestPrices[sym] || latestPrices[baseSym] || null;
+    const isPriorDay = Boolean(row.date_ist && row.date_ist < todayIst);
+    const isCnc = String(row.bucket || '').toUpperCase().includes('CNC');
+    const isNseCutoff = row.exchange === 'NSE' && !isCnc && (
+      Boolean(sessionInfo.isNseEodCutoff) ||
+      Boolean(sessionInfo.isNseEodSquareOff) ||
+      (sessionInfo.isNseHours === false && istTime >= '15:20')
+    );
+    const isMcxCutoff = row.exchange === 'MCX' && !isCnc && (
+      Boolean(sessionInfo.isMcxEodCutoff) ||
+      Boolean(sessionInfo.isMcxEodSquareOff) ||
+      (sessionInfo.isMcxHours === false && istTime >= '23:20')
+    );
+
+    let pxObj = latestPrices[sym] || latestPrices[baseSym] || null;
+    // Fallback to latest archived intraday/daily bar when grading overdue EOD/prior-day signals
+    if ((!pxObj || !(pxObj.price > 0)) && (isNseCutoff || isMcxCutoff || isPriorDay)) {
+      try {
+        const cBar = db.prepare(`SELECT close, high, low FROM candles WHERE symbol = ? ORDER BY ts DESC LIMIT 1`).get(sym)
+          || db.prepare(`SELECT close, high, low FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 1`).get(sym);
+        if (cBar && Number(cBar.close) > 0) {
+          pxObj = { price: Number(cBar.close), high: Number(cBar.high || cBar.close), low: Number(cBar.low || cBar.close), isLive: false };
+        }
+      } catch (_) {}
+    }
     if (!pxObj || !(pxObj.price > 0)) continue;
 
-    // Skip stale offline quotes on NSE unless closing an overdue prior-day signal
-    const isPriorDay = row.date_ist && row.date_ist < todayIst;
-    const isCnc = String(row.bucket || '').toUpperCase().includes('CNC');
-    if (row.exchange === 'NSE' && pxObj.isLive === false && !isPriorDay) continue;
+    // Skip stale offline quotes on NSE unless closing at EOD or overdue prior-day signal
+    if (row.exchange === 'NSE' && pxObj.isLive === false && !isPriorDay && !isNseCutoff) continue;
 
     const entry = Number(row.entry_price);
     const sl = Number(row.stop_loss);
@@ -352,9 +375,7 @@ function gradeOpenShadowSignals(db, {
       exitReason = 'SHADOW_T1_WIN';
       rawExitPrice = t1;
     } else if (!isCnc) {
-      // Intraday EOD square-off (NSE MIS 15:20 IST, MCX 23:20 IST, or overdue prior day)
-      const isNseCutoff = row.exchange === 'NSE' && Boolean(sessionInfo.isNseEodCutoff);
-      const isMcxCutoff = row.exchange === 'MCX' && Boolean(sessionInfo.isMcxEodCutoff);
+      // Intraday EOD square-off (NSE MIS >=15:20 IST, MCX >=23:20 IST, or overdue prior day)
       if (isNseCutoff || isMcxCutoff || isPriorDay) {
         exitReason = 'SHADOW_EOD_CLOSE';
         rawExitPrice = curPrice;

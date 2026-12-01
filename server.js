@@ -35,6 +35,60 @@ const claudeDesk = require('./shared/claude_desk');
 const signalAuditor = require('./shared/signal_auditor');
 const tradeIntelligence = require('./shared/trade_intelligence');
 const modelProofSuite = require('./scripts/model_proof_suite');
+const liveExecutor = require('./shared/live_executor');
+
+let lastKiteLoginReturnPath = '/mcx-logger.html';
+
+async function fetchAllWeatherLiveQuotes(extraSyms = []) {
+  const syms = [...new Set(['NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', ...extraSyms.map(s => String(s || '').toUpperCase())].filter(Boolean))];
+  const quotes = {};
+  // Prefer direct Zerodha Kite live quotes when authenticated today
+  try {
+    if (kite.loadSession()) {
+      const kRes = await kite.getLiveQuotes(syms.map(s => `NSE:${s}`));
+      const kData = kRes?.data || {};
+      for (const s of syms) {
+        const q = kData[`NSE:${s}`];
+        if (q && Number(q.last_price) > 0) {
+          quotes[s] = { symbol: s, ltp: Number(q.last_price), source: 'KITE_LIVE' };
+        }
+      }
+    }
+  } catch (_) {}
+  // Fill any missing symbols via nseMcpClient fallback
+  const missing = syms.filter(s => !quotes[s]);
+  await Promise.all(missing.map(async (s) => {
+    try {
+      const q = await nseMcpClient.getLiveStockQuote(s);
+      if (q && Number(q.ltp) > 0) quotes[s] = q;
+    } catch (_) {}
+  }));
+  return quotes;
+}
+
+function getLiveCircuitState() {
+  try {
+    const accProfile = getAccountProfile();
+    const todayClosedIntraday = db
+      ? db.prepare(`
+          SELECT * FROM paper_trades
+          WHERE status != 'OPEN'
+            AND COALESCE(exit_reason, '') NOT LIKE 'AUTO_PILOT_CNC_%'
+            AND COALESCE(exit_reason, '') NOT LIKE 'AUTO_AW_%'
+            AND date(COALESCE(exit_time, created_at), '+5 hours', '+30 minutes') = date('now', '+5 hours', '+30 minutes')
+        `).all()
+      : [];
+    // Evaluate strictly on closed intraday losses / consecutive loss streaks (never block live CNC orders because paper CNC opened positions!)
+    const state = circuitBreaker.evaluateCircuitBreaker({
+      trades: todayClosedIntraday,
+      dailyLossLimit: accProfile.dailyLossLimit,
+      maxDailyTrades: 999
+    });
+    return state;
+  } catch (_) {
+    return { tripped: false };
+  }
+}
 
 const PORT = process.env.PORT || 8000;
 const HOST = '127.0.0.1'; // Strict loopback binding
@@ -1261,8 +1315,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const acc = getAccountProfile();
         const ledger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
-        const goldQ = await nseMcpClient.getLiveStockQuote('GOLDBEES').catch(() => null);
-        const liveQuotes = goldQ ? { GOLDBEES: goldQ } : {};
+        const liveQuotes = await fetchAllWeatherLiveQuotes();
         const preAw = allWeatherEngine.evaluateAllWeatherState(db, { capital: ledger.freeCash, liveQuotes });
         const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
           db,
@@ -1286,6 +1339,162 @@ const server = http.createServer(async (req, res) => {
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    // 1d2f-live. Institutional Live Trading Pre-Flight, Config, Staging & Execution APIs
+    if (pathname === '/api/live/preflight' && req.method === 'GET') {
+      try {
+        const preEval = allWeatherEngine.evaluateAllWeatherState(db, { capital: 15000 });
+        const extraSyms = (preEval?.allocation?.slots || []).map(w => w.symbol);
+        const liveQuotes = await fetchAllWeatherLiveQuotes(extraSyms);
+        const preflight = await liveExecutor.runLivePreflight(db, {
+          kiteClient: kite,
+          killSwitchState,
+          circuitBreakerState: getLiveCircuitState(),
+          liveQuotes
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(preflight));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/live/config' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        try {
+          const patch = JSON.parse(body || '{}');
+          const updated = liveExecutor.updateLiveConfig(db, patch);
+          logAutoPilotEvent('LIVE_CONFIG_UPDATE', `Live Config updated: mode=${updated.mode}, maxOrder=₹${updated.maxOrderNotionalRs}, buckets=${updated.allowedBuckets.join(',')}`, updated);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, config: updated }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/live/stage-all-weather' && req.method === 'POST') {
+      try {
+        const preEval = allWeatherEngine.evaluateAllWeatherState(db, { capital: 15000 });
+        const extraSyms = (preEval?.allocation?.slots || []).map(w => w.symbol);
+        const liveQuotes = await fetchAllWeatherLiveQuotes(extraSyms);
+        const broker = await liveExecutor.fetchBrokerSnapshot(kite);
+        const cfg = liveExecutor.getLiveConfig(db);
+        const prePlan = liveExecutor.planLiveAllWeatherOrders(db, { broker, liveQuotes, config: cfg });
+        const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
+          db,
+          apiKey: getAnthropicKey(),
+          candidates: (prePlan.orders || []).filter(o => o.bucket === 'ALL_WEATHER_WASHOUT').map(o => ({ symbol: o.symbol, mode: 'AW_WASHOUT', price: o.ltp })),
+          regime: autoPilotState.brainState?.regime,
+          macroSummary: autoPilotState.brainState?.macroAlignment
+        }).catch(() => ({ vetoSet: [] }));
+        const finalPlan = liveExecutor.planLiveAllWeatherOrders(db, {
+          broker,
+          liveQuotes,
+          claudeTrapVetoes: trapScreen?.vetoSet || [],
+          config: cfg
+        });
+        const staged = liveExecutor.stageLiveOrders(db, finalPlan.orders || []);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, plan: finalPlan, staged, claudeTrapScreen: trapScreen }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/live/staged' && req.method === 'DELETE') {
+      try {
+        const remaining = liveExecutor.cancelStagedLiveOrder(db, query.id || null);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, remaining }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/live/execute' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          let orderReq = payload.order || payload;
+          if (payload.stagedId) {
+            const stagedRow = db.prepare(`SELECT * FROM live_staged_orders WHERE id = ? AND status = 'STAGED'`).get(String(payload.stagedId));
+            if (!stagedRow) {
+              res.writeHead(404, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ ok: false, error: `Staged order ${payload.stagedId} not found or already executed.` }));
+            }
+            orderReq = { ...stagedRow, stagedId: stagedRow.id, limitPrice: stagedRow.limit_price, stopLoss: stagedRow.stop_loss, willAttachGtt: Boolean(stagedRow.will_attach_gtt) };
+          }
+          // Refresh live LTP right before firing if Kite is connected
+          const liveQ = await fetchAllWeatherLiveQuotes([orderReq.symbol]);
+          if (liveQ[orderReq.symbol]?.ltp > 0) {
+            orderReq.ltp = liveQ[orderReq.symbol].ltp;
+            orderReq.limitPrice = kite.computeMarketableLimitPrice(orderReq.ltp, orderReq.side, orderReq.symbol, orderReq.exchange || 'NSE', 0.0015);
+          }
+          const execRes = await liveExecutor.executeLiveOrder(db, orderReq, {
+            kiteClient: kite,
+            killSwitchState,
+            circuitBreakerState: getLiveCircuitState(),
+            explicitUserConfirm: Boolean(payload.confirmLive)
+          });
+          if (execRes.ok) {
+            logAutoPilotEvent(
+              execRes.live ? 'LIVE_ORDER_SENT' : 'LIVE_ORDER_SIMULATED',
+              `${execRes.live ? '🚀 LIVE ZERODHA' : '🧪 SIM'} ${execRes.side} ${execRes.symbol} ×${execRes.qty} @ LIMIT ₹${execRes.limitPrice} (Order ${execRes.orderId}${execRes.gttTriggerId ? `, GTT ${execRes.gttTriggerId}` : ''})`,
+              execRes
+            );
+            // Also arm server-side breakeven GTT guard if GTT was attached
+            if (execRes.gttTriggerId && execRes.stopLoss > 0 && execRes.target > 0) {
+              armedGttGuards.set(String(execRes.gttTriggerId), {
+                triggerId: String(execRes.gttTriggerId),
+                symbol: execRes.symbol,
+                exchange: orderReq.exchange || 'NSE',
+                exitSide: 'SELL',
+                entrySide: 'BUY',
+                entry: execRes.limitPrice,
+                initSl: execRes.stopLoss,
+                currentSl: execRes.stopLoss,
+                target: execRes.target,
+                quantity: execRes.qty,
+                product: orderReq.product || 'CNC',
+                multiplier: 1,
+                fees: +(execRes.notionalRs * 0.0029 + 15.34).toFixed(2),
+                breakevenArmed: false,
+                liveAllowed: execRes.live,
+                createdAt: new Date().toISOString()
+              });
+            }
+          }
+          res.writeHead(execRes.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(execRes));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/live/orders' && req.method === 'GET') {
+      try {
+        const orders = liveExecutor.listLiveOrders(db, 50);
+        const staged = liveExecutor.listStagedLiveOrders(db);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, orders, staged }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -1820,6 +2029,7 @@ const server = http.createServer(async (req, res) => {
 
     // 4. Kite Universal Request Token Interceptor & Login
     if (query.request_token) {
+      const targetReturn = (lastKiteLoginReturnPath && lastKiteLoginReturnPath.startsWith('/')) ? lastKiteLoginReturnPath : '/mcx-logger.html';
       try {
         await kite.generateSession(query.request_token);
         console.log('✅ Kite session successfully authenticated via request_token');
@@ -1827,16 +2037,19 @@ const server = http.createServer(async (req, res) => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ success: true, message: 'Kite connected successfully' }));
         }
-        res.writeHead(302, { 'Location': 'http://127.0.0.1:8000/mcx-beginner.html?kite_connected=true' });
+        res.writeHead(302, { 'Location': `http://127.0.0.1:8000${targetReturn}?kite_connected=true` });
         return res.end();
       } catch (err) {
         console.warn('⚠️ Kite token exchange notice:', err.message);
-        res.writeHead(302, { 'Location': 'http://127.0.0.1:8000/mcx-beginner.html?kite_error=' + encodeURIComponent(err.message) });
+        res.writeHead(302, { 'Location': `http://127.0.0.1:8000${targetReturn}?kite_error=` + encodeURIComponent(err.message) });
         return res.end();
       }
     }
 
     if (pathname === '/api/kite/login') {
+      if (query.returnTo && String(query.returnTo).startsWith('/')) {
+        lastKiteLoginReturnPath = String(query.returnTo);
+      }
       const loginUrl = kite.getLoginUrl();
       // If client requests JSON explicitly via Accept header or query param json=true, return JSON.
       // Otherwise, redirect directly to Kite login portal for seamless browser navigation.
@@ -2177,31 +2390,43 @@ const server = http.createServer(async (req, res) => {
           order.symbol = order.tradingsymbol;
           order.exchange = order.exchange || resolved.exchange || (isComm ? 'MCX' : 'NSE');
 
-          // Adaptive Risk Cap: ₹125 default from account profile (₹10,000 capital) unless explicitly specified
-          const maxLossBudget = Number(order.maxLossTotal) > 0 ? Number(order.maxLossTotal) : accProfile.maxRiskPerTrade;
+          // Adaptive Risk Cap: unleveraged CNC delivery orders cap by maxOrderNotionalRs (e.g. ₹9,000),
+          // while leveraged intraday MIS/MCX orders cap strictly by accProfile.maxRiskPerTrade (₹125–₹150).
+          const isCncProduct = String(order.product || '').toUpperCase() === 'CNC' && !isComm;
+          if (isCncProduct) {
+            const liveCfg = liveExecutor.getLiveConfig(db);
+            const notional = price * qty;
+            if (notional > liveCfg.maxOrderNotionalRs) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({
+                error: `RISK_VIOLATION: CNC delivery notional (₹${notional.toFixed(2)}) exceeds ₹${liveCfg.maxOrderNotionalRs} hard cap.`
+              }));
+            }
+          } else {
+            const maxLossBudget = Number(order.maxLossTotal) > 0 ? Number(order.maxLossTotal) : accProfile.maxRiskPerTrade;
+            const sized = riskEngine.sizeTrade({
+              side: txType,
+              entry: price,
+              sl: stopLoss,
+              target: Number(order.target) || (txType === 'BUY' ? price + (Math.abs(price - stopLoss) * 2) : price - (Math.abs(price - stopLoss) * 2)),
+              lotMultiplier: lotMult,
+              segment,
+              maxLossTotal: maxLossBudget,
+              minNetRR: 1.2
+            });
 
-          const sized = riskEngine.sizeTrade({
-            side: txType,
-            entry: price,
-            sl: stopLoss,
-            target: Number(order.target) || (txType === 'BUY' ? price + (Math.abs(price - stopLoss) * 2) : price - (Math.abs(price - stopLoss) * 2)),
-            lotMultiplier: lotMult,
-            segment,
-            maxLossTotal: maxLossBudget,
-            minNetRR: 1.2
-          });
+            if (!sized.ok) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: sized.reason }));
+            }
 
-          if (!sized.ok) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ error: sized.reason }));
-          }
-
-          const plannedLoss = (Math.abs(price - stopLoss) * lotMult * qty) + sized.stopFees;
-          if (plannedLoss > maxLossBudget) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({
-              error: `RISK_VIOLATION: Estimated trade loss (₹${plannedLoss.toFixed(2)} with charges) exceeds ₹${maxLossBudget} budget limit.`
-            }));
+            const plannedLoss = (Math.abs(price - stopLoss) * lotMult * qty) + sized.stopFees;
+            if (plannedLoss > maxLossBudget) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({
+                error: `RISK_VIOLATION: Estimated trade loss (₹${plannedLoss.toFixed(2)} with charges) exceeds ₹${maxLossBudget} budget limit.`
+              }));
+            }
           }
 
           const isLiveAllowed = process.env.ENABLE_LIVE_ORDERS === 'true';
@@ -3161,18 +3386,24 @@ setInterval(() => {
       }
     }
 
-    // 2. Secondary Gap-Fill Run: 08:30 IST next morning
+    // 2. Secondary Gap-Fill Run: 08:30 IST next morning (5m candles + Official NSE Daily Bhavcopy EOD bar)
     if (kt.hour === 8 && kt.minute >= 30) {
       if (lastArchivedMorningDate !== kt.dateStr) {
         lastArchivedMorningDate = kt.dateStr;
-        console.log(`⏰ [SCHEDULER 08:30 IST] Running morning gap-fill check for ${kt.dateStr}...`);
+        console.log(`⏰ [SCHEDULER 08:30 IST] Running morning 5m + NSE Bhavcopy daily catch-up for ${kt.dateStr}...`);
         const { catchUpMissingSessions } = require('./scripts/archive_candles');
         catchUpMissingSessions(db).catch(e => console.error('Scheduler morning catch-up error:', e.message));
+        try {
+          const { archiveDailyNseHistory } = require('./scripts/archive_daily_nse');
+          archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 250 })
+            .then(() => console.log(`📊 [SCHEDULER 08:30 IST] Daily Bhavcopy sync complete before 09:20 All-Weather rebalance.`))
+            .catch(e => console.error('Scheduler morning Bhavcopy sync error:', e.message));
+        } catch (_) {}
       }
     }
 
     // 3. Automated All-Weather CNC Once-Per-Day Rebalance: 09:20–15:10 IST on NSE trading days
-    //    (Widened window ensures rebalance + LIQUIDBEES yield park still runs cleanly if Mac woke after 09:35!)
+    //    (Widened window ensures rebalance + LIQUIDBEES yield park + Live SEMI_AUTO staging / AUTO_LIVE runs cleanly!)
     const awMins = kt.hour * 60 + kt.minute;
     if (awMins >= (9 * 60 + 20) && awMins <= (15 * 60 + 10) && autoPilotState.enabled && !killSwitchState.active) {
       if (autoPilotState.lastAllWeatherRebalanceDate !== kt.dateStr) {
@@ -3182,8 +3413,7 @@ setInterval(() => {
           try {
             const acc = getAccountProfile();
             const awLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
-            const goldQ = await nseMcpClient.getLiveStockQuote('GOLDBEES').catch(() => null);
-            const liveQuotes = goldQ ? { GOLDBEES: goldQ } : {};
+            const liveQuotes = await fetchAllWeatherLiveQuotes();
             const preAw = allWeatherEngine.evaluateAllWeatherState(db, { capital: awLedger.freeCash, liveQuotes });
             const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
               db,
@@ -3202,6 +3432,39 @@ setInterval(() => {
             }
             for (const cl of (awRes.closed || [])) {
               logAutoPilotEvent('ALL_WEATHER_CLOSE', `[All-Weather] Closed ${cl.symbol} @ ₹${cl.exitPrice} via ${cl.exitReason} | Net P&L: ₹${cl.netPnl}`, cl);
+            }
+            // Live Broker Bridge: stage orders for 1-click approval (SEMI_AUTO) or auto-fire proven ETFs (AUTO_LIVE)
+            const liveCfg = liveExecutor.getLiveConfig(db);
+            if (liveCfg.mode === 'SEMI_AUTO' || liveCfg.mode === 'AUTO_LIVE') {
+              const broker = await liveExecutor.fetchBrokerSnapshot(kite);
+              const livePlan = liveExecutor.planLiveAllWeatherOrders(db, {
+                broker,
+                liveQuotes,
+                claudeTrapVetoes: trapScreen?.vetoSet || [],
+                config: liveCfg
+              });
+              if ((livePlan.orders || []).length > 0) {
+                if (liveCfg.mode === 'SEMI_AUTO') {
+                  const staged = liveExecutor.stageLiveOrders(db, livePlan.orders, { dateIst: kt.dateStr });
+                  logAutoPilotEvent('LIVE_STAGED', `⚡ Staged ${staged.length} All-Weather v2 live order(s) for 1-click Zerodha confirmation`, { count: staged.length });
+                } else if (liveCfg.mode === 'AUTO_LIVE' && process.env.ENABLE_LIVE_ORDERS === 'true' && broker.connected) {
+                  for (const ord of livePlan.orders) {
+                    const ex = await liveExecutor.executeLiveOrder(db, ord, {
+                      kiteClient: kite,
+                      killSwitchState,
+                      circuitBreakerState: getLiveCircuitState(),
+                      explicitUserConfirm: false
+                    });
+                    logAutoPilotEvent(
+                      ex.ok ? 'LIVE_ORDER_SENT' : 'LIVE_ORDER_BLOCKED',
+                      ex.ok
+                        ? `🚀 [AUTO-LIVE] ${ex.side} ${ex.symbol} ×${ex.qty} @ ₹${ex.limitPrice} (Order ${ex.orderId})`
+                        : `⚠️ [AUTO-LIVE BLOCKED] ${ord.symbol}: ${ex.error}`,
+                      ex
+                    );
+                  }
+                }
+              }
             }
             console.log(`🌍 [ALL-WEATHER ${kt.dateStr}] Breadth: ${awRes.state?.breadthPct}% (${awRes.state?.breadthState}) | Opened: ${(awRes.opened||[]).length} | Closed: ${(awRes.closed||[]).length}`);
           } catch (e) {

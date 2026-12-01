@@ -255,16 +255,75 @@ async function getPositions() {
   return kiteRequest('/portfolio/positions', 'GET', null, session.access_token);
 }
 
+async function getHoldings() {
+  const session = loadSession();
+  if (!session) throw new Error('No active Kite session. Please authenticate first.');
+  return kiteRequest('/portfolio/holdings', 'GET', null, session.access_token);
+}
+
 async function getOrders() {
   const session = loadSession();
   if (!session) throw new Error('No active Kite session. Please authenticate first.');
   return kiteRequest('/orders', 'GET', null, session.access_token);
 }
 
+async function cancelOrder(orderId, variety = 'regular', isLiveAllowed = false) {
+  if (!isLiveAllowed) {
+    return { status: 'success', simulated: true, order_id: orderId, message: 'Simulated order cancelled.' };
+  }
+  const session = loadSession();
+  if (!session) throw new Error('No active Kite session. Please authenticate first.');
+  return kiteRequest(`/orders/${encodeURIComponent(variety)}/${encodeURIComponent(orderId)}`, 'DELETE', null, session.access_token);
+}
+
 async function getGTTs() {
   const session = loadSession();
   if (!session) throw new Error('No active Kite session. Please authenticate first.');
   return kiteRequest('/gtt/triggers', 'GET', null, session.access_token);
+}
+
+async function deleteGTT(triggerId, isLiveAllowed = false) {
+  if (!isLiveAllowed) {
+    return { status: 'success', simulated: true, trigger_id: triggerId, message: 'Simulated GTT deleted.' };
+  }
+  const session = loadSession();
+  if (!session) throw new Error('No active Kite session. Please authenticate first.');
+  return kiteRequest(`/gtt/triggers/${encodeURIComponent(triggerId)}`, 'DELETE', null, session.access_token);
+}
+
+/**
+ * Exchange tick-size rounding (Zerodha rejects unaligned prices!):
+ *  - NSE ETFs (*BEES, *ETF): ₹0.01 tick size
+ *  - NSE Cash Equities: ₹0.05 tick size
+ *  - MCX Futures: ₹1.00 (gold/crude/silver) or ₹0.10 (natgas)
+ */
+function getTickSize(sym, exchange = 'NSE') {
+  const s = String(sym || '').toUpperCase();
+  const ex = String(exchange || 'NSE').toUpperCase();
+  if (ex === 'MCX') {
+    if (s.includes('NATGAS')) return 0.10;
+    if (s.includes('COPPER') || s.includes('ZINC') || s.includes('ALUM')) return 0.05;
+    return 1.0;
+  }
+  if (s.endsWith('BEES') || s.endsWith('ETF') || s.includes('LIQUID')) return 0.01;
+  return 0.05;
+}
+
+function roundToTick(price, tickSize = 0.05) {
+  const p = Number(price || 0);
+  if (!Number.isFinite(p) || p <= 0) return 0;
+  const inv = 1 / tickSize;
+  return +(Math.round(p * inv) / inv).toFixed(2);
+}
+
+function computeMarketableLimitPrice(ltp, side, sym, exchange = 'NSE', bufferPct = 0.0015) {
+  const px = Number(ltp || 0);
+  if (!Number.isFinite(px) || px <= 0) return 0;
+  const tick = getTickSize(sym, exchange);
+  const raw = String(side || 'BUY').toUpperCase() === 'BUY'
+    ? px * (1 + bufferPct)
+    : px * (1 - bufferPct);
+  return roundToTick(raw, tick);
 }
 
 async function getLiveQuotes(instruments) {
@@ -312,20 +371,69 @@ async function placeOrder(order, isLiveAllowed = false) {
   const session = loadSession();
   if (!session) throw new Error('No active Kite session. Please authenticate first.');
 
+  const tick = getTickSize(sym, order.exchange || defaultExchange);
+  const orderType = String(order.type || order.order_type || 'LIMIT').toUpperCase();
+  const alignedPrice = orderType === 'MARKET' ? 0 : roundToTick(Number(order.price || 0), tick);
+  const alignedTrigger = Number(order.triggerPrice || order.trigger_price || 0) > 0
+    ? roundToTick(Number(order.triggerPrice || order.trigger_price), tick)
+    : 0;
+
   const params = new URLSearchParams({
     variety: order.variety || 'regular',
     exchange: order.exchange || defaultExchange,
     tradingsymbol: sym,
     transaction_type: (order.transaction_type || order.side || 'BUY').toUpperCase(),
-    order_type: order.type || order.order_type || 'LIMIT',
+    order_type: orderType,
     quantity: order.quantity.toString(),
     product: order.product || defaultProduct,
-    price: (order.price || 0).toString(),
-    trigger_price: (order.triggerPrice || order.trigger_price || 0).toString(),
+    price: alignedPrice.toString(),
+    trigger_price: alignedTrigger.toString(),
     validity: order.validity || 'DAY'
   });
+  if (order.tag) params.set('tag', String(order.tag).slice(0, 20));
 
   return kiteRequest(`/orders/${order.variety || 'regular'}`, 'POST', params.toString(), session.access_token);
+}
+
+function buildSortedTwoLegGttPayload(trigger, sym, ex, prod) {
+  const transactionType = (trigger.transaction_type || trigger.side || 'SELL').toUpperCase();
+  const qty = Number(trigger.quantity || 1);
+  const tick = getTickSize(sym, ex);
+  const slTrig = roundToTick(Number(trigger.stoploss), tick);
+  const tgtTrig = roundToTick(Number(trigger.target), tick);
+  // Protective limit buffer on SL leg (0.25%) so stop-loss fills reliably through minor gaps
+  const slLimit = transactionType === 'SELL'
+    ? roundToTick(slTrig * 0.9975, tick)
+    : roundToTick(slTrig * 1.0025, tick);
+  const tgtLimit = tgtTrig;
+
+  // Zerodha Kite GTT v3 REQUIRES trigger_values strictly sorted ascending [lower, upper]
+  // with orders[0] bound to lower trigger and orders[1] bound to upper trigger!
+  const legs = [
+    { trig: slTrig, limit: slLimit },
+    { trig: tgtTrig, limit: tgtLimit }
+  ].sort((a, b) => a.trig - b.trig);
+
+  const condition = {
+    exchange: ex,
+    tradingsymbol: sym,
+    trigger_values: [legs[0].trig, legs[1].trig],
+    last_price: roundToTick(Number(trigger.last_price || trigger.entry || slTrig), tick)
+  };
+
+  const orders = legs.map(leg => ({
+    transaction_type: transactionType,
+    quantity: qty,
+    product: prod,
+    order_type: 'LIMIT',
+    price: leg.limit
+  }));
+
+  return new URLSearchParams({
+    type: 'two-leg',
+    condition: JSON.stringify(condition),
+    orders: JSON.stringify(orders)
+  });
 }
 
 async function placeGTT(trigger, isLiveAllowed = false) {
@@ -353,40 +461,9 @@ async function placeGTT(trigger, isLiveAllowed = false) {
   const session = loadSession();
   if (!session) throw new Error('No active Kite session. Please authenticate first.');
 
-  const transactionType = (trigger.transaction_type || trigger.side || 'SELL').toUpperCase();
-  const qty = Number(trigger.quantity || 1);
   const prod = trigger.product || defaultProduct;
   const ex = trigger.exchange || defaultExchange;
-
-  const condition = {
-    exchange: ex,
-    tradingsymbol: sym,
-    trigger_values: [Number(trigger.stoploss), Number(trigger.target)],
-    last_price: Number(trigger.last_price || trigger.entry || trigger.stoploss)
-  };
-
-  const orders = [
-    {
-      transaction_type: transactionType,
-      quantity: qty,
-      product: prod,
-      order_type: 'LIMIT',
-      price: Number(trigger.stoploss)
-    },
-    {
-      transaction_type: transactionType,
-      quantity: qty,
-      product: prod,
-      order_type: 'LIMIT',
-      price: Number(trigger.target)
-    }
-  ];
-
-  const params = new URLSearchParams({
-    type: 'two-leg',
-    condition: JSON.stringify(condition),
-    orders: JSON.stringify(orders)
-  });
+  const params = buildSortedTwoLegGttPayload(trigger, sym, ex, prod);
 
   return kiteRequest('/gtt/triggers', 'POST', params.toString(), session.access_token);
 }
@@ -412,40 +489,9 @@ async function modifyGTT(triggerId, trigger, isLiveAllowed = false) {
   const session = loadSession();
   if (!session) throw new Error('No active Kite session. Please authenticate first.');
 
-  const transactionType = (trigger.transaction_type || trigger.side || 'SELL').toUpperCase();
-  const qty = Number(trigger.quantity || 1);
   const prod = trigger.product || defaultProduct;
   const ex = trigger.exchange || defaultExchange;
-
-  const condition = {
-    exchange: ex,
-    tradingsymbol: sym,
-    trigger_values: [Number(trigger.stoploss), Number(trigger.target)],
-    last_price: Number(trigger.last_price || trigger.entry || trigger.stoploss)
-  };
-
-  const orders = [
-    {
-      transaction_type: transactionType,
-      quantity: qty,
-      product: prod,
-      order_type: 'LIMIT',
-      price: Number(trigger.stoploss)
-    },
-    {
-      transaction_type: transactionType,
-      quantity: qty,
-      product: prod,
-      order_type: 'LIMIT',
-      price: Number(trigger.target)
-    }
-  ];
-
-  const params = new URLSearchParams({
-    type: 'two-leg',
-    condition: JSON.stringify(condition),
-    orders: JSON.stringify(orders)
-  });
+  const params = buildSortedTwoLegGttPayload(trigger, sym, ex, prod);
 
   return kiteRequest(`/gtt/triggers/${encodeURIComponent(triggerId)}`, 'PUT', params.toString(), session.access_token);
 }
@@ -458,11 +504,18 @@ module.exports = {
   getProfile,
   getMargins,
   getPositions,
+  getHoldings,
   getOrders,
+  cancelOrder,
   getGTTs,
+  deleteGTT,
   getLiveQuotes,
   placeOrder,
   placeGTT,
   modifyGTT,
-  isSessionValid
+  isSessionValid,
+  getTickSize,
+  roundToTick,
+  computeMarketableLimitPrice,
+  buildSortedTwoLegGttPayload
 };

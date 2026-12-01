@@ -203,6 +203,67 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ LIVE ZERODHA TRADING READINESS & 1-CLICK EXECUTION DESK ══ -->
+  <div id="live-trading-panel" style="display:grid;grid-template-columns:1.15fr 1.25fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(16,185,129,0.35)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">🚦 Live Zerodha Readiness &amp; 9-Point Pre-Flight Desk</div>
+          <div id="lt-broker-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Checking Zerodha Kite session, cash margins, Demat holdings &amp; guards...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span id="lt-ready-badge" class="badge b-open">CHECKING</span>
+          <a href="/api/kite/login?returnTo=/mcx-logger.html" class="btn-sm" style="margin-left:0;color:var(--grn);border-color:rgba(16,185,129,0.5);text-decoration:none;font-weight:700">🔐 Connect Zerodha Kite</a>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 9px;margin-bottom:8px;font-family:var(--fm);font-size:10px">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span style="color:var(--txd)">MODE:</span>
+          <button id="lt-mode-paper" onclick="setLiveMode('PAPER')" class="btn-sm" style="margin-left:0">PAPER</button>
+          <button id="lt-mode-semi" onclick="setLiveMode('SEMI_AUTO')" class="btn-sm" style="margin-left:0">SEMI-AUTO (1-Click)</button>
+          <button id="lt-mode-auto" onclick="setLiveMode('AUTO_LIVE')" class="btn-sm" style="margin-left:0">AUTO-LIVE ETF</button>
+        </div>
+        <button id="lt-kill-btn" onclick="toggleEmergencyKillSwitch()" class="btn-sm" style="margin-left:0;color:var(--red);border-color:rgba(239,68,68,0.5)">🛑 Kill Switch</button>
+      </div>
+
+      <div id="lt-checks-list" style="display:flex;flex-direction:column;gap:4px;font-family:var(--fm);font-size:9.8px"></div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-color:rgba(245,197,66,0.35)">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+          <div>
+            <div class="scard-title" style="margin-bottom:2px">🚀 All-Weather v2 Live Order Queue (LIMIT + Auto GTT OCO)</div>
+            <div id="lt-plan-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Only 6.2Y-proven CNC ETF/Washout buckets enabled · Unproven MIS/Swing blocked</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button id="lt-stage-btn" onclick="stageAllWeatherLive()" class="btn-sm" style="margin-left:0;color:var(--gold);border-color:rgba(245,197,66,0.5)">⚡ Stage Live Orders</button>
+            <button onclick="loadLiveTradingDesk()" class="btn-sm" style="margin-left:0">↻ Refresh</button>
+          </div>
+        </div>
+        <div id="lt-msg-bar" style="display:none;font-family:var(--fm);font-size:10px;padding:6px 8px;border-radius:5px;margin-bottom:7px;background:var(--bg3);border:1px solid var(--br)"></div>
+        <div style="overflow-x:auto">
+          <table class="log-tbl" style="font-size:9.8px">
+            <thead>
+              <tr><th>Symbol / Bucket</th><th>Side×Qty</th><th>LIMIT ₹</th><th>GTT SL / Tgt</th><th>Notional</th><th>Action</th></tr>
+            </thead>
+            <tbody id="lt-orders-body">
+              <tr><td colspan="6" style="color:var(--txd);text-align:center;padding:10px">Loading reconciled live order plan...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="scard-title" style="margin-bottom:5px">📜 Broker Execution Audit Log (Idempotency-Protected)</div>
+        <div id="lt-audit-list" style="display:flex;flex-direction:column;gap:4px;font-family:var(--fm);font-size:9.5px;max-height:110px;overflow-y:auto;color:var(--txd)">
+          <div>No live/simulated broker orders executed yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ 5-PILLAR MODEL PROOF, WALK-FORWARD OOS & 10,000-PATH MONTE CARLO LAB ══ -->
   <div id="model-proof-panel" style="display:grid;grid-template-columns:1.35fr 1fr;gap:1rem;margin-bottom:1.5rem">
     <div class="scard" style="padding:1.1rem 1.25rem">
@@ -1282,12 +1343,197 @@ async function triggerModelProofRun() {
   if (btn) { btn.disabled = false; btn.textContent = '↻ Re-Run Proof'; }
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); }, 8000);
+let _lastLivePreflight = null;
+
+function showLiveMsg(text, isErr = false) {
+  const el = document.getElementById('lt-msg-bar');
+  if (!el) return;
+  el.style.display = 'block';
+  el.style.color = isErr ? 'var(--red)' : 'var(--grn)';
+  el.style.borderColor = isErr ? 'rgba(239,68,68,0.45)' : 'rgba(16,185,129,0.45)';
+  el.textContent = text;
+}
+
+async function loadLiveTradingDesk() {
+  try {
+    const [pfRes, ordRes] = await Promise.all([
+      fetch('/api/live/preflight'),
+      fetch('/api/live/orders')
+    ]);
+    if (!pfRes.ok) return;
+    const pf = await pfRes.json();
+    _lastLivePreflight = pf;
+    const ordData = ordRes.ok ? await ordRes.json() : { orders: [], staged: [] };
+
+    const badge = document.getElementById('lt-ready-badge');
+    if (badge) {
+      if (pf.readyNow) {
+        badge.textContent = `LIVE READY (${pf.passedChecks}/${pf.totalChecks})`;
+        badge.className = 'badge b-t1';
+      } else if (pf.readyForMorningOpen) {
+        badge.textContent = `ARMED FOR 09:16 (${pf.passedChecks}/${pf.totalChecks})`;
+        badge.className = 'badge b-open';
+      } else {
+        badge.textContent = `HOLD (${pf.passedChecks}/${pf.totalChecks})`;
+        badge.className = 'badge b-sl';
+      }
+    }
+
+    const b = pf.broker || {};
+    const sub = document.getElementById('lt-broker-sub');
+    if (sub) {
+      sub.textContent = b.connected
+        ? `Zerodha LIVE (${b.user}) · Cash ₹${Number(b.equityAvailableCash || 0).toLocaleString('en-IN')} · ${b.holdingsCount} Holdings · ${b.openOrdersCount} Open Orders · Today ${pf.todayLiveOrdersCount}/${pf.config?.maxDailyOrders || 4}`
+        : `Zerodha Not Logged In Today (resets 06:00 IST) · Preview uses ₹15,000 · Click "Connect Zerodha Kite" tomorrow at 09:00 IST`;
+    }
+
+    const mode = pf.config?.mode || 'SEMI_AUTO';
+    const modeMap = { PAPER: 'lt-mode-paper', SEMI_AUTO: 'lt-mode-semi', AUTO_LIVE: 'lt-mode-auto' };
+    for (const [m, id] of Object.entries(modeMap)) {
+      const btn = document.getElementById(id);
+      if (!btn) continue;
+      const active = m === mode;
+      btn.style.background = active ? (m === 'AUTO_LIVE' ? 'rgba(239,68,68,0.22)' : 'rgba(16,185,129,0.22)') : '';
+      btn.style.color = active ? (m === 'AUTO_LIVE' ? 'var(--red)' : 'var(--grn)') : 'var(--txd)';
+      btn.style.borderColor = active ? (m === 'AUTO_LIVE' ? 'rgba(239,68,68,0.6)' : 'rgba(16,185,129,0.6)') : '';
+    }
+
+    const ksCheck = (pf.checks || []).find(c => c.id === 'kill_switch');
+    const ksBtn = document.getElementById('lt-kill-btn');
+    if (ksBtn && ksCheck) {
+      ksBtn.textContent = ksCheck.passed ? '🛑 Arm Kill Switch' : '✅ Disarm Kill Switch';
+    }
+
+    const checksEl = document.getElementById('lt-checks-list');
+    if (checksEl && Array.isArray(pf.checks)) {
+      checksEl.innerHTML = pf.checks.map(c => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:3.5px 7px;background:var(--bg3);border-left:2px solid ${c.passed ? 'var(--grn)' : (c.id === 'market_hours' ? 'var(--amb)' : 'var(--red)')};border-radius:4px;gap:8px">
+          <span style="color:${c.passed ? 'var(--tx)' : 'var(--txd)'}"><strong>${c.passed ? '✔' : (c.id === 'market_hours' ? '⏰' : '✖')}</strong> ${c.label}</span>
+          <span style="color:${c.passed ? 'var(--grn)' : (c.id === 'market_hours' ? 'var(--gold)' : 'var(--red)')};text-align:right;font-size:9px">${c.detail}</span>
+        </div>
+      `).join('');
+    }
+
+    const planSub = document.getElementById('lt-plan-sub');
+    if (planSub && pf.plan) {
+      const st = pf.plan.state || {};
+      planSub.textContent = `${pf.plan.usingBrokerCash ? 'Synced to Live Zerodha Cash' : 'Preview on ₹15K (Connect Kite for Live Sync)'} · Breadth ${st.breadthPct || 0}% (${st.breadthState || '—'}) · Cap ₹${pf.config?.maxOrderNotionalRs || 9000}/order`;
+    }
+
+    const tbody = document.getElementById('lt-orders-body');
+    const staged = ordData.staged || pf.stagedOrders || [];
+    const planned = pf.plan?.orders || [];
+    if (tbody) {
+      if (staged.length > 0) {
+        tbody.innerHTML = staged.map(o => `
+          <tr>
+            <td><strong style="color:var(--tx)">${o.symbol}</strong><div style="font-size:8.5px;color:var(--txd)">${o.bucket} · STAGED</div></td>
+            <td><span class="badge ${o.side === 'BUY' ? 'b-t1' : 'b-sl'}">${o.side} ×${o.qty}</span></td>
+            <td style="color:var(--gold);font-weight:700">₹${Number(o.limit_price).toFixed(2)}</td>
+            <td style="font-size:9px">${o.stop_loss > 0 ? `SL ₹${o.stop_loss} / T ₹${o.target}` : 'Cash ETF (No GTT)'}</td>
+            <td>₹${Math.round(o.notional_rs).toLocaleString('en-IN')}</td>
+            <td style="white-space:nowrap">
+              <button onclick="confirmExecuteLive('${o.id}', '${o.symbol}', '${o.side}', ${o.qty}, ${o.limit_price})" class="btn-sm" style="margin-left:0;color:var(--grn);border-color:rgba(16,185,129,0.55);font-weight:700">✔ Send</button>
+              <button onclick="cancelStagedLive('${o.id}')" class="btn-sm" style="margin-left:2px;color:var(--red)">✕</button>
+            </td>
+          </tr>
+        `).join('');
+      } else if (planned.length > 0) {
+        tbody.innerHTML = planned.map(o => `
+          <tr>
+            <td><strong style="color:var(--tx)">${o.symbol}</strong><div style="font-size:8.5px;color:var(--txd)">${o.bucket} · PREVIEW</div></td>
+            <td><span class="badge ${o.side === 'BUY' ? 'b-t1' : 'b-sl'}">${o.side} ×${o.qty}</span></td>
+            <td style="color:var(--cya);font-weight:700">₹${Number(o.limitPrice).toFixed(2)}</td>
+            <td style="font-size:9px">${o.stopLoss > 0 ? `SL ₹${o.stopLoss} / T ₹${o.target}` : 'Cash ETF (No GTT)'}</td>
+            <td>₹${Math.round(o.notionalRs).toLocaleString('en-IN')}</td>
+            <td><span style="font-size:9px;color:var(--txd)">Click Stage ↑</span></td>
+          </tr>
+        `).join('');
+      } else {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--txd);text-align:center;padding:10px">No new live CNC rebalance orders required right now (all signals aligned with holdings).</td></tr>`;
+      }
+    }
+
+    const auditEl = document.getElementById('lt-audit-list');
+    const hist = ordData.orders || [];
+    if (auditEl) {
+      auditEl.innerHTML = hist.length
+        ? hist.slice(0, 8).map(o => `
+            <div style="display:flex;justify-content:space-between;gap:8px;padding:3px 6px;background:var(--bg3);border-radius:4px">
+              <span><strong>${o.simulated ? '🧪 SIM' : '🚀 LIVE'}</strong> ${o.side} ${o.symbol} ×${o.qty} @ ₹${o.limit_price} (${o.bucket})</span>
+              <span style="color:${o.status === 'FAILED' ? 'var(--red)' : 'var(--grn)'}">${o.status}${o.order_id ? ` · #${o.order_id}` : ''}${o.gtt_trigger_id ? ` · GTT ${o.gtt_trigger_id}` : ''}</span>
+            </div>
+          `).join('')
+        : '<div>No broker orders sent yet. Connect Kite & click "Stage Live Orders" during 09:16–15:20 IST.</div>';
+    }
+  } catch (_) {}
+}
+
+async function setLiveMode(mode) {
+  if (mode === 'AUTO_LIVE' && !confirm('Enable AUTO-LIVE for 6.2Y-proven All-Weather ETFs? At 09:20 IST when Kite is logged in, NIFTYBEES/GOLDBEES/LIQUIDBEES orders will execute automatically within caps.')) return;
+  const r = await fetch('/api/live/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  const d = await r.json();
+  if (d.ok) { showLiveMsg(`Mode switched to ${d.config.mode} ✔`); loadLiveTradingDesk(); }
+  else showLiveMsg(d.error || 'Failed to update mode', true);
+}
+
+async function stageAllWeatherLive() {
+  const btn = document.getElementById('lt-stage-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Staging...'; }
+  try {
+    const r = await fetch('/api/live/stage-all-weather', { method: 'POST' });
+    const d = await r.json();
+    if (d.ok) showLiveMsg(`Staged ${(d.staged || []).length} reconciled All-Weather v2 order(s) for review.`);
+    else showLiveMsg(d.error || 'Staging failed', true);
+    await loadLiveTradingDesk();
+  } catch (e) { showLiveMsg(e.message, true); }
+  if (btn) { btn.disabled = false; btn.textContent = '⚡ Stage Live Orders'; }
+}
+
+async function cancelStagedLive(id) {
+  await fetch(`/api/live/staged?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+  loadLiveTradingDesk();
+}
+
+async function confirmExecuteLive(stagedId, sym, side, qty, lim) {
+  const mode = _lastLivePreflight?.config?.mode || 'SEMI_AUTO';
+  const label = mode === 'PAPER' ? 'SIMULATED PAPER' : 'REAL ZERODHA LIVE';
+  if (!confirm(`Confirm ${label} Order?\n\n${side} ${sym} × ${qty} @ LIMIT ₹${lim}\nProduct: CNC (₹0 Brokerage) + Auto GTT OCO\n\nProceed?`)) return;
+  const r = await fetch('/api/live/execute', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stagedId, confirmLive: true })
+  });
+  const d = await r.json();
+  if (d.ok) {
+    showLiveMsg(`${d.live ? '🚀 LIVE ZERODHA' : '🧪 SIMULATED'} ${d.side} ${d.symbol} ×${d.qty} @ ₹${d.limitPrice} | Order: ${d.orderId}${d.gttTriggerId ? ` | GTT: ${d.gttTriggerId}` : ''}`);
+  } else {
+    showLiveMsg(`Blocked (${d.code || 'ERR'}): ${d.error}`, true);
+  }
+  loadLiveTradingDesk();
+}
+
+async function toggleEmergencyKillSwitch() {
+  const ksPassed = (_lastLivePreflight?.checks || []).find(c => c.id === 'kill_switch')?.passed;
+  const nextActive = Boolean(ksPassed);
+  const r = await fetch('/api/kill-switch', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ active: nextActive, reason: nextActive ? 'Manual Emergency Halt from Cockpit' : '' })
+  });
+  const d = await r.json();
+  showLiveMsg(d.active ? '🛑 KILL SWITCH ENGAGED — ALL ORDERS HALTED' : '✅ Kill Switch Disarmed', Boolean(d.active));
+  loadLiveTradingDesk();
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
 loadTradeIntelligence();
 loadModelProofLab();
+loadLiveTradingDesk();
 </script>
 </body>
 </html>

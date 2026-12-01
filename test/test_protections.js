@@ -1219,5 +1219,109 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   });
   assert.ok(aw2Exit.closed.some(c => c.symbol === 'NIFTYBEES' && c.exitReason === 'AUTO_AW_NIFTY_BELOW_100DMA'), 'NIFTYBEES < 100-DMA * 0.99 must trigger AUTO_AW_NIFTY_BELOW_100DMA exit');
 
-  console.log('✓ Test 29 Passed: 5-Pillar Model Proof Suite, +0.70R Shadow Ratchet Parity, All-Weather v2 Core ETF & CSV Export verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 29 Passed: 5-Pillar Model Proof Suite, +0.70R Shadow Ratchet Parity, All-Weather v2 Core ETF & CSV Export verified.');
+
+  // =========================================================================
+  // Test 30: Live Zerodha Execution Engine, Sorted GTT, Anti-Duplicate & Post-15:30 Shadow Grading
+  // =========================================================================
+  const liveExec = require('../shared/live_executor');
+  // 1. Verify kite.buildSortedTwoLegGttPayload sorts ascending for BOTH Long exit (SELL) and Short exit (BUY)
+  const shortGttParams = kite.buildSortedTwoLegGttPayload(
+    { side: 'BUY', quantity: 5, stoploss: 1050.03, target: 980.02, entry: 1000 },
+    'RELIANCE', 'NSE', 'MIS'
+  );
+  const shortCond = JSON.parse(shortGttParams.get('condition'));
+  const shortOrds = JSON.parse(shortGttParams.get('orders'));
+  assert.ok(shortCond.trigger_values[0] < shortCond.trigger_values[1], 'GTT trigger_values MUST be sorted strictly ascending even for SHORT exits');
+  assert.strictEqual(shortCond.trigger_values[0], 980, 'NSE stock tick must round to ₹0.05');
+  assert.strictEqual(shortCond.trigger_values[1], 1050.05, 'NSE stock SL tick must round to ₹0.05');
+  assert.ok(shortOrds[1].price > shortCond.trigger_values[1], 'BUY SL leg must have +0.25% protective fill buffer');
+  assert.strictEqual(kite.getTickSize('NIFTYBEES', 'NSE'), 0.01, 'NSE ETF tick size must be ₹0.01');
+  assert.strictEqual(kite.getTickSize('RELIANCE', 'NSE'), 0.05, 'NSE Stock tick size must be ₹0.05');
+
+  // 2. Verify Live Executor guards, bucket allowlist, idempotency, Demat duplicate block, and automatic GTT attachment
+  const liveDb = new DatabaseSync(':memory:');
+  liveExec.ensureLiveExecutorSchema(liveDb);
+  const mockOrdersSent = [];
+  const mockGttsSent = [];
+  const mockKite = {
+    ...kite,
+    loadSession: () => ({ access_token: 'mock-tok', user_name: 'Test Trader', user_id: 'ZZ0001', created_at: new Date().toISOString() }),
+    getMargins: async () => ({ data: { equity: { available: { live_balance: 15000 }, net: 15000 } } }),
+    getHoldings: async () => ({ data: [{ tradingsymbol: 'GOLDBEES', quantity: 10, t1_quantity: 0 }] }),
+    getPositions: async () => ({ data: { net: [] } }),
+    getOrders: async () => ({ data: [] }),
+    getGTTs: async () => ({ data: [] }),
+    placeOrder: async (ord, isLive) => {
+      mockOrdersSent.push({ ord, isLive });
+      return { status: 'success', data: { order_id: `ORD-LIVE-${mockOrdersSent.length}` } };
+    },
+    placeGTT: async (trig, isLive) => {
+      mockGttsSent.push({ trig, isLive });
+      return { status: 'success', data: { trigger_id: `GTT-LIVE-${mockGttsSent.length}` } };
+    }
+  };
+
+  // Block unproven MIS_INTRADAY from real money
+  const blockedMis = await liveExec.executeLiveOrder(liveDb, {
+    symbol: 'SBIN', side: 'BUY', bucket: 'MIS_INTRADAY', qty: 2, ltp: 800, limitPrice: 801.2
+  }, { kiteClient: mockKite, explicitUserConfirm: true, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(blockedMis.ok, false);
+  assert.strictEqual(blockedMis.code, 'BUCKET_BLOCKED', 'Unproven MIS_INTRADAY must be hard-blocked from live execution');
+
+  // Block buying GOLDBEES when Zerodha Demat already holds 10 shares
+  const blockedHeld = await liveExec.executeLiveOrder(liveDb, {
+    symbol: 'GOLDBEES', side: 'BUY', bucket: 'ALL_WEATHER_GOLD', qty: 5, ltp: 102, limitPrice: 102.15, stopLoss: 95, target: 118
+  }, { kiteClient: mockKite, explicitUserConfirm: true, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(blockedHeld.ok, false);
+  assert.strictEqual(blockedHeld.code, 'ALREADY_HELD', 'Already-held Zerodha Demat symbol must block double-buy');
+
+  // Block notional exceeding ₹9,000 cap
+  const blockedCap = await liveExec.executeLiveOrder(liveDb, {
+    symbol: 'NIFTYBEES', side: 'BUY', bucket: 'ALL_WEATHER_NIFTY', qty: 40, ltp: 296, limitPrice: 296.44, stopLoss: 270, target: 350
+  }, { kiteClient: mockKite, explicitUserConfirm: true, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(blockedCap.ok, false);
+  assert.strictEqual(blockedCap.code, 'NOTIONAL_CAP', 'Orders > ₹9,000 notional cap must be rejected');
+
+  // Execute valid 6.2Y-proven NIFTYBEES CNC order in SEMI_AUTO with explicit confirm -> fires real order + GTT OCO
+  const liveOk = await liveExec.executeLiveOrder(liveDb, {
+    symbol: 'NIFTYBEES', side: 'BUY', bucket: 'ALL_WEATHER_NIFTY', qty: 20, ltp: 296.04, limitPrice: 296.48, stopLoss: 269.92, target: 349.33
+  }, { kiteClient: mockKite, explicitUserConfirm: true, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(liveOk.ok, true, `Valid NIFTYBEES live order must succeed: ${liveOk.error}`);
+  assert.strictEqual(liveOk.live, true);
+  assert.strictEqual(liveOk.orderId, 'ORD-LIVE-1');
+  assert.strictEqual(liveOk.gttTriggerId, 'GTT-LIVE-1', 'Must auto-attach two-leg GTT OCO on CNC BUY');
+  assert.strictEqual(mockOrdersSent[0].ord.order_type, 'LIMIT', 'Must use marketable LIMIT order, never raw MARKET');
+
+  // Idempotency lock blocks identical duplicate retry on same day
+  const dupBlocked = await liveExec.executeLiveOrder(liveDb, {
+    symbol: 'NIFTYBEES', side: 'BUY', bucket: 'ALL_WEATHER_NIFTY', qty: 20, ltp: 296.04, limitPrice: 296.48, stopLoss: 269.92, target: 349.33
+  }, { kiteClient: mockKite, explicitUserConfirm: true, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(dupBlocked.ok, false);
+  assert.strictEqual(dupBlocked.code, 'DUPLICATE_LOCK', 'Idempotency key must block duplicate same-day live buy');
+
+  // 3. Verify post-15:30 IST NSE shadow EOD grading closes stuck same-day NSE signals cleanly
+  const eodShDb = new DatabaseSync(':memory:');
+  signalAuditor.ensureSignalAuditSchema(eodShDb);
+  const tradeTime = new Date('2026-12-01T05:00:00Z'); // 10:30 IST
+  signalAuditor.recordAuditedSignal(eodShDb, {
+    evalObj: {
+      assetType: 'STOCK', symbol: 'INFY', action: 'BUY', confidence: 76, archetype: 'TREND_RUNNER',
+      executionPlan: { tradingsymbol: 'INFY', exchange: 'NSE', bucket: 'MIS_INTRADAY', side: 'BUY', qty: 5, lotMultiplier: 1, entryPrice: 1500, stopLoss: 1485, target1: 1530, netRR: 1.8 }
+    },
+    decision: 'BLOCKED_REGIME_BRAIN',
+    nowDate: tradeTime,
+    applyEntrySlippage: false
+  });
+  const afterCloseTime = new Date('2026-12-01T11:30:00Z'); // 17:00 IST (post-15:30 close)
+  const eodGraded = signalAuditor.gradeOpenShadowSignals(eodShDb, {
+    latestPrices: { INFY: { price: 1508, high: 1510, low: 1495, isLive: false } },
+    sessionInfo: { isNseHours: false, isNseEodSquareOff: false, isMcxHours: true },
+    nowDate: afterCloseTime,
+    applyExitSlippage: false
+  });
+  assert.strictEqual(eodGraded.graded.length, 1, 'Post-15:30 IST NSE intraday shadow must auto-grade at closing print');
+  assert.strictEqual(eodGraded.graded[0].exitReason, 'SHADOW_EOD_CLOSE');
+
+  console.log('✓ Test 30 Passed: Live Zerodha Executor (Sorted GTT, Tick Rounding, Bucket Guard, Demat Anti-Dup, Idempotency) & Post-15:30 EOD Shadow Grading verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
