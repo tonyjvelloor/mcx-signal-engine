@@ -55,6 +55,12 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
 .audit-time{color:var(--gold);margin-right:8px}
 .btn-sm{background:transparent;border:1px solid var(--br);color:var(--txd);padding:4px 8px;border-radius:4px;cursor:pointer;font-family:var(--fm);font-size:9px;margin-left:8px;transition:all .15s}
 .btn-sm:hover{background:var(--bg3);color:var(--tx)}
+.ltab-bar{display:flex;gap:6px;background:var(--bg2);border:1px solid var(--br);padding:4px;border-radius:8px;flex-wrap:wrap;align-items:center}
+.ltab-btn{font-size:10px;font-family:var(--fm);padding:5px 12px;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--txd);cursor:pointer;transition:all .15s;font-weight:600}
+.ltab-btn:hover{background:var(--bg3);color:var(--tx);border-color:var(--br)}
+.ltab-btn.active{background:var(--bg4);color:var(--gold);border-color:rgba(245,197,66,0.45);box-shadow:0 0 0 1px rgba(245,197,66,0.15)}
+#log-ledger-section{scroll-margin-top:62px;padding-top:6px;border-radius:12px;transition:box-shadow .35s ease}
+#log-ledger-section.flash-focus{box-shadow:0 0 0 2px rgba(245,197,66,0.55)}
 @media(max-width:768px){
   .stat-cards{grid-template-columns:repeat(2, 1fr)}
   .log-tbl{display:block;overflow-x:auto;white-space:nowrap}
@@ -88,13 +94,13 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
       <div class="log-title">Quant Track Record &amp; Trading Brain (₹15K Paper → Live)</div>
       <div id="acc-summary-sub" style="font-family:var(--fm);font-size:11px;color:var(--txd);margin-top:4px">Capital: ₹15,000 (₹10K CNC Swing + ₹5K MIS) · Max Risk: ₹150/trade · Daily Circuit Breaker: ₹375</div>
     </div>
-    <div style="display:flex;gap:6px;background:var(--bg2);border:1px solid var(--br);padding:4px;border-radius:8px;flex-wrap:wrap">
-      <button id="ltab-paper" onclick="switchLogTab('paper')" class="rfbtn" style="background:var(--bg4);color:var(--gold)">📝 Zerodha Paper (SQLite)</button>
-      <button id="ltab-accuracy" onclick="switchLogTab('accuracy')" class="rfbtn" style="border-color:transparent;color:var(--txd)">🎯 Signal Accuracy</button>
-      <button id="ltab-olymp" onclick="switchLogTab('olymp')" class="rfbtn" style="border-color:transparent;color:var(--txd)">🌐 Olymp Trade (USD)</button>
-      <button id="ltab-edge" onclick="switchLogTab('edge')" class="rfbtn" style="border-color:transparent;color:var(--txd)">🏆 Edge Finder</button>
-      <button id="ltab-signals" onclick="switchLogTab('signals')" class="rfbtn" style="border-color:transparent;color:var(--txd)">🔬 Auto Signals</button>
-      <button id="btn-run-pm" onclick="triggerEodPostMortem()" class="rfbtn" style="border-color:rgba(6,182,212,0.4);color:var(--cya)" title="Sync today's official NSE Bhavcopy + re-score 2.5Y Champions + save EOD Brain Post-Mortem">🧠 Run EOD Brain</button>
+    <div class="ltab-bar">
+      <button type="button" id="ltab-paper" data-log-tab="paper" onclick="switchLogTab('paper', true)" class="ltab-btn active">📝 Zerodha Paper (SQLite)</button>
+      <button type="button" id="ltab-accuracy" data-log-tab="accuracy" onclick="switchLogTab('accuracy', true)" class="ltab-btn">🎯 Signal Accuracy</button>
+      <button type="button" id="ltab-olymp" data-log-tab="olymp" onclick="switchLogTab('olymp', true)" class="ltab-btn">🌐 Olymp Trade (USD)</button>
+      <button type="button" id="ltab-edge" data-log-tab="edge" onclick="switchLogTab('edge', true)" class="ltab-btn">🏆 Edge Finder</button>
+      <button type="button" id="ltab-signals" data-log-tab="signals" onclick="switchLogTab('signals', true)" class="ltab-btn">🔬 Auto Signals</button>
+      <button type="button" id="btn-run-pm" onclick="triggerEodPostMortem()" class="rfbtn" style="border-color:rgba(6,182,212,0.4);color:var(--cya)" title="Sync today's official NSE Bhavcopy + re-score 2.5Y Champions + save EOD Brain Post-Mortem">🧠 Run EOD Brain</button>
     </div>
   </div>
 
@@ -477,6 +483,22 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ TABBED LEDGER SECTION (PAPER TRADES · SIGNAL ACCURACY · OLYMP · EDGE FINDER · AUTO SIGNALS) ══ -->
+  <div id="log-ledger-section">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <div>
+        <div id="log-active-title" style="font-family:var(--fd);font-size:17px;font-weight:800;color:var(--gold)">📝 Zerodha Paper Trade Ledger (SQLite)</div>
+        <div id="log-active-desc" style="font-family:var(--fm);font-size:10px;color:var(--txd);margin-top:2px">Live &amp; closed paper trades with realistic brokerage, taxes, MFE/MAE &amp; learned lessons</div>
+      </div>
+      <div class="ltab-bar">
+        <button type="button" data-log-tab="paper" onclick="switchLogTab('paper', false)" class="ltab-btn active">📝 Zerodha Paper</button>
+        <button type="button" data-log-tab="accuracy" onclick="switchLogTab('accuracy', false)" class="ltab-btn">🎯 Signal Accuracy</button>
+        <button type="button" data-log-tab="olymp" onclick="switchLogTab('olymp', false)" class="ltab-btn">🌐 Olymp Trade</button>
+        <button type="button" data-log-tab="edge" onclick="switchLogTab('edge', false)" class="ltab-btn">🏆 Edge Finder</button>
+        <button type="button" data-log-tab="signals" onclick="switchLogTab('signals', false)" class="ltab-btn">🔬 Auto Signals</button>
+      </div>
+    </div>
+
   <div class="stat-cards">
     <div class="scard">
       <div class="scard-title">Total Trades</div>
@@ -530,6 +552,7 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
       </tbody>
     </table>
   </div>
+  </div><!-- /#log-ledger-section -->
 
   <!-- ══ MFE/MAE EXECUTION AUDIT + NIGHTLY BRAIN POST-MORTEM LOG ══ -->
   <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-top:1.5rem">
@@ -616,17 +639,59 @@ function openAuditModal(tradeId) {
 }
 
 let activeLogTab = 'paper';
+let _logLoadSeq = 0;
 
-function switchLogTab(tab) {
+const LOG_TAB_META = {
+  paper: {
+    title: '📝 Zerodha Paper Trade Ledger (SQLite)',
+    desc: 'Live & closed paper trades with realistic brokerage, taxes, MFE/MAE & learned lessons'
+  },
+  accuracy: {
+    title: '🎯 Signal Accuracy & Shadow Audit Log (30D)',
+    desc: 'Every BUY/SELL setup (executed, skipped, blocked & Claude-vetoed) graded forward net of fees'
+  },
+  olymp: {
+    title: '🌐 Olymp Trade Journal (USD)',
+    desc: 'Manual Global USD / Olymp Trade journal entries recorded from Beginner Terminal'
+  },
+  edge: {
+    title: '🏆 Edge Finder (Symbol × Session × Regime Matrix)',
+    desc: 'Automatic Profit Factor scoring & auto-muting of losing symbol/session combinations'
+  },
+  signals: {
+    title: '🔬 Auto Signals Feed (SQLite Engine + Live Scanner)',
+    desc: 'Real-time Auto-Pilot & scanner signals stored in SQLite signals table'
+  }
+};
+
+function switchLogTab(tab, scrollToLedger = false) {
   activeLogTab = tab;
-  ['paper', 'accuracy', 'olymp', 'edge', 'signals'].forEach(t => {
-    const btn = document.getElementById('ltab-' + t);
-    if (!btn) return;
-    btn.style.background = t === tab ? 'var(--bg4)' : 'transparent';
-    btn.style.color = t === tab ? 'var(--gold)' : 'var(--txd)';
-    btn.style.borderColor = t === tab ? 'var(--brl)' : 'transparent';
+  document.querySelectorAll('[data-log-tab]').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-log-tab') === tab);
   });
+  const meta = LOG_TAB_META[tab] || LOG_TAB_META.paper;
+  const titleEl = document.getElementById('log-active-title');
+  const descEl = document.getElementById('log-active-desc');
+  if (titleEl) titleEl.textContent = meta.title;
+  if (descEl) descEl.textContent = meta.desc;
+
+  // Show immediate loading feedback so the click feels instant
+  const tbody = document.getElementById('log-body');
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="12"><div class="empty-state" style="padding:2rem">⏳ Loading ' + meta.title + '...</div></td></tr>';
+  }
   loadLogs();
+
+  if (scrollToLedger) {
+    const sec = document.getElementById('log-ledger-section');
+    if (sec) {
+      sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      sec.classList.remove('flash-focus');
+      void sec.offsetWidth;
+      sec.classList.add('flash-focus');
+      setTimeout(() => sec.classList.remove('flash-focus'), 1100);
+    }
+  }
 }
 
 async function closeSqliteTrade(tradeId, defaultExit) {
@@ -646,6 +711,8 @@ async function closeSqliteTrade(tradeId, defaultExit) {
 }
 
 async function loadLogs() {
+  const mySeq = ++_logLoadSeq;
+  const tabAtStart = activeLogTab;
   try {
     const accRes = await fetch('/api/account');
     if (accRes.ok) {
@@ -654,6 +721,7 @@ async function loadLogs() {
       if (sub) sub.textContent = `Capital: ₹${Number(acc.capital||10000).toLocaleString('en-IN')} · Max Risk: ₹${acc.maxRiskPerTrade||125}/trade · Daily Circuit Breaker: ₹${acc.dailyLossLimit||300}`;
     }
   } catch (_) {}
+  if (mySeq !== _logLoadSeq || activeLogTab !== tabAtStart) return;
 
   const thead = document.getElementById('log-thead');
   const tbody = document.getElementById('log-body');
@@ -664,12 +732,14 @@ async function loadLogs() {
     document.getElementById('st-wr-sub').textContent = 'Net profitable after fees';
     document.getElementById('st-pnl-title').textContent = 'Net P&L (₹)';
     document.getElementById('st-pnl-sub').textContent = 'After Zerodha brokerage, taxes & DP';
+    document.getElementById('st-open-sub').textContent = 'Currently active';
 
     let rows = [];
     try {
       const res = await fetch('/api/paper-trades');
       if (res.ok) rows = await res.json();
     } catch (_) {}
+    if (mySeq !== _logLoadSeq || activeLogTab !== 'paper') return;
 
     if (!rows.length) {
       tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><span style="font-size:32px;display:block;margin-bottom:1rem">📭</span>No Zerodha paper trades recorded in SQLite yet. Use Beginner Terminal → "Paper Execute" to log trades.</div></td></tr>';
@@ -742,6 +812,7 @@ async function loadLogs() {
       const res = await fetch('/api/signal-accuracy');
       if (res.ok) d = await res.json();
     } catch (_) {}
+    if (mySeq !== _logLoadSeq || activeLogTab !== 'accuracy') return;
 
     const rows = (d && Array.isArray(d.recentSignals)) ? d.recentSignals : [];
     const sum = (d && d.summary) || {};
@@ -841,6 +912,7 @@ async function loadLogs() {
       const res = await fetch('/api/edge-finder');
       if (res.ok) data = await res.json();
     } catch (_) {}
+    if (mySeq !== _logLoadSeq || activeLogTab !== 'edge') return;
 
     const combos = data.combos || [];
     if (!combos.length) {
@@ -883,47 +955,100 @@ async function loadLogs() {
     return;
   }
 
-  // Legacy Signal Feed tab
-  thead.innerHTML = '<tr><th>Trade ID / Time</th><th>Commodity</th><th>Signal</th><th>Entry</th><th>Stop Loss</th><th>Target 1</th><th>Target 2</th><th>Exit</th><th>Status</th><th>P&amp;L (pts)</th><th>Audit</th></tr>';
-  document.getElementById('st-total-sub').textContent = 'All signals generated';
-  document.getElementById('st-wr-sub').textContent = 'T1 or T2 Hit';
-  document.getElementById('st-pnl-title').textContent = 'Net P&L (pts)';
-  document.getElementById('st-pnl-sub').textContent = 'Gross point capture';
+  // Auto Signals tab: real SQLite /api/signals merged with any legacy localStorage mcx_signals_v2
+  thead.innerHTML = '<tr><th>ID / Time</th><th>Symbol</th><th>Signal</th><th>Conf %</th><th>Entry ₹</th><th>Stop Loss</th><th>Target 1 / 2</th><th>Status</th><th>Strategy / Reason</th></tr>';
+  document.getElementById('st-total-sub').textContent = 'SQLite + local signals';
+  document.getElementById('st-wr-sub').textContent = 'Avg signal confidence';
+  document.getElementById('st-pnl-title').textContent = 'BUY / SELL Split';
+  document.getElementById('st-pnl-sub').textContent = 'Recorded engine signals';
+  document.getElementById('st-open-sub').textContent = 'Active OPEN signals';
 
-  let logs = [];
-  try { logs = JSON.parse(localStorage.getItem('mcx_signals_v2') || '[]'); } catch(e) {}
+  let dbSigs = [];
+  try {
+    const res = await fetch('/api/signals');
+    if (res.ok) dbSigs = await res.json();
+  } catch (_) {}
+  if (mySeq !== _logLoadSeq || activeLogTab !== 'signals') return;
 
-  if (!logs.length) {
-    tbody.innerHTML = `<tr><td colspan="11"><div class="empty-state"><span style="font-size:32px;display:block;margin-bottom:1rem">📭</span>No signals recorded yet. Keep the Beginner or Pro dashboard open to log signals.</div></td></tr>`;
+  let localLogs = [];
+  try { localLogs = JSON.parse(localStorage.getItem('mcx_signals_v2') || '[]'); } catch (_) {}
+
+  const unified = [
+    ...(Array.isArray(dbSigs) ? dbSigs.map(s => ({
+      id: '#' + s.id,
+      time: s.time,
+      symbol: s.symbol,
+      action: s.action,
+      confidence: Number(s.confidence || 0),
+      price: Number(s.price || 0),
+      sl: Number(s.stop_loss || 0),
+      t1: Number(s.target1 || 0),
+      t2: Number(s.target2 || 0),
+      status: s.status || 'OPEN',
+      reason: s.reason || 'SQLite Auto-Pilot signal',
+      localTradeId: null
+    })) : []),
+    ...(Array.isArray(localLogs) ? localLogs.map(l => ({
+      id: l.tradeId || ('L-' + l.id),
+      time: l.id,
+      symbol: l.comId || l.symbol,
+      action: l.action,
+      confidence: Number(l.confidence || 0),
+      price: Number(l.entryPrice || l.price || 0),
+      sl: Number(l.sl || 0),
+      t1: Number(l.t1 || 0),
+      t2: Number(l.t2 || 0),
+      status: l.status || l.result || 'OPEN',
+      reason: l.metadata?.strategy || 'Browser scanner signal',
+      localTradeId: l.tradeId || null
+    })) : [])
+  ];
+
+  if (!unified.length) {
+    tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><span style="font-size:32px;display:block;margin-bottom:1rem">🔬</span>No auto signals recorded yet. Live scans write qualifying setups here automatically.</div></td></tr>';
     document.getElementById('st-total').textContent = '0';
     document.getElementById('st-wr').textContent = '0%';
-    document.getElementById('st-pnl').textContent = '0';
+    document.getElementById('st-pnl').textContent = '0 / 0';
+    document.getElementById('st-pnl').style.color = 'var(--tx)';
     document.getElementById('st-open').textContent = '0';
     return;
   }
 
-  let totalClosed = 0, wins = 0, netPnl = 0, openTrades = 0, html = '';
-  logs.forEach(log => {
-    const status = log.status || log.result || '';
-    if (status === 'OPEN' || status === 'RUNNING') openTrades++;
-    else {
-      totalClosed++;
-      if (status.includes('T1') || status.includes('T2')) wins++;
-      if (log.pnl) netPnl += log.pnl;
-    }
-    const dt = new Date(log.id).toLocaleString('en-US', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
-    let resBadge = status === 'OPEN' ? `<span class="badge b-open">OPEN</span>` : status === 'RUNNING' ? `<span class="badge b-open" style="color:var(--cya)">RUNNING</span>` : status === 'T1 HIT' ? `<span class="badge b-t1">T1 HIT</span>` : status === 'T2 HIT' ? `<span class="badge b-t2">T2 HIT</span>` : status === 'SL HIT' ? `<span class="badge b-sl">SL HIT</span>` : `<span style="color:var(--txd)">${status}</span>`;
-    let pnlFmt = log.pnl !== null ? (log.pnl > 0 ? `<span class="c-grn">+${log.pnl}</span>` : `<span class="c-red">${log.pnl}</span>`) : '—';
-    html += `<tr><td><div style="font-size:9px;color:var(--txd);margin-bottom:2px">${log.tradeId||''}</div><div style="color:var(--txd)">${dt}</div></td><td style="font-weight:700;color:var(--gold)">${log.comId}</td><td><span class="badge ${log.action === 'BUY' ? 'b-buy' : 'b-sell'}">${log.action}</span></td><td>${log.entryPrice || log.price}</td><td style="color:var(--red)">${log.sl}</td><td style="color:var(--grn)">${log.t1}</td><td style="color:#4ADE80">${log.t2}</td><td>${log.exitPrice || '—'}</td><td>${resBadge}</td><td>${pnlFmt}</td><td><button class="btn-sm" onclick="openAuditModal('${log.tradeId}')">Audit</button></td></tr>`;
-  });
+  let openCount = 0, buyCount = 0, sellCount = 0, confSum = 0, confN = 0;
+  tbody.innerHTML = unified.map(s => {
+    const st = String(s.status || 'OPEN').toUpperCase();
+    if (st === 'OPEN' || st === 'RUNNING') openCount++;
+    if (String(s.action).toUpperCase() === 'BUY') buyCount++;
+    else sellCount++;
+    if (s.confidence > 0) { confSum += s.confidence; confN++; }
+    const dt = s.time ? new Date(s.time).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+    const stBadge = st === 'OPEN'
+      ? '<span class="badge b-open">OPEN</span>'
+      : st.includes('T1') || st.includes('T2') || st === 'WIN'
+        ? `<span class="badge b-t1">${st}</span>`
+        : st.includes('SL') || st === 'LOSS'
+          ? `<span class="badge b-sl">${st}</span>`
+          : `<span class="badge b-open" style="color:var(--cya)">${st}</span>`;
+    const auditBtn = s.localTradeId ? ` <button type="button" class="btn-sm" onclick="openAuditModal('${s.localTradeId}')">Audit</button>` : '';
+    return `<tr>
+      <td><div style="font-size:9px;color:var(--txd)">${s.id}</div><div style="color:var(--txd)">${dt}</div></td>
+      <td style="font-weight:700;color:var(--gold)">${s.symbol}</td>
+      <td><span class="badge ${s.action === 'BUY' ? 'b-buy' : 'b-sell'}">${s.action}</span></td>
+      <td><strong>${s.confidence > 0 ? Math.round(s.confidence) + '%' : '—'}</strong></td>
+      <td>₹${s.price ? s.price.toLocaleString('en-IN') : '—'}</td>
+      <td style="color:var(--red)">${s.sl ? '₹' + s.sl.toFixed(1) : '—'}</td>
+      <td><span style="color:var(--grn)">${s.t1 ? '₹' + s.t1.toFixed(1) : '—'}</span>${s.t2 ? ` / <span style="color:#4ADE80">₹${s.t2.toFixed(1)}</span>` : ''}</td>
+      <td>${stBadge}</td>
+      <td style="max-width:260px;font-size:9.5px;color:var(--txd);white-space:normal;line-height:1.35">${s.reason}${auditBtn}</td>
+    </tr>`;
+  }).join('');
 
-  tbody.innerHTML = html;
-  document.getElementById('st-total').textContent = logs.length;
-  document.getElementById('st-wr').textContent = totalClosed > 0 ? Math.round((wins/totalClosed)*100) + '%' : '0%';
+  document.getElementById('st-total').textContent = unified.length;
+  document.getElementById('st-wr').textContent = confN > 0 ? Math.round(confSum / confN) + '%' : '—';
   const pnlEl = document.getElementById('st-pnl');
-  pnlEl.textContent = (netPnl > 0 ? '+' : '') + netPnl;
-  pnlEl.style.color = netPnl > 0 ? 'var(--grn)' : netPnl < 0 ? 'var(--red)' : 'var(--tx)';
-  document.getElementById('st-open').textContent = openTrades;
+  pnlEl.textContent = `${buyCount}B / ${sellCount}S`;
+  pnlEl.style.color = 'var(--gold)';
+  document.getElementById('st-open').textContent = openCount;
 }
 
 function drawEquityCurveCanvas(points, baseCap) {
