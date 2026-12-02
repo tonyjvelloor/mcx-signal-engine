@@ -209,6 +209,73 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ DISCIPLINED HUMAN TRADE DESK: 7-GATE ZERO-ASSUMPTION CALCULATOR + LIVE INDIA NEWS ══ -->
+  <div id="human-desk-panel" style="display:grid;grid-template-columns:1.2fr 1.1fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(245,197,66,0.4)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">🧭 Disciplined Human Trade Desk (7-Gate Zero-Assumption Calculator)</div>
+          <div style="font-family:var(--fm);font-size:9.8px;color:var(--txd)">Exact calculated Qty, Structural Stop &amp; ₹ Max Loss after Zerodha fees — Strategy + Data + Fundamentals + Live News</div>
+        </div>
+        <span id="hd-verdict-badge" class="badge b-open">CALCULATING</span>
+      </div>
+
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 9px;margin-bottom:9px;font-family:var(--fm);font-size:10px">
+        <label style="color:var(--txd)">Symbol:
+          <input id="hd-sym-input" type="text" value="NIFTYBEES" style="width:104px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--gold);font-family:var(--fm);font-size:10px;text-transform:uppercase;margin-left:3px">
+        </label>
+        <label style="color:var(--txd)">Capital ₹:
+          <input id="hd-cap-input" type="number" value="15000" min="1000" step="1000" style="width:76px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--tx);font-family:var(--fm);font-size:10px;margin-left:3px">
+        </label>
+        <label style="color:var(--txd)">Max Risk %:
+          <input id="hd-risk-input" type="number" value="1.5" min="0.5" max="3" step="0.25" style="width:52px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--tx);font-family:var(--fm);font-size:10px;margin-left:3px">
+        </label>
+        <button type="button" onclick="runHumanDeskCalc()" class="btn-sm" style="margin-left:auto;color:var(--gold);border-color:rgba(245,197,66,0.55);font-weight:700">🧮 Calculate</button>
+        <button type="button" id="hd-commit-btn" onclick="commitHumanPlanToJournal()" class="btn-sm" style="margin-left:0;color:var(--grn);border-color:rgba(34,197,94,0.45)">📝 Log Plan</button>
+      </div>
+
+      <div id="hd-summary-banner" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:10px;line-height:1.45;margin-bottom:8px;color:var(--tx)">Loading 7-Gate calculation...</div>
+      <div id="hd-math-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px;font-family:var(--fm);font-size:9.8px"></div>
+      <div id="hd-gates-list" style="display:flex;flex-direction:column;gap:4px;font-family:var(--fm);font-size:9.5px;margin-bottom:8px"></div>
+      <div id="hd-exit-rule" style="background:rgba(6,182,212,0.06);border:1px solid rgba(6,182,212,0.25);border-radius:6px;padding:7px 9px;font-family:var(--fm);font-size:9.3px;color:var(--txd);line-height:1.45"></div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-color:rgba(6,182,212,0.35)">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+          <div class="scard-title" style="margin-bottom:0">🏆 Blind-OOS Proven Core &amp; Quality Leaders (Click Any Row to Audit)</div>
+          <span id="hd-journal-badge" class="badge b-t1">DISCIPLINE: 100%</span>
+        </div>
+        <div style="overflow-x:auto">
+          <table class="log-tbl" style="font-size:9.5px">
+            <thead>
+              <tr><th>Symbol / Model</th><th>Entry / SL</th><th>Qty / Max Loss</th><th>News</th><th>Verdict</th></tr>
+            </thead>
+            <tbody id="hd-opps-body">
+              <tr><td colspan="5" style="color:var(--txd);text-align:center;padding:10px">Scanning proven ETF core &amp; Alpha-LowVol leaders...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px">
+          <div>
+            <div class="scard-title" style="margin-bottom:1px">📰 Live India Financial News &amp; Macro Catalyst Shield</div>
+            <div id="hd-news-sub" style="font-family:var(--fm);font-size:9.3px;color:var(--txd)">Economic Times · LiveMint · Google News India</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px">
+            <span id="hd-news-risk-badge" class="badge b-t1">NORMAL</span>
+            <button type="button" id="hd-news-refresh-btn" onclick="refreshLiveNewsCatalysts()" class="btn-sm" style="margin-left:0;color:var(--cya);border-color:rgba(6,182,212,0.45)">↻ News</button>
+          </div>
+        </div>
+        <div id="hd-news-list" style="display:flex;flex-direction:column;gap:4px;font-family:var(--fm);font-size:9.3px;max-height:175px;overflow-y:auto">
+          <div style="color:var(--txd)">Loading live market headlines...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ LIVE ZERODHA TRADING READINESS & 1-CLICK EXECUTION DESK ══ -->
   <div id="live-trading-panel" style="display:grid;grid-template-columns:1.15fr 1.25fr;gap:1rem;margin-bottom:1.5rem">
     <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(16,185,129,0.35)">
@@ -2205,7 +2272,186 @@ async function triggerMlBrainRetrain() {
   }
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); }, 8000);
+function renderHumanCalcPlan(plan) {
+  if (!plan || !plan.ok) {
+    const sb = document.getElementById('hd-summary-banner');
+    if (sb) sb.textContent = '⚠️ ' + (plan?.error || 'Symbol not found in local NSE warehouse.');
+    return;
+  }
+  const badge = document.getElementById('hd-verdict-badge');
+  if (badge) {
+    if (plan.verdict === 'APPROVED_DISCIPLINED_BUY') {
+      badge.className = 'badge b-t1';
+      badge.textContent = `✅ APPROVED (${plan.gatesPassed}/${plan.totalGates} · ${plan.disciplineScore}%)`;
+    } else if (plan.verdict === 'WAIT_FOR_BETTER_ENTRY_OR_CAPITAL') {
+      badge.className = 'badge b-open';
+      badge.textContent = `⏳ WAIT (${plan.gatesPassed}/${plan.totalGates} · ${plan.disciplineScore}%)`;
+    } else {
+      badge.className = 'badge b-sl';
+      badge.textContent = `🛑 STAND ASIDE (${plan.gatesPassed}/${plan.totalGates})`;
+    }
+  }
+  const sb = document.getElementById('hd-summary-banner');
+  if (sb) {
+    sb.textContent = plan.humanSummary;
+    sb.style.borderColor = plan.verdict === 'APPROVED_DISCIPLINED_BUY' ? 'rgba(34,197,94,0.45)' : (plan.verdict === 'WAIT_FOR_BETTER_ENTRY_OR_CAPITAL' ? 'rgba(245,158,11,0.45)' : 'rgba(239,68,68,0.45)');
+  }
+  const s = plan.sizing || {};
+  const mg = document.getElementById('hd-math-grid');
+  if (mg) {
+    mg.innerHTML = `
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+        <div style="color:var(--txd);font-size:8.5px">Entry / Struct SL</div>
+        <div style="font-weight:700;color:var(--tx)">₹${s.entryPrice} / <span style="color:var(--red)">₹${s.structuralStop}</span></div>
+        <div style="color:var(--txd);font-size:8.2px">-${s.stopDistPct}% stop distance</div>
+      </div>
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+        <div style="color:var(--txd);font-size:8.5px">Calculated Qty</div>
+        <div style="font-weight:700;color:var(--gold)">${s.recommendedQty} sh (₹${Math.round(s.notionalRs || 0).toLocaleString('en-IN')})</div>
+        <div style="color:var(--txd);font-size:8.2px">Held: ${s.heldQty || 0} sh</div>
+      </div>
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+        <div style="color:var(--txd);font-size:8.5px">Exact Max Loss</div>
+        <div style="font-weight:700;color:var(--red)">₹${Math.round(s.exactMaxLossRs || 0)} (${s.exactMaxLossPct}%)</div>
+        <div style="color:var(--txd);font-size:8.2px">Incl. ₹${s.roundTripFeesRs} fees</div>
+      </div>
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+        <div style="color:var(--txd);font-size:8.5px">T1 (2R) / Net R:R</div>
+        <div style="font-weight:700;color:var(--grn)">₹${s.target1} (1:${s.netRewardRisk})</div>
+        <div style="color:var(--txd);font-size:8.2px">BE ₹${s.breakEvenPrice} · T2 ₹${s.target2}</div>
+      </div>
+    `;
+  }
+  const gl = document.getElementById('hd-gates-list');
+  if (gl) {
+    gl.innerHTML = (plan.gates || []).map(g => `
+      <div style="display:flex;align-items:flex-start;gap:7px;background:var(--bg3);border:1px solid var(--br);border-radius:5px;padding:4px 7px">
+        <span style="color:${g.passed ? 'var(--grn)' : 'var(--red)'};font-weight:700;flex-shrink:0">${g.passed ? '✓' : '✕'}</span>
+        <div><strong style="color:var(--tx)">${g.name}:</strong> <span style="color:var(--txd)">${g.detail}</span></div>
+      </div>
+    `).join('');
+  }
+  const er = document.getElementById('hd-exit-rule');
+  if (er) {
+    er.innerHTML = `<strong style="color:var(--cya)">✍️ No-Emotion Written Exit Rule:</strong> ${plan.invalidationRule}`;
+  }
+}
+
+async function runHumanDeskCalc(symOverride) {
+  const symIn = document.getElementById('hd-sym-input');
+  const capIn = document.getElementById('hd-cap-input');
+  const riskIn = document.getElementById('hd-risk-input');
+  if (symOverride && symIn) symIn.value = symOverride;
+  const sym = (symIn?.value || 'NIFTYBEES').trim().toUpperCase();
+  const cap = Number(capIn?.value || 15000);
+  const risk = Number(riskIn?.value || 1.5);
+  try {
+    const res = await fetch(`/api/human-desk/calculate?symbol=${encodeURIComponent(sym)}&capital=${cap}&maxRiskPct=${risk}`);
+    if (res.ok) renderHumanCalcPlan(await res.json());
+  } catch (_) {}
+}
+
+async function commitHumanPlanToJournal() {
+  const btn = document.getElementById('hd-commit-btn');
+  const sym = (document.getElementById('hd-sym-input')?.value || 'NIFTYBEES').trim().toUpperCase();
+  const cap = Number(document.getElementById('hd-cap-input')?.value || 15000);
+  const risk = Number(document.getElementById('hd-risk-input')?.value || 1.5);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Saving...'; }
+  try {
+    const res = await fetch('/api/human-desk/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: sym, capital: cap, maxRiskPct: risk })
+    });
+    const d = await res.json();
+    if (d.ok) {
+      if (btn) btn.textContent = `✓ Logged #${d.id}`;
+      await loadHumanTradeDesk();
+      setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = '📝 Log Plan'; } }, 2000);
+      return;
+    }
+  } catch (_) {}
+  if (btn) { btn.disabled = false; btn.textContent = '📝 Log Plan'; }
+}
+
+async function refreshLiveNewsCatalysts() {
+  const btn = document.getElementById('hd-news-refresh-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+  try {
+    await fetch('/api/news-catalysts/refresh', { method: 'POST' });
+    await loadHumanTradeDesk();
+  } catch (_) {}
+  if (btn) { btn.disabled = false; btn.textContent = '↻ News'; }
+}
+
+let _humanDeskFirstLoad = true;
+async function loadHumanTradeDesk() {
+  try {
+    const cap = Number(document.getElementById('hd-cap-input')?.value || 15000);
+    const risk = Number(document.getElementById('hd-risk-input')?.value || 1.5);
+    const res = await fetch(`/api/human-desk?capital=${cap}&maxRiskPct=${risk}`);
+    if (!res.ok) return;
+    const d = await res.json();
+    if (!d || !d.ok) return;
+
+    const jb = document.getElementById('hd-journal-badge');
+    if (jb) jb.textContent = `JOURNAL: ${d.journal?.count || 0} · DISC ${d.journal?.avgDisciplineScore ?? 100}%`;
+
+    const allCards = [...(d.coreCards || []), ...(d.topLeaders || [])];
+    const activeSym = (document.getElementById('hd-sym-input')?.value || 'NIFTYBEES').trim().toUpperCase();
+    const matched = allCards.find(c => c.symbol === activeSym);
+    if (_humanDeskFirstLoad || matched) {
+      _humanDeskFirstLoad = false;
+      renderHumanCalcPlan(matched || allCards[0]);
+    }
+
+    const tbody = document.getElementById('hd-opps-body');
+    if (tbody) {
+      tbody.innerHTML = allCards.map(c => {
+        const s = c.sizing || {};
+        const vBadge = c.verdict === 'APPROVED_DISCIPLINED_BUY'
+          ? '<span class="badge b-t1">✅ GO</span>'
+          : (c.verdict === 'WAIT_FOR_BETTER_ENTRY_OR_CAPITAL'
+              ? '<span class="badge b-open">⏳ WAIT</span>'
+              : '<span class="badge b-sl">🛑 SKIP</span>');
+        const nCol = c.news?.verdict === 'POSITIVE_TAILWIND' ? 'var(--grn)' : (String(c.news?.verdict || '').includes('VETO') || String(c.news?.verdict || '').includes('NEGATIVE') ? 'var(--red)' : 'var(--txd)');
+        const tag = c.isCoreEtf ? 'ETF Core (PF 3.32x)' : `Alpha-LowVol ${c.technicals?.alphaLowVolScore ?? ''}`;
+        return `
+          <tr onclick="runHumanDeskCalc('${c.symbol}')" style="cursor:pointer" title="Click to load full 7-Gate Zero-Assumption Calculator for ${c.symbol}">
+            <td><strong style="color:var(--gold)">${c.symbol}</strong><div style="font-size:8.3px;color:var(--cya)">${tag}</div></td>
+            <td>₹${s.entryPrice}<div style="font-size:8.3px;color:var(--red)">SL ₹${s.structuralStop}</div></td>
+            <td><strong>${s.recommendedQty} sh</strong><div style="font-size:8.3px;color:var(--txd)">Max -₹${Math.round(s.exactMaxLossRs || 0)}</div></td>
+            <td style="color:${nCol};font-size:8.5px">${(c.news?.verdict || 'CLEAR').replace(/_/g, ' ')}</td>
+            <td>${vBadge}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    const nd = d.newsDigest || {};
+    const nb = document.getElementById('hd-news-risk-badge');
+    if (nb) {
+      nb.textContent = `${nd.eventRiskLevel || 'NORMAL'} (${nd.macroNewsScore >= 0 ? '+' : ''}${nd.macroNewsScore || 0})`;
+      nb.className = nd.eventRiskLevel === 'HIGH_EVENT_SHOCK' ? 'badge b-sl' : (nd.eventRiskLevel === 'ELEVATED_HEADLINE_RISK' ? 'badge b-open' : 'badge b-t1');
+    }
+    const ns = document.getElementById('hd-news-sub');
+    if (ns) ns.textContent = `${nd.totalHeadlines || 0} live headlines (48h) · ${nd.bullishCount || 0} bullish / ${nd.bearishCount || 0} bearish`;
+    const nl = document.getElementById('hd-news-list');
+    if (nl) {
+      const heads = nd.topHeadlines || [];
+      nl.innerHTML = heads.length ? heads.map(h => {
+        const col = h.label === 'BULLISH' ? 'var(--grn)' : (h.label === 'BEARISH' || h.label === 'SEVERE_NEGATIVE' ? 'var(--red)' : 'var(--txd)');
+        const syms = (h.symbols || []).length ? `<span style="color:var(--gold)">[${h.symbols.slice(0, 3).join(',')}]</span> ` : '';
+        return `<div style="background:var(--bg3);border:1px solid var(--br);border-radius:4px;padding:4px 7px;line-height:1.35">
+          <span style="color:${col};font-weight:700">${h.label}</span> · <span style="color:var(--txd)">${h.source}</span><br>
+          ${syms}<a href="${h.link || '#'}" target="_blank" rel="noopener" style="color:var(--tx);text-decoration:none">${h.title}</a>
+        </div>`;
+      }).join('') : '<div style="color:var(--txd)">Click ↻ News to fetch live Indian financial headlines.</div>';
+    }
+  } catch (_) {}
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); loadHumanTradeDesk(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
@@ -2215,6 +2461,7 @@ loadLiveTradingDesk();
 loadZerodhaRealAccount();
 loadFundamentalsDesk();
 loadMlBrainLab();
+loadHumanTradeDesk();
 </script>
 </body>
 </html>

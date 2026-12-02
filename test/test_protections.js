@@ -1607,5 +1607,67 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(awEtfOnly.opened.some(o => o.bucket === 'CNC_WASHOUT'), false, 'etfOnlyCore=true must NOT open unproven single-stock CNC_WASHOUT');
   assert.ok(awEtfOnly.opened.some(o => o.symbol === 'NIFTYBEES' && o.bucket === 'CNC_NIFTY_CORE'), 'etfOnlyCore=true must still open proven NIFTYBEES core');
 
-  console.log('✓ Test 34 Passed: Kite 403 PermissionException guard, Smart Legacy ETF Top-Up, Stale Stage Superseding, Tiny-Lot Filter & Paper ETF-Only Core verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 34 Passed: Kite 403 PermissionException guard, Smart Legacy ETF Top-Up, Stale Stage Superseding, Tiny-Lot Filter & Paper ETF-Only Core verified.');
+
+  // =========================================================================
+  // Test 35: Live India News Catalyst Engine & 7-Gate Zero-Assumption Human Trade Desk
+  // =========================================================================
+  const newsT35 = require('../shared/news_catalyst_engine');
+  const humanT35 = require('../shared/human_trade_desk');
+
+  // 35a. RSS XML parsing + severe adverse news detection & symbol matching
+  const sampleRss = `<rss><channel>
+    <item><title><![CDATA[HDFC Bank faces SEBI probe over accounting lapse; stock tumbles]]></title><link>https://example.com/1</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+    <item><title>Nifty 50 rallies on strong FII inflows and RBI dovish outlook</title><link>https://example.com/2</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+  </channel></rss>`;
+  const parsedItems = newsT35.parseRssXml(sampleRss, 'MockFeed');
+  assert.strictEqual(parsedItems.length, 2, 'RSS parser must extract both headlines');
+
+  const hDeskDb = new DatabaseSync(':memory:');
+  newsT35.ensureNewsSchema(hDeskDb);
+  humanT35.ensureHumanDeskSchema(hDeskDb);
+  hDeskDb.exec(`
+    CREATE TABLE IF NOT EXISTS daily_candles (
+      symbol TEXT NOT NULL, date TEXT NOT NULL,
+      open REAL, high REAL, low REAL, close REAL, volume INTEGER DEFAULT 0, turnover REAL DEFAULT 0, source TEXT,
+      PRIMARY KEY (symbol, date)
+    );
+  `);
+  const insH35 = hDeskDb.prepare(`INSERT OR REPLACE INTO daily_candles (symbol, date, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, 100000)`);
+  for (let d = 0; d < 220; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1 + d)).toISOString().slice(0, 10);
+    const nPx = 220 + d * 0.35; // NIFTYBEES > 100-DMA & 200-DMA
+    const hPx = 750 + d * 0.65; // HDFCBANK uptrend
+    insH35.run('NIFTYBEES', dt, nPx, nPx + 1.5, nPx - 1.5, nPx);
+    insH35.run('HDFCBANK', dt, hPx, hPx + 6, hPx - 6, hPx);
+    insH35.run('LIQUIDBEES', dt, 1000, 1000.1, 999.9, 1000);
+  }
+
+  await newsT35.refreshNewsCatalysts(hDeskDb, {
+    force: true,
+    feedFetcher: async (feed) => feed.id === 'ET_MARKETS'
+      ? { ok: true, id: feed.id, items: parsedItems }
+      : { ok: true, id: feed.id, items: [] }
+  });
+  const hdfcNews = newsT35.getSymbolNewsCheck(hDeskDb, 'HDFCBANK');
+  assert.strictEqual(hdfcNews.verdict, 'SEVERE_VETO', 'SEBI probe / accounting lapse headline must trigger SEVERE_VETO on HDFCBANK');
+
+  // 35b. 7-Gate Zero-Assumption Calculator: NIFTYBEES passes cleanly; HDFCBANK blocked by Gate 3 Live News Veto!
+  const niftyPlan = humanT35.calculateHumanTradePlan(hDeskDb, { symbol: 'NIFTYBEES', capital: 15000, maxRiskPct: 1.5 });
+  assert.strictEqual(niftyPlan.ok, true);
+  assert.strictEqual(niftyPlan.verdict, 'APPROVED_DISCIPLINED_BUY', `Clean uptrend NIFTYBEES with bullish news must approve (got ${niftyPlan.verdict})`);
+  assert.ok(niftyPlan.sizing.recommendedQty >= 1 && niftyPlan.sizing.structuralStop < niftyPlan.sizing.entryPrice, 'Structural stop and qty must be mathematically valid');
+  assert.ok(niftyPlan.sizing.exactMaxLossRs > 0 && niftyPlan.sizing.roundTripFeesRs >= 15.34, 'Exact max loss must include CDSL DP + statutory charges');
+
+  const hdfcPlan = humanT35.calculateHumanTradePlan(hDeskDb, { symbol: 'HDFCBANK', capital: 15000, maxRiskPct: 1.5 });
+  assert.strictEqual(hdfcPlan.ok, true);
+  assert.strictEqual(hdfcPlan.gates.find(g => g.id === 'live_news').passed, false, 'Gate 3 Live News must FAIL on SEVERE_VETO headline');
+  assert.strictEqual(hdfcPlan.verdict, 'NO_TRADE_PROTECT_CAPITAL', 'SEVERE_VETO live news must block trade to protect capital');
+
+  // 35c. Discipline Journal commit persists cleanly
+  const logged = humanT35.logHumanTradePlan(hDeskDb, niftyPlan);
+  assert.strictEqual(logged.ok, true);
+  assert.ok(logged.id >= 1);
+
+  console.log('✓ Test 35 Passed: Live India News Catalyst Engine & 7-Gate Zero-Assumption Human Trade Desk verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

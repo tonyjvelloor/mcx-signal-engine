@@ -1,0 +1,237 @@
+{
+  "generatedAt": "2026-12-02T09:01:05.753Z",
+  "oosSplitDate": "2024-02-07",
+  "models": [
+    {
+      "id": "E1_ETF_TACTICAL",
+      "name": "E1: Valuation-Tilted All-Weather v3 + Tactical Dip-Buy (ETFs only, ₹15K)",
+      "passes": true,
+      "full": {
+        "trades": 40,
+        "winRatePct": 63,
+        "profitFactor": 4.06,
+        "payoffRatio": 2.43,
+        "netPnlRs": 16394,
+        "finalEquity": 35669,
+        "totalReturnPct": 137.79,
+        "cagrPct": 15.4,
+        "maxDrawdownPct": 12.37,
+        "calmar": 1.24,
+        "sharpe": 0.98,
+        "retToDd": 11.14
+      },
+      "oos": {
+        "trades": 15,
+        "winRatePct": 53,
+        "profitFactor": 3.32,
+        "payoffRatio": 2.91,
+        "netPnlRs": 4338,
+        "finalEquity": 21474,
+        "totalReturnPct": 43.16,
+        "cagrPct": 13.94,
+        "maxDrawdownPct": 10.2,
+        "calmar": 1.37,
+        "sharpe": 0.82,
+        "retToDd": 4.23
+      }
+    },
+    {
+      "id": "F1_ALPHA_LOWVOL_GOLD_15K",
+      "name": "F1: 60% Top-3 Alpha-LowVol Nifty-50 + 40% GOLDBEES (Monthly, ₹15K)",
+      "passes": false,
+      "full": {
+        "trades": 69,
+        "winRatePct": 54,
+        "profitFactor": 4.17,
+        "payoffRatio": 3.61,
+        "netPnlRs": 48318,
+        "finalEquity": 71104,
+        "totalReturnPct": 374.03,
+        "cagrPct": 29.34,
+        "maxDrawdownPct": 15.5,
+        "calmar": 1.89,
+        "sharpe": 1.41,
+        "retToDd": 24.13
+      },
+      "oos": {
+        "trades": 36,
+        "winRatePct": 31,
+        "profitFactor": 1.3,
+        "payoffRatio": 2.95,
+        "netPnlRs": 1727,
+        "finalEquity": 17940,
+        "totalReturnPct": 19.6,
+        "cagrPct": 6.72,
+        "maxDrawdownPct": 18.33,
+        "calmar": 0.37,
+        "sharpe": 0.04,
+        "retToDd": 1.07
+      }
+    },
+    {
+      "id": "F2_ALPHA_LOWVOL_TIERA_GOLD_15K",
+      "name": "F2: 60% Top-3 TIER_A Alpha-LowVol + 40% GOLDBEES (Monthly, ₹15K)",
+      "passes": false,
+      "full": {
+        "trades": 70,
+        "winRatePct": 40,
+        "profitFactor": 2.46,
+        "payoffRatio": 3.69,
+        "netPnlRs": 13144,
+        "finalEquity": 32141,
+        "totalReturnPct": 114.28,
+        "cagrPct": 13.43,
+        "maxDrawdownPct": 11.55,
+        "calmar": 1.16,
+        "sharpe": 0.6,
+        "retToDd": 9.89
+      },
+      "oos": {
+        "trades": 29,
+        "winRatePct": 28,
+        "profitFactor": 1.28,
+        "payoffRatio": 3.36,
+        "netPnlRs": 1304,
+        "finalEquity": 17558,
+        "totalReturnPct": 17.05,
+        "cagrPct": 5.89,
+        "maxDrawdownPct": 18.03,
+        "calmar": 0.33,
+        "sharpe": 0,
+        "retToDd": 0.95
+      }
+    },
+    {
+      "id": "F3_PURE_ALPHA_LOWVOL_15K",
+      "name": "F3: 100% Top-3 Alpha-LowVol Nifty-50 (Nifty>100DMA, Monthly, ₹15K)",
+      "passes": false,
+      "full": {
+        "trades": 60,
+        "winRatePct": 53,
+        "profitFactor": 3.56,
+        "payoffRatio": 3.12,
+        "netPnlRs": 60601,
+        "finalEquity": 87338,
+        "totalReturnPct": 482.26,
+        "cagrPct": 33.82,
+        "maxDrawdownPct": 22.53,
+        "calmar": 1.5,
+        "sharpe": 1.27,
+        "retToDd": 21.41
+      },
+      "oos": {
+        "trades": 31,
+        "winRatePct": 29,
+        "profitFactor": 0.76,
+        "payoffRatio": 1.86,
+        "netPnlRs": -1707,
+        "finalEquity": 14635,
+        "totalReturnPct": -2.43,
+        "cagrPct": -0.89,
+        "maxDrawdownPct": 21.09,
+        "calmar": -0.04,
+        "sharpe": -0.46,
+        "retToDd": -0.12
+      }
+    },
+    {
+      "id": "F4_ALPHA_LOWVOL_GOLD_50K",
+      "name": "F4: 60% Top-3 Alpha-LowVol Nifty-50 + 40% GOLDBEES (Monthly, ₹50K)",
+      "passes": false,
+      "full": {
+        "trades": 71,
+        "winRatePct": 55,
+        "profitFactor": 4.11,
+        "payoffRatio": 3.37,
+        "netPnlRs": 159881,
+        "finalEquity": 234798,
+        "totalReturnPct": 369.6,
+        "cagrPct": 29.14,
+        "maxDrawdownPct": 15.57,
+        "calmar": 1.87,
+        "sharpe": 1.39,
+        "retToDd": 23.74
+      },
+      "oos": {
+        "trades": 37,
+        "winRatePct": 35,
+        "profitFactor": 1.45,
+        "payoffRatio": 2.68,
+        "netPnlRs": 9302,
+        "finalEquity": 63265,
+        "totalReturnPct": 26.53,
+        "cagrPct": 8.93,
+        "maxDrawdownPct": 19.24,
+        "calmar": 0.46,
+        "sharpe": 0.2,
+        "retToDd": 1.38
+      }
+    },
+    {
+      "id": "G1_HYBRID_CORE_ALPHA_15K",
+      "name": "G1: Hybrid Core (NIFTYBEES+GOLDBEES) + 25% Top-2 Alpha-LowVol Stocks (₹15K)",
+      "passes": false,
+      "full": {
+        "trades": 63,
+        "winRatePct": 48,
+        "profitFactor": 3.28,
+        "payoffRatio": 3.6,
+        "netPnlRs": 12230,
+        "finalEquity": 31452,
+        "totalReturnPct": 109.68,
+        "cagrPct": 13.02,
+        "maxDrawdownPct": 10.14,
+        "calmar": 1.28,
+        "sharpe": 0.7,
+        "retToDd": 10.82
+      },
+      "oos": {
+        "trades": 22,
+        "winRatePct": 41,
+        "profitFactor": 1.83,
+        "payoffRatio": 2.64,
+        "netPnlRs": 2668,
+        "finalEquity": 18969,
+        "totalReturnPct": 26.46,
+        "cagrPct": 8.91,
+        "maxDrawdownPct": 15.77,
+        "calmar": 0.56,
+        "sharpe": 0.27,
+        "retToDd": 1.68
+      }
+    },
+    {
+      "id": "G2_HYBRID_CORE_ALPHA_50K",
+      "name": "G2: Hybrid Core (NIFTYBEES+GOLDBEES) + 25% Top-2 Alpha-LowVol Stocks (₹50K)",
+      "passes": false,
+      "full": {
+        "trades": 62,
+        "winRatePct": 50,
+        "profitFactor": 3.95,
+        "payoffRatio": 3.95,
+        "netPnlRs": 89068,
+        "finalEquity": 158025,
+        "totalReturnPct": 216.05,
+        "cagrPct": 20.96,
+        "maxDrawdownPct": 12.11,
+        "calmar": 1.73,
+        "sharpe": 1.29,
+        "retToDd": 17.84
+      },
+      "oos": {
+        "trades": 31,
+        "winRatePct": 45,
+        "profitFactor": 1.55,
+        "payoffRatio": 1.88,
+        "netPnlRs": 8072,
+        "finalEquity": 61883,
+        "totalReturnPct": 23.77,
+        "cagrPct": 8.06,
+        "maxDrawdownPct": 17.29,
+        "calmar": 0.47,
+        "sharpe": 0.17,
+        "retToDd": 1.37
+      }
+    }
+  ]
+}

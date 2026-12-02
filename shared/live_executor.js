@@ -398,12 +398,33 @@ function planLiveAllWeatherOrders(db, {
   try {
     mlLive = mlBrain.predictLiveDailyRegimes(db);
   } catch (_) {}
+  let newsMacroRisk = 'NORMAL';
+  try {
+    const newsEngine = require('./news_catalyst_engine');
+    newsMacroRisk = newsEngine.getNewsCatalystSummary(db)?.eventRiskLevel || 'NORMAL';
+  } catch (_) {}
+  // E1 Empirical Tactical Dip-Buy (Blind 2024–26 OOS +43.16%, PF 3.32x): +10% NIFTYBEES when >200-DMA & RSI(2)<=12 in calm macro
+  let tacticalDipBoost = 0;
+  try {
+    const nRowsDip = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'NIFTYBEES' ORDER BY date DESC LIMIT 205`).all().reverse();
+    if (nRowsDip.length >= 200) {
+      const nc = nRowsDip.map(r => Number(r.close));
+      if (Number(liveQuotes?.NIFTYBEES?.ltp) > 0) nc[nc.length - 1] = Number(liveQuotes.NIFTYBEES.ltp);
+      const ma200 = nc.slice(-200).reduce((a, b) => a + b, 0) / 200;
+      const d1 = nc[nc.length - 1] - nc[nc.length - 2];
+      const d2 = nc[nc.length - 2] - nc[nc.length - 3];
+      const g = (d1 > 0 ? d1 : 0) + (d2 > 0 ? d2 : 0);
+      const l = (d1 < 0 ? -d1 : 0) + (d2 < 0 ? -d2 : 0);
+      const rsi2 = l === 0 ? 100 : (100 - 100 / (1 + g / l));
+      if (nc[nc.length - 1] > ma200 && rsi2 <= 12 && newsMacroRisk !== 'HIGH_EVENT_SHOCK') tacticalDipBoost = 0.10;
+    }
+  } catch (_) {}
 
-  const nStressTrim = mlLive?.niftyRiskState === 'HIGH_STRESS_TRIM' ? 0.55 : 1.0;
+  const nStressTrim = mlLive?.niftyRiskState === 'HIGH_STRESS_TRIM' ? 0.55 : (newsMacroRisk === 'HIGH_EVENT_SHOCK' ? 0.75 : 1.0);
   const gStressTrim = mlLive?.goldRiskState === 'HIGH_STRESS_TRIM' ? 0.55 : 1.0;
-  const niftyTargetW = +(Math.max(0.20, Math.min(0.75, ((valAlloc.niftyWeightPct || 60) / 100) * nStressTrim))).toFixed(2);
+  const niftyTargetW = +(Math.max(0.20, Math.min(0.75, ((valAlloc.niftyWeightPct || 60) / 100) * nStressTrim + (nStressTrim === 1 ? tacticalDipBoost : 0)))).toFixed(2);
   const goldTargetW = +(Math.max(0.15, Math.min(0.50, ((valAlloc.goldWeightPct || 40) / 100) * gStressTrim))).toFixed(2);
-  const mlNiftyTag = mlLive?.niftyTailRiskProbPct != null ? ` · ML Stress ${mlLive.niftyTailRiskProbPct}%` : '';
+  const mlNiftyTag = `${mlLive?.niftyTailRiskProbPct != null ? ` · ML ${mlLive.niftyTailRiskProbPct}%` : ''}${tacticalDipBoost > 0 ? ' · 🎯 E1 Dip+10%' : ''}${newsMacroRisk === 'HIGH_EVENT_SHOCK' ? ' · 📰 NewsTrim' : ''}`;
   const mlGoldTag = mlLive?.goldTailRiskProbPct != null ? ` · ML Stress ${mlLive.goldTailRiskProbPct}%` : '';
 
   // Compute total Core ETF Capital (spendable cash + existing NIFTYBEES/GOLDBEES/LIQUIDBEES in Demat)

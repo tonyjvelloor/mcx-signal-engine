@@ -40,6 +40,8 @@ const liveExecutor = require('./shared/live_executor');
 const zerodhaSync = require('./shared/zerodha_sync');
 const fundamentalsEngine = require('./shared/fundamentals_engine');
 const mlBrain = require('./shared/ml_brain');
+const newsEngine = require('./shared/news_catalyst_engine');
+const humanDesk = require('./shared/human_trade_desk');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1744,6 +1746,91 @@ const handleHttpRequest = async (req, res) => {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
       }
+    }
+
+    // 1d2f-human-desk. Live India News Catalysts & Disciplined Human Trade Desk (7-Gate Calculator)
+    if (pathname === '/api/news-catalysts' && req.method === 'GET') {
+      try {
+        let rep = newsEngine.getNewsCatalystSummary(db);
+        const ageMs = rep.updatedAt ? (Date.now() - Date.parse(rep.updatedAt)) : Infinity;
+        if (!rep.totalHeadlines || ageMs > 15 * 60 * 1000) {
+          rep = await newsEngine.refreshNewsCatalysts(db);
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(rep));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/news-catalysts/refresh' && req.method === 'POST') {
+      try {
+        const rep = await newsEngine.refreshNewsCatalysts(db, { force: true });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(rep));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/human-desk' && req.method === 'GET') {
+      try {
+        const acc = getAccountProfile();
+        const capital = Number(parsedUrl.query?.capital) || Number(acc.capital) || 15000;
+        const maxRiskPct = Number(parsedUrl.query?.maxRiskPct) || 1.5;
+        const liveQuotes = await fetchAllWeatherLiveQuotes();
+        const desk = humanDesk.getDisciplinedHumanDesk(db, { capital, maxRiskPct, liveQuotes });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(desk));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/human-desk/calculate' && req.method === 'GET') {
+      try {
+        const acc = getAccountProfile();
+        const sym = String(parsedUrl.query?.symbol || 'NIFTYBEES').toUpperCase().trim();
+        const capital = Number(parsedUrl.query?.capital) || Number(acc.capital) || 15000;
+        const maxRiskPct = Number(parsedUrl.query?.maxRiskPct) || 1.5;
+        const liveQuotes = await fetchAllWeatherLiveQuotes([sym]);
+        const plan = humanDesk.calculateHumanTradePlan(db, { symbol: sym, capital, maxRiskPct, liveQuotes });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(plan));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/human-desk/commit' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const sym = String(payload.symbol || 'NIFTYBEES').toUpperCase().trim();
+          const capital = Number(payload.capital) || 15000;
+          const maxRiskPct = Number(payload.maxRiskPct) || 1.5;
+          const liveQuotes = await fetchAllWeatherLiveQuotes([sym]);
+          const plan = humanDesk.calculateHumanTradePlan(db, { symbol: sym, capital, maxRiskPct, liveQuotes });
+          if (!plan.ok) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(plan));
+          }
+          const saved = humanDesk.logHumanTradePlan(db, plan);
+          logAutoPilotEvent('HUMAN_DESK_PLAN', `🧭 Committed Disciplined Plan #${saved.id}: ${plan.symbol} (${plan.verdict}, ${plan.disciplineScore}% · Qty ${plan.sizing.recommendedQty}, Max Loss ₹${Math.round(plan.sizing.exactMaxLossRs)})`, saved);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, id: saved.id, plan }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
     }
 
     // 1d2g. Automated Daily SQLite Safe Backup (VACUUM INTO · 14-day retention)
@@ -3614,13 +3701,17 @@ server.listen(PORT, HOST, () => {
     ticker.start();
   }, 5000);
 
-  // Warm official NSE Index/Sector Valuations, FII/DII flows & Global Macro Fundamentals (non-blocking)
+  // Warm official NSE Index/Sector Valuations, FII/DII flows, Global Macro & Live India Financial News (non-blocking)
   setTimeout(() => {
     fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => {});
+    newsEngine.refreshNewsCatalysts(db).catch(() => {});
   }, 8000);
   setInterval(() => {
     fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => {});
   }, 60 * 60 * 1000);
+  setInterval(() => {
+    newsEngine.refreshNewsCatalysts(db).catch(() => {});
+  }, 15 * 60 * 1000);
 });
 
 // ─────────────────────────────────────────────────────────────

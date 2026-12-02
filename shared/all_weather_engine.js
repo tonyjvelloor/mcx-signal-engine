@@ -381,10 +381,10 @@ function executeAllWeatherPaperCycle(db, {
     } catch (_) {}
     try {
       const mlBrain = require('./ml_brain');
-      const ml = mlBrain.getLiveMlOverlay(db);
-      if (ml?.available) {
-        if (ml.nifty?.sizeMultiplier < 1) niftyWeight = +(niftyWeight * ml.nifty.sizeMultiplier).toFixed(3);
-        if (ml.gold?.sizeMultiplier < 1) goldWeight = +(goldWeight * ml.gold.sizeMultiplier).toFixed(3);
+      const ml = mlBrain.predictLiveDailyRegimes(db);
+      if (ml) {
+        if (String(ml.niftyRiskState || '').includes('HIGH')) niftyWeight = +(niftyWeight * 0.55).toFixed(3);
+        if (String(ml.goldRiskState || '').includes('HIGH')) goldWeight = +(goldWeight * 0.55).toFixed(3);
       }
     } catch (_) {}
   }
