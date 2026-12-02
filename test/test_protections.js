@@ -2057,5 +2057,59 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(mlTrain40.status, 'SHADOW_COLLECTING', 'ML with < 200 samples MUST remain strictly in SHADOW_COLLECTING firewall');
   assert.ok(mlTrain40.validation.oosAuc > 0.70, `Separable synthetic dataset must yield high walk-forward OOS AUC (got ${mlTrain40.validation.oosAuc})`);
 
-  console.log('✓ Test 40 Passed: S6 v2 CAS-Safe 15:08 IST Square-Off, Volatility Fuel Gate, Split Long/Short Gate, Slippage Breach Hold & Self-Training Intraday ML verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 40 Passed: S6 v2 CAS-Safe 15:08 IST Square-Off, Volatility Fuel Gate, Split Long/Short Gate, Slippage Breach Hold & Self-Training Intraday ML verified.');
+
+  // =========================================================================
+  // Test 41: S6 v2 Claude Catalyst Verifier (Block-Deal Hard Veto, Earnings Confirm,
+  //          Shadow Blocking, 15:08 IST Counterfactual Grading & byClaudeVerdict)
+  // =========================================================================
+  const catDb = new DatabaseSync(':memory:');
+  catDb.exec(`
+    CREATE TABLE candles (symbol TEXT, interval TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, interval, time));
+    CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, date));
+  `);
+  intradayMod.ensureIntradaySchema(catDb);
+
+  // 41a. Deterministic ₹0 fallback classifies Block-Deal trap -> HARD VETO & Earnings beat -> CONFIRM
+  const trapRes41 = await intradayMod.verifySymbolCatalyst(catDb, {
+    symbol: 'TATASTEEL', side: 'BUY', rvol: 4.2, entryPrice: 150, stopLoss: 147, qty: 100, apiKey: '',
+    dateIst: '2026-12-02',
+    headlinesOverride: [{ title: 'Tata Steel shares spike after ₹2,400 crore promoter block deal on NSE', source: 'ET' }]
+  });
+  assert.strictEqual(trapRes41.verdict, 'VETO', 'Block deal news must trigger VETO');
+  assert.strictEqual(trapRes41.catalystType, 'BLOCK_DEAL_TRAP');
+  assert.strictEqual(trapRes41.hardVeto, true, 'Objective block deal trap >=80% confidence MUST set hardVeto=true');
+
+  const earnRes41 = await intradayMod.verifySymbolCatalyst(catDb, {
+    symbol: 'SBIN', side: 'BUY', rvol: 2.9, entryPrice: 1130, stopLoss: 1118, qty: 25, apiKey: '',
+    dateIst: '2026-12-02',
+    headlinesOverride: [{ title: 'SBI Q2 net profit jumps 28%, beats estimates with margin expansion', source: 'Mint' }]
+  });
+  assert.strictEqual(earnRes41.verdict, 'CONFIRM', 'Earnings beat headline must trigger CONFIRM');
+  assert.strictEqual(earnRes41.hardVeto, false);
+
+  // 41b. Counterfactual 15:08 IST Veto Grading proves how much loss the Block-Deal Hard Veto avoided!
+  // TATASTEEL dropped from ₹150 -> ₹145 by 15:08 IST (BUY would have lost ~₹520 -> Veto SAVED ₹520!)
+  const graded41 = intradayMod.gradeCatalystCounterfactuals(catDb, {
+    liveQuotes: { TATASTEEL: { ltp: 145 } },
+    nowDate: new Date('2026-12-02T09:39:00Z') // 15:09 IST!
+  });
+  assert.strictEqual(graded41.length, 1, 'Hard-vetoed trap must auto-grade at 15:08 IST');
+  assert.ok(graded41[0].savedRs > 450, `Avoiding ₹150->₹145 drop on 100 shares must record >₹450 saved (got ₹${graded41[0].savedRs})`);
+
+  // 41c. Confirmed trade tagged with claude_verdict='CONFIRM' feeds into byClaudeVerdict attribution
+  const ex41 = intradayMod.executeIntradayPaperTrade(catDb, {
+    symbol: 'SBIN', side: 'BUY', entryPrice: 1130, stopLoss: 1118, rvol: 2.9,
+    claudeVerdict: 'CONFIRM', claudeCatalystType: 'EARNINGS_GUIDANCE', claudeConfidence: 78, claudeReason: earnRes41.reason,
+    capital: 15000
+  });
+  assert.strictEqual(ex41.ok, true);
+  const cl41 = intradayMod.closeIntradayPaperTrade(catDb, ex41.id, 1152, 'EOD_1508_CAS_SQOFF');
+  assert.strictEqual(cl41.ok, true);
+  const led41 = intradayMod.getPaperLedgerSummary(catDb, 15000);
+  assert.strictEqual(led41.byClaudeVerdict.CONFIRM.trades, 1, 'Confirmed trade must appear in byClaudeVerdict.CONFIRM');
+  assert.ok(led41.byClaudeVerdict.CONFIRM.netPnl > 400);
+  assert.ok(led41.catalystAuditSummary.vetoAvoidedLossRs > 450, 'Summary must report counterfactual ₹ saved by Hard Vetoes');
+
+  console.log('✓ Test 41 Passed: S6 v2 Claude Catalyst Verifier (Block-Deal Hard Veto, Earnings Confirm, 15:08 IST Counterfactual Grading & Verdict Attribution) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

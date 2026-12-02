@@ -481,6 +481,181 @@ async function generateClaudePostMortemSummary({
   return null;
 }
 
+const HARD_VETO_CATALYST_TYPES = new Set(['BLOCK_DEAL_TRAP', 'EX_DATE_MECHANICAL', 'GOVERNANCE_HALT']);
+
+function classifyCatalystDeterministic({ symbol, side, headlines = [] }) {
+  const joined = (headlines || []).map(h => `${h.title || h} ${h.summary || ''}`).join(' | ');
+  if (!joined.trim()) {
+    return {
+      verdict: 'NEUTRAL',
+      catalystType: 'NO_SPECIFIC_NEWS',
+      confidence: 50,
+      hardVeto: false,
+      reason: `No fresh symbol headlines for ${symbol}; trade purely on S6 v2 price/RVOL.`,
+      source: 'DETERMINISTIC_FALLBACK'
+    };
+  }
+  if (/\b(block deal|bulk deal|promoter.*stake|stake sale|offer for sale|ofs|msci rebalance|ftse rebalance)\b/i.test(joined)) {
+    return {
+      verdict: 'VETO',
+      catalystType: 'BLOCK_DEAL_TRAP',
+      confidence: 88,
+      hardVeto: true,
+      reason: `One-off block/bulk deal or index rebalance print detected for ${symbol} — high fake-RVOL trap risk.`,
+      source: 'DETERMINISTIC_FALLBACK'
+    };
+  }
+  if (/\b(ex-dividend|ex dividend|ex-bonus|ex bonus|ex-split|ex split|record date)\b/i.test(joined)) {
+    return {
+      verdict: 'VETO',
+      catalystType: 'EX_DATE_MECHANICAL',
+      confidence: 86,
+      hardVeto: true,
+      reason: `Mechanical corporate-action adjustment (ex-dividend/bonus/split) on ${symbol} — not institutional momentum.`,
+      source: 'DETERMINISTIC_FALLBACK'
+    };
+  }
+  if (/\b(sebi ban|trading halt|ed raid|cbi raid|fraud|insolvency|nclt|defaulted)\b/i.test(joined)) {
+    return {
+      verdict: 'VETO',
+      catalystType: 'GOVERNANCE_HALT',
+      confidence: 92,
+      hardVeto: true,
+      reason: `Severe governance/regulatory halt risk detected in ${symbol} news flow.`,
+      source: 'DETERMINISTIC_FALLBACK'
+    };
+  }
+  if (/\b(q1|q2|q3|q4|earnings|net profit|pat |ebitda|revenue|guidance|margin expansion|beats estimates|misses estimates)\b/i.test(joined)) {
+    return {
+      verdict: 'CONFIRM',
+      catalystType: 'EARNINGS_GUIDANCE',
+      confidence: 78,
+      hardVeto: false,
+      reason: `Fresh earnings/guidance catalyst aligns with ${side} RVOL institutional surge on ${symbol}.`,
+      source: 'DETERMINISTIC_FALLBACK'
+    };
+  }
+  if (/\b(order win|bagged order|wins contract|contract worth|usfda|fda approval|rbi |sebi approval|acquisition|merger|upgrade|downgrade|target price)\b/i.test(joined)) {
+    return {
+      verdict: 'CONFIRM',
+      catalystType: 'ORDER_CONTRACT',
+      confidence: 76,
+      hardVeto: false,
+      reason: `Institutional deal/regulatory/brokerage catalyst backs ${side} breakout on ${symbol}.`,
+      source: 'DETERMINISTIC_FALLBACK'
+    };
+  }
+  return {
+    verdict: 'NEUTRAL',
+    catalystType: 'GENERAL_NEWS',
+    confidence: 55,
+    hardVeto: false,
+    reason: `Routine news mentions for ${symbol}; no mechanical trap found — defer to S6 v2 rules.`,
+    source: 'DETERMINISTIC_FALLBACK'
+  };
+}
+
+/**
+ * S6 v2 Intraday Catalyst Verifier (Max 1×/symbol/day · ~₹0.05/call via claude-haiku-4-5).
+ * Distinguishes real institutional catalysts (earnings, orders, USFDA, RBI, re-rating -> CONFIRM)
+ * from one-off liquidity/mechanical RVOL traps (block deals, OFS, ex-dividend, halt -> HARD VETO).
+ */
+async function verifyIntradayCatalystWithClaude({
+  db = null,
+  apiKey,
+  symbol,
+  side = 'BUY',
+  rvol = 1.8,
+  orRangePct = 1.0,
+  dayChangePct = 0,
+  prevRangeRatio = 1.0,
+  niftyTape = 'UNKNOWN',
+  headlines = [],
+  forceFresh = false
+} = {}) {
+  const sym = String(symbol || '').toUpperCase().trim();
+  const dir = String(side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+  const { dateIst } = getIstStamps();
+  const cacheKey = `s6_cat_${dateIst}_${sym}_${dir}`;
+
+  if (!forceFresh) {
+    const cached = getCached(cacheKey);
+    if (cached) return { ...cached, cached: true };
+  }
+
+  const cleanHeadlines = (headlines || [])
+    .map(h => (typeof h === 'string' ? h : `${h.title || ''}${h.source ? ` [${h.source}]` : ''}`).trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const fallback = {
+    ...classifyCatalystDeterministic({ symbol: sym, side: dir, headlines: cleanHeadlines }),
+    symbol: sym,
+    side: dir,
+    dateIst,
+    headlinesCount: cleanHeadlines.length,
+    costInr: 0,
+    verifiedAt: new Date().toISOString()
+  };
+
+  // If no API key, budget cap reached, or zero headlines to read (save money!), return ₹0 deterministic result!
+  const budget = getAiBudgetStatus(db);
+  if (!apiKey || apiKey.length < 10 || !budget.allowed || cleanHeadlines.length === 0) {
+    return setCached(cacheKey, fallback, 30 * 60 * 1000);
+  }
+
+  const ctx = {
+    dt: dateIst,
+    sym,
+    side: dir,
+    rvol,
+    orPct: orRangePct,
+    chgPct: dayChangePct,
+    t1Fuel: prevRangeRatio,
+    tape: niftyTape,
+    news: cleanHeadlines.map(h => h.slice(0, 140))
+  };
+
+  try {
+    const resp = await callAnthropicHaiku({
+      db,
+      endpoint: 's6_catalyst_verify',
+      apiKey,
+      maxTokens: 160,
+      timeoutMs: 6500,
+      system: 'Indian NSE institutional intraday desk analyst checking if an opening RVOL>=1.8x breakout is a durable institutional catalyst (CONFIRM: earnings/guidance/order win/USFDA/RBI/M&A/brokerage re-rating) vs a one-off fake-volume liquidity trap (VETO: block/bulk deal, promoter OFS, ex-dividend/bonus/split mechanical drop, MSCI/FTSE rebalance, SEBI/fraud halt) vs unclear (NEUTRAL/CAUTION). Strict JSON: {"verdict":"CONFIRM"|"NEUTRAL"|"CAUTION"|"VETO","catalystType":"EARNINGS_GUIDANCE"|"ORDER_CONTRACT"|"REGULATORY_MACRO"|"ANALYST_RE_RATE"|"BLOCK_DEAL_TRAP"|"EX_DATE_MECHANICAL"|"GOVERNANCE_HALT"|"RUMOR_SPIKE"|"NO_SPECIFIC_NEWS","confidence":0-100,"reason":"<max 14 words>"}',
+      userContent: JSON.stringify(ctx)
+    });
+    const parsed = parseJsonSafe(resp.text);
+    const verdict = ['CONFIRM', 'NEUTRAL', 'CAUTION', 'VETO'].includes(String(parsed.verdict || '').toUpperCase())
+      ? String(parsed.verdict).toUpperCase()
+      : fallback.verdict;
+    const catalystType = String(parsed.catalystType || fallback.catalystType).toUpperCase().slice(0, 32);
+    const confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence ?? 65))));
+    // Hard-veto ONLY objective factual traps at >= 80% confidence so vague sentiment never starves proven S6 alpha!
+    const hardVeto = verdict === 'VETO' && confidence >= 80 && HARD_VETO_CATALYST_TYPES.has(catalystType);
+
+    const result = {
+      symbol: sym,
+      side: dir,
+      dateIst,
+      verdict,
+      catalystType,
+      confidence,
+      hardVeto,
+      reason: String(parsed.reason || fallback.reason).slice(0, 160),
+      headlinesCount: cleanHeadlines.length,
+      headlinesSample: cleanHeadlines.slice(0, 3),
+      source: 'CLAUDE_HAIKU_S6_CATALYST',
+      costInr: resp.usage?.costInr || 0,
+      verifiedAt: new Date().toISOString()
+    };
+    return setCached(cacheKey, result, 6 * 3600 * 1000);
+  } catch (err) {
+    return setCached(cacheKey, { ...fallback, error: err.message }, 20 * 60 * 1000);
+  }
+}
+
 module.exports = {
   DEFAULT_AI_LIMITS,
   ensureAiUsageTable,
@@ -490,5 +665,7 @@ module.exports = {
   callAnthropicHaiku,
   reviewCandidateWithClaude,
   screenCncCandidatesWithClaude,
-  generateClaudePostMortemSummary
+  generateClaudePostMortemSummary,
+  classifyCatalystDeterministic,
+  verifyIntradayCatalystWithClaude
 };

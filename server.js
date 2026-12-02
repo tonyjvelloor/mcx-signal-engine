@@ -1937,6 +1937,39 @@ const handleHttpRequest = async (req, res) => {
       return;
     }
 
+    if (pathname === '/api/intraday/catalyst-check' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const sym = String(payload.symbol || 'SBIN').toUpperCase().trim();
+          const side = String(payload.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+          const resCat = await intradayEngine.verifySymbolCatalyst(db, {
+            symbol: sym,
+            side,
+            rvol: Number(payload.rvol || 0),
+            orRangePct: Number(payload.orRangePct || 1.0),
+            dayChangePct: Number(payload.dayChangePct || 0),
+            prevRangeRatio: Number(payload.prevRangeRatio || 1.0),
+            niftyTape: String(payload.niftyTape || 'UNKNOWN'),
+            entryPrice: Number(payload.entryPrice || 0),
+            stopLoss: Number(payload.stopLoss || 0),
+            qty: Number(payload.qty || 0),
+            apiKey: getAnthropicKey(),
+            forceFresh: Boolean(payload.forceFresh)
+          });
+          logAutoPilotEvent('INTRADAY_CLAUDE_CATALYST', `✨ Claude S6 Catalyst [${sym} ${side}]: ${resCat.verdict} (${resCat.catalystType} · ${resCat.confidence}%${resCat.hardVeto ? ' · HARD VETO' : ''}) — ${resCat.reason}`, resCat);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(resCat));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
     if (pathname === '/api/intraday/train' && req.method === 'POST') {
       try {
         const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
@@ -4749,20 +4782,34 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
       }
     }
 
-    // 4. Institutional S6 v2 Intraday Shadow Proving Cycle (30 Nifty-50 Stocks, Clean 15m High-RVOL ORB + Hard 15:08 IST CAS Auto-Square-Off)
+    // 4. Institutional S6 v2 Intraday Shadow Proving Cycle (30 Nifty-50 Stocks, Clean 15m High-RVOL ORB + Claude Catalyst Verifier + Hard 15:08 IST CAS Auto-Square-Off)
     let intradayShadow = null;
     if (db && sessionInfo.isNseHours) {
       try {
         await intradayEngine.refreshLive15mArchive(db, { force: false }).catch(() => null);
+        const capNow = accProfile.capital || 15000;
+        const preScan = intradayEngine.scanIntradayS6(db, { capital: capNow, liveQuotes: nseMcpQuotes || {} });
+        let catalystMap = {};
+        if (preScan.isLiveSessionToday && preScan.session?.phase === 'S6_BREAKOUT_WINDOW' && preScan.topSignals.length > 0) {
+          catalystMap = await intradayEngine.verifyTriggeredS6Catalysts(db, {
+            scan: preScan,
+            apiKey: getAnthropicKey()
+          }).catch(() => ({}));
+        }
         intradayShadow = intradayEngine.runIntradayShadowCycle(db, {
-          capital: accProfile.capital || 15000,
+          capital: capNow,
           liveQuotes: nseMcpQuotes || {},
-          autoEnter: true
+          autoEnter: true,
+          catalystMap
         });
         autoPilotState.intradayShadow = intradayShadow;
         for (const act of (intradayShadow.actions || [])) {
           if (act.type === 'AUTO_SHADOW_ENTRY') {
-            logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 v2 Shadow Entry #${act.id}: ${act.symbol} ${act.side} ×${act.plan.qty} @ ₹${act.fillEntry} (SL ₹${act.plan.stopLoss}, Slip ${act.measuredSlipBps}bps, Risk ₹${act.plan.exactRiskRs})`, act);
+            logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 v2 Shadow Entry #${act.id}: ${act.symbol} ${act.side} ×${act.plan.qty} @ ₹${act.fillEntry} (SL ₹${act.plan.stopLoss}, Slip ${act.measuredSlipBps}bps, Claude:${act.claudeVerdict || 'UNVERIFIED'})`, act);
+          } else if (act.type === 'CLAUDE_CATALYST_HARD_VETO') {
+            logAutoPilotEvent('INTRADAY_CLAUDE_VETO', `🛑 Claude Hard-Vetoed ${act.symbol} ${act.side} (${act.catalystType} · ${act.confidence}%): ${act.reason}`, act);
+          } else if (act.type === 'CLAUDE_VETO_GRADED') {
+            logAutoPilotEvent('INTRADAY_CLAUDE_VETO_GRADED', `📊 Claude Veto Graded [${act.symbol} ${act.side}]: Counterfactual ${act.counterfactualNetPnl >= 0 ? '+' : ''}₹${act.counterfactualNetPnl} (Veto ${act.savedRs >= 0 ? 'SAVED' : 'MISSED'} ₹${Math.abs(act.savedRs)})`, act);
           } else {
             logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 v2 Shadow Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
           }

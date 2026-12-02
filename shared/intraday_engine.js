@@ -24,6 +24,7 @@ const path = require('path');
 const riskEngine = require('../risk');
 const newsEngine = require('./news_catalyst_engine');
 const intradayMl = require('./intraday_ml');
+const claudeDesk = require('./claude_desk');
 
 const PROOF_PATH = path.join(__dirname, '..', 'intraday_s6_proof.json');
 const RESEARCH_PATH = path.join(__dirname, '..', 'intraday_edge_research.json');
@@ -139,13 +140,42 @@ function ensureIntradaySchema(db) {
     ['nifty_20dma_aligned', 'INTEGER DEFAULT 1'],
     ['or_range_pct', 'REAL DEFAULT 1.0'],
     ['breakout_bar', 'INTEGER DEFAULT 1'],
-    ['ml_win_prob', 'REAL DEFAULT 50.0']
+    ['ml_win_prob', 'REAL DEFAULT 50.0'],
+    ['claude_verdict', "TEXT DEFAULT 'UNVERIFIED'"],
+    ['claude_catalyst_type', "TEXT DEFAULT ''"],
+    ['claude_confidence', 'INTEGER DEFAULT 0'],
+    ['claude_reason', "TEXT DEFAULT ''"]
   ];
   for (const [col, def] of migrations) {
     if (!existingCols.has(col)) {
       try { db.exec(`ALTER TABLE intraday_paper_trades ADD COLUMN ${col} ${def}`); } catch (_) {}
     }
   }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS intraday_catalyst_audits (
+      date_ist TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      side TEXT NOT NULL,
+      rvol REAL DEFAULT 0,
+      verdict TEXT NOT NULL,
+      catalyst_type TEXT NOT NULL,
+      confidence INTEGER DEFAULT 0,
+      hard_veto INTEGER DEFAULT 0,
+      reason TEXT,
+      headlines_count INTEGER DEFAULT 0,
+      headlines_json TEXT,
+      source TEXT,
+      cost_inr REAL DEFAULT 0,
+      entry_price REAL DEFAULT 0,
+      stop_loss REAL DEFAULT 0,
+      qty INTEGER DEFAULT 0,
+      exit_price_1508 REAL,
+      counterfactual_net_pnl REAL,
+      graded INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (date_ist, symbol, side)
+    );
+  `);
   intradayMl.ensureTrainingSchema(db);
 }
 
@@ -318,6 +348,13 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
   let newsSummary = null;
   try { newsSummary = newsEngine.getCachedNewsSummary ? newsEngine.getCachedNewsSummary() : null; } catch (_) {}
 
+  // Load today's persisted Claude Catalyst verdicts (if verified) so desk shows live badges immediately
+  const todayAuditsMap = new Map();
+  try {
+    const aRows = db.prepare(`SELECT * FROM intraday_catalyst_audits WHERE date_ist = ?`).all(targetDate);
+    for (const a of aRows) todayAuditsMap.set(`${a.symbol}:${a.side}`, a);
+  } catch (_) {}
+
   const candidates = [];
   const watchlist = [];
 
@@ -387,6 +424,7 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
     }
 
     const sideForMl = trigger?.side || (orDirection === 'BEAR' ? 'SELL' : 'BUY');
+    const persistedAudit = todayAuditsMap.get(`${sym}:${sideForMl}`) || todayAuditsMap.get(`${sym}:BUY`) || todayAuditsMap.get(`${sym}:SELL`) || null;
     const mlScore = intradayMl.scoreIntradayCandidate({
       rvol,
       orRangePct,
@@ -417,6 +455,15 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
       fuelOk,
       above20Dma: stockDaily.above20,
       mlScore,
+      catalystAudit: persistedAudit ? {
+        verdict: persistedAudit.verdict,
+        catalystType: persistedAudit.catalyst_type,
+        confidence: persistedAudit.confidence,
+        hardVeto: Boolean(persistedAudit.hard_veto),
+        reason: persistedAudit.reason,
+        source: persistedAudit.source,
+        headlinesCount: persistedAudit.headlines_count
+      } : null,
       isStockInPlay: rvol >= S6_CONFIG.minRvol && orRangePct >= S6_CONFIG.minOrPct * 100 && orRangePct <= S6_CONFIG.maxOrPct * 100,
       newsVeto,
       status: 'SCANNING',
@@ -521,6 +568,32 @@ function getPaperLedgerSummary(db, capital = 15000) {
     SELL: summarizeSideLedger(closed.filter(t => t.side === 'SELL'))
   };
 
+  const byClaudeVerdict = {
+    CONFIRM: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'CONFIRM')),
+    NEUTRAL: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'NEUTRAL')),
+    CAUTION: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'CAUTION')),
+    UNVERIFIED: summarizeSideLedger(closed.filter(t => !t.claude_verdict || String(t.claude_verdict).toUpperCase() === 'UNVERIFIED'))
+  };
+
+  let recentCatalystAudits = [];
+  let catalystAuditSummary = { totalAudits: 0, confirms: 0, hardVetoes: 0, gradedVetoes: 0, vetoAvoidedLossRs: 0, totalCostInr: 0 };
+  try {
+    const aAll = db.prepare(`SELECT * FROM intraday_catalyst_audits ORDER BY created_at DESC LIMIT 60`).all();
+    const hardVetoes = aAll.filter(a => Number(a.hard_veto) === 1);
+    const gradedVetoes = hardVetoes.filter(a => Number(a.graded) === 1);
+    // Negative counterfactual PnL means skipping that trap SAVED money!
+    const vetoAvoidedLossRs = +gradedVetoes.reduce((s, a) => s - Number(a.counterfactual_net_pnl || 0), 0).toFixed(2);
+    catalystAuditSummary = {
+      totalAudits: aAll.length,
+      confirms: aAll.filter(a => a.verdict === 'CONFIRM').length,
+      hardVetoes: hardVetoes.length,
+      gradedVetoes: gradedVetoes.length,
+      vetoAvoidedLossRs,
+      totalCostInr: +aAll.reduce((s, a) => s + Number(a.cost_inr || 0), 0).toFixed(2)
+    };
+    recentCatalystAudits = aAll.slice(0, 10);
+  } catch (_) {}
+
   const slipAll = [...open, ...closed].map(t => Number(t.measured_slip_bps ?? S6_CONFIG.defaultSlipBps));
   const avgEntrySlipBps = slipAll.length ? +(slipAll.reduce((a, b) => a + b, 0) / slipAll.length).toFixed(2) : 0;
   const maxEntrySlipBps = slipAll.length ? +Math.max(...slipAll).toFixed(2) : 0;
@@ -584,6 +657,9 @@ function getPaperLedgerSummary(db, capital = 15000) {
     totalFees,
     maxDdPct: +maxDdPct.toFixed(2),
     bySide,
+    byClaudeVerdict,
+    catalystAuditSummary,
+    recentCatalystAudits,
     slippageAudit: {
       samples: slipAll.length,
       avgEntrySlipBps,
@@ -616,7 +692,8 @@ function getPaperLedgerSummary(db, capital = 15000) {
 function executeIntradayPaperTrade(db, {
   symbol, side, entryPrice, signalPrice = null, stopLoss, orHigh, orLow, rvol, niftyTape,
   prevRangeRatio = 1.0, daily20DmaAligned = true, nifty20DmaAligned = true, orRangePct = 1.0,
-  breakoutBar = 1, mlWinProb = 50, capital = 15000, source = 'MANUAL_PAPER'
+  breakoutBar = 1, mlWinProb = 50, claudeVerdict = 'UNVERIFIED', claudeCatalystType = '',
+  claudeConfidence = 0, claudeReason = '', capital = 15000, source = 'MANUAL_PAPER'
 }) {
   ensureIntradaySchema(db);
   const nowIst = getNowIst();
@@ -652,18 +729,20 @@ function executeIntradayPaperTrade(db, {
       created_at, date_ist, symbol, strategy_id, side, qty, entry_price, stop_loss,
       or_high, or_low, rvol, nifty_tape, notional_rs, risk_rs, est_fees_rs, status, source,
       signal_price, measured_slip_bps, prev_range_ratio, daily_20dma_aligned, nifty_20dma_aligned,
-      or_range_pct, breakout_bar, ml_win_prob
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      or_range_pct, breakout_bar, ml_win_prob, claude_verdict, claude_catalyst_type, claude_confidence, claude_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     new Date().toISOString(), nowIst.date, symbol, S6_CONFIG.strategyId, side, plan.qty,
     rawFill, plan.stopLoss, Number(orHigh || plan.entryPrice), Number(orLow || plan.stopLoss),
     Number(rvol || 0), String(niftyTape || 'UNKNOWN'), plan.notionalRs, plan.exactRiskRs,
     plan.statutoryFeesRs, source, +refSignalPx.toFixed(2), measuredSlipBps,
     Number(prevRangeRatio ?? 1.0), daily20DmaAligned ? 1 : 0, nifty20DmaAligned ? 1 : 0,
-    Number(orRangePct || 1.0), Number(breakoutBar || 1), Number(mlWinProb || 50)
+    Number(orRangePct || 1.0), Number(breakoutBar || 1), Number(mlWinProb || 50),
+    String(claudeVerdict || 'UNVERIFIED').toUpperCase(), String(claudeCatalystType || ''),
+    Math.round(Number(claudeConfidence || 0)), String(claudeReason || '').slice(0, 160)
   );
 
-  return { ok: true, id: Number(res.lastInsertRowid), fillEntry: rawFill, signalPrice: +refSignalPx.toFixed(2), measuredSlipBps, plan };
+  return { ok: true, id: Number(res.lastInsertRowid), fillEntry: rawFill, signalPrice: +refSignalPx.toFixed(2), measuredSlipBps, claudeVerdict, plan };
 }
 
 /**
@@ -721,12 +800,177 @@ function closeIntradayPaperTrade(db, tradeId, exitPrice, exitReason = 'MANUAL_CL
 }
 
 /**
+ * Fetches fresh symbol-specific India market headlines (cached local RSS + live Google News India RSS, 20m TTL).
+ */
+const _symbolNewsCache = new Map();
+async function fetchSymbolCatalystHeadlines(symbol, { forceFresh = false } = {}) {
+  const sym = String(symbol || '').toUpperCase().trim();
+  const hit = _symbolNewsCache.get(sym);
+  if (!forceFresh && hit && Date.now() < hit.expiresAt) return hit.headlines;
+
+  const collected = [];
+  const seen = new Set();
+  const addItem = (title, source = '') => {
+    const clean = String(title || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/<[^>]+>/g, '').trim();
+    if (!clean || clean.length < 12) return;
+    const key = clean.toLowerCase().slice(0, 60);
+    if (seen.has(key)) return;
+    seen.add(key);
+    collected.push({ title: clean, source });
+  };
+
+  // 1. Pull matching headlines from local India News Catalyst cache first (zero network latency)
+  try {
+    const local = newsEngine.getCachedNewsSummary ? newsEngine.getCachedNewsSummary() : null;
+    for (const h of (local?.headlines || [])) {
+      if (String(h.title || '').toUpperCase().includes(sym)) {
+        addItem(h.title, h.source || 'IndiaRSS');
+      }
+    }
+  } catch (_) {}
+
+  // 2. Targeted Google News India RSS for exact NSE stock catalyst within last 48h
+  try {
+    const url = `https://news.google.com/rss/search?q=${encodeURIComponent(sym + ' NSE stock when:2d')}&hl=en-IN&gl=IN&ceid=IN:en`;
+    const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(3500) });
+    if (resp.ok) {
+      const xml = await resp.text();
+      const items = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+      for (const it of items.slice(0, 8)) {
+        const tm = it.match(/<title>([\s\S]*?)<\/title>/i);
+        const sm = it.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+        if (tm) addItem(tm[1], sm ? sm[1].replace(/<[^>]+>/g, '').trim() : 'GoogleNewsIN');
+      }
+    }
+  } catch (_) {}
+
+  const out = collected.slice(0, 6);
+  _symbolNewsCache.set(sym, { headlines: out, expiresAt: Date.now() + 20 * 60 * 1000 });
+  return out;
+}
+
+/**
+ * Verifies a single S6 stock setup via Claude Haiku 4.5 (with ₹0 deterministic fallback)
+ * and persists the audit in `intraday_catalyst_audits` for counterfactual proof.
+ */
+async function verifySymbolCatalyst(db, {
+  symbol, side = 'BUY', rvol = 0, orRangePct = 1.0, dayChangePct = 0, prevRangeRatio = 1.0,
+  niftyTape = 'UNKNOWN', entryPrice = 0, stopLoss = 0, qty = 0, apiKey = '',
+  headlinesOverride = null, forceFresh = false, dateIst = null
+} = {}) {
+  ensureIntradaySchema(db);
+  const sym = String(symbol || '').toUpperCase().trim();
+  const dir = String(side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+  const dt = dateIst || getNowIst().date;
+  const headlines = Array.isArray(headlinesOverride)
+    ? headlinesOverride
+    : await fetchSymbolCatalystHeadlines(sym, { forceFresh });
+
+  const verdictObj = await claudeDesk.verifyIntradayCatalystWithClaude({
+    db, apiKey, symbol: sym, side: dir, rvol, orRangePct, dayChangePct, prevRangeRatio, niftyTape, headlines, forceFresh
+  });
+
+  db.prepare(`
+    INSERT INTO intraday_catalyst_audits (
+      date_ist, symbol, side, rvol, verdict, catalyst_type, confidence, hard_veto, reason,
+      headlines_count, headlines_json, source, cost_inr, entry_price, stop_loss, qty, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(date_ist, symbol, side) DO UPDATE SET
+      rvol = excluded.rvol, verdict = excluded.verdict, catalyst_type = excluded.catalyst_type,
+      confidence = excluded.confidence, hard_veto = excluded.hard_veto, reason = excluded.reason,
+      headlines_count = excluded.headlines_count, headlines_json = excluded.headlines_json,
+      source = excluded.source, cost_inr = excluded.cost_inr,
+      entry_price = CASE WHEN excluded.entry_price > 0 THEN excluded.entry_price ELSE intraday_catalyst_audits.entry_price END,
+      stop_loss = CASE WHEN excluded.stop_loss > 0 THEN excluded.stop_loss ELSE intraday_catalyst_audits.stop_loss END,
+      qty = CASE WHEN excluded.qty > 0 THEN excluded.qty ELSE intraday_catalyst_audits.qty END,
+      created_at = excluded.created_at
+  `).run(
+    dt, sym, dir, Number(rvol || 0), verdictObj.verdict, verdictObj.catalystType,
+    Number(verdictObj.confidence || 0), verdictObj.hardVeto ? 1 : 0, verdictObj.reason,
+    Number(verdictObj.headlinesCount || headlines.length), JSON.stringify(headlines.slice(0, 4)),
+    verdictObj.source, Number(verdictObj.costInr || 0), Number(entryPrice || 0),
+    Number(stopLoss || 0), Number(qty || 0), new Date().toISOString()
+  );
+
+  return { ok: true, ...verdictObj, headlines: headlines.slice(0, 4) };
+}
+
+/**
+ * Verifies all Top-2 triggered S6 setups in parallel (max 2 calls/day ≈ ₹0.10/day).
+ */
+async function verifyTriggeredS6Catalysts(db, { scan, apiKey = '' } = {}) {
+  const map = {};
+  const sigs = scan?.topSignals || [];
+  if (!sigs.length) return map;
+  await Promise.all(sigs.map(async sig => {
+    const res = await verifySymbolCatalyst(db, {
+      symbol: sig.symbol,
+      side: sig.trigger.side,
+      rvol: sig.rvol,
+      orRangePct: sig.orRangePct,
+      dayChangePct: sig.dayChangePct,
+      prevRangeRatio: sig.prevRangeRatio,
+      niftyTape: scan.benchmark?.tape || 'UNKNOWN',
+      entryPrice: sig.ltp,
+      stopLoss: sig.trigger.stopLoss,
+      qty: sig.plan?.qty || 0,
+      apiKey,
+      dateIst: scan.asOfDate
+    });
+    map[`${sig.symbol}:${sig.trigger.side}`] = res;
+  }));
+  return map;
+}
+
+/**
+ * Grades ungraded HARD_VETO catalyst audits at 15:08 IST (or stale prior days) to measure
+ * the exact counterfactual ₹ saved (or missed) by Claude's objective trap vetoes!
+ */
+function gradeCatalystCounterfactuals(db, { liveQuotes = {}, nowDate = new Date() } = {}) {
+  ensureIntradaySchema(db);
+  const nowIst = getNowIst(nowDate);
+  const rows = db.prepare(`
+    SELECT * FROM intraday_catalyst_audits
+    WHERE hard_veto = 1 AND graded = 0 AND entry_price > 0 AND qty > 0
+  `).all();
+  const graded = [];
+  for (const r of rows) {
+    const isStale = r.date_ist < nowIst.date;
+    const isSqTime = nowIst.isWeekday && nowIst.mins >= S6_CONFIG.squareOffMinsIst;
+    if (!isStale && !isSqTime) continue;
+
+    const slip = S6_CONFIG.defaultSlipBps / 10000;
+    const fillE = r.side === 'BUY' ? r.entry_price * (1 + slip) : r.entry_price * (1 - slip);
+    const rawQ = Number(liveQuotes[r.symbol]?.ltp || liveQuotes[r.symbol] || 0);
+    const rawEx = rawQ > 0 ? rawQ : r.entry_price;
+    const fillEx = r.side === 'BUY' ? rawEx * (1 - slip) : rawEx * (1 + slip);
+    const gross = (r.side === 'BUY' ? (fillEx - fillE) : (fillE - fillEx)) * r.qty;
+    const fees = riskEngine.calculateZerodhaFees({
+      segment: 'NSE_EQ_MIS',
+      buyPrice: r.side === 'BUY' ? fillE : fillEx,
+      sellPrice: r.side === 'BUY' ? fillEx : fillE,
+      qty: r.qty
+    }).totalFees;
+    const cfNet = +(gross - fees).toFixed(2);
+    db.prepare(`
+      UPDATE intraday_catalyst_audits
+      SET exit_price_1508 = ?, counterfactual_net_pnl = ?, graded = 1
+      WHERE date_ist = ? AND symbol = ? AND side = ?
+    `).run(+fillEx.toFixed(2), cfNet, r.date_ist, r.symbol, r.side);
+    graded.push({ dateIst: r.date_ist, symbol: r.symbol, side: r.side, counterfactualNetPnl: cfNet, savedRs: +(-cfNet).toFixed(2) });
+  }
+  return graded;
+}
+
+/**
  * Manages open `intraday_paper_trades` every cycle:
  *   1. Enforces stop-loss immediately if LTP breaches OR stop.
- *   2. Enforces HARD 15:08 IST CAS-safe auto-square-off (4m before Zerodha's 15:12 IST RMS sweep!).
- *   3. During S6 Breakout Window (09:30–10:15 IST), auto-enters top verified S6 v2 shadow paper trades!
+ *   2. Enforces HARD 15:08 IST CAS-safe auto-square-off (4m before Zerodha's 15:12 IST RMS sweep!)
+ *      and grades any Claude Hard-Veto counterfactuals at 15:08 IST.
+ *   3. During S6 Breakout Window (09:30–10:15 IST), applies Claude Catalyst verification (hard-blocking
+ *      objective block-deal/ex-date/halt traps >=80% confidence) and auto-enters verified S6 v2 trades!
  */
-function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnter = true, nowDate = new Date() } = {}) {
+function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnter = true, catalystMap = {}, nowDate = new Date() } = {}) {
   ensureIntradaySchema(db);
   const nowIst = getNowIst(nowDate);
   const actions = [];
@@ -748,12 +992,28 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
     }
   }
 
+  // Grade any Claude Hard-Veto counterfactuals at 15:08 IST!
+  const gradedVetoes = gradeCatalystCounterfactuals(db, { liveQuotes, nowDate });
+  for (const gv of gradedVetoes) actions.push({ type: 'CLAUDE_VETO_GRADED', ...gv });
+
   const scan = scanIntradayS6(db, { capital, liveQuotes });
 
   if (autoEnter && scan.isLiveSessionToday && nowIst.phase === 'S6_BREAKOUT_WINDOW') {
     const ledger = getPaperLedgerSummary(db, capital);
     if (!ledger.dailyBreakerHit && ledger.promotionGate.status !== 'PAUSED_EDGE_DEGRADED') {
       for (const sig of scan.topSignals) {
+        const cat = catalystMap[`${sig.symbol}:${sig.trigger.side}`] || sig.catalystAudit || null;
+        if (cat?.hardVeto) {
+          actions.push({
+            type: 'CLAUDE_CATALYST_HARD_VETO',
+            symbol: sig.symbol,
+            side: sig.trigger.side,
+            catalystType: cat.catalystType,
+            confidence: cat.confidence,
+            reason: cat.reason
+          });
+          continue;
+        }
         const res = executeIntradayPaperTrade(db, {
           symbol: sig.symbol,
           side: sig.trigger.side,
@@ -770,6 +1030,10 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
           orRangePct: sig.orRangePct,
           breakoutBar: sig.trigger.barIdx,
           mlWinProb: sig.mlScore?.probPct || 50,
+          claudeVerdict: cat?.verdict || 'UNVERIFIED',
+          claudeCatalystType: cat?.catalystType || '',
+          claudeConfidence: cat?.confidence || 0,
+          claudeReason: cat?.reason || '',
           capital,
           source: 'AUTO_SHADOW_S6_V2'
         });
@@ -892,6 +1156,10 @@ module.exports = {
   getPaperLedgerSummary,
   executeIntradayPaperTrade,
   closeIntradayPaperTrade,
+  fetchSymbolCatalystHeadlines,
+  verifySymbolCatalyst,
+  verifyTriggeredS6Catalysts,
+  gradeCatalystCounterfactuals,
   runIntradayShadowCycle,
   refreshLive15mArchive,
   getFullIntradayDesk

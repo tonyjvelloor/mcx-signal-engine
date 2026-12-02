@@ -4916,6 +4916,14 @@ function renderIntradayS6Desk(d, capital) {
   const tapeCol = bench.tape === 'BULLISH_ABOVE_VWAP' ? 'var(--grn)' : (bench.tape === 'BEARISH_BELOW_VWAP' ? 'var(--red)' : 'var(--amb)');
   const gateCol = gate.status === 'READY_FOR_LIVE_MIS' ? 'var(--grn)' : (gate.status === 'PAUSED_EDGE_DEGRADED' ? 'var(--red)' : 'var(--gold)');
 
+  const catBadgeHtml = ca => {
+    if (!ca) return '<span style="color:var(--txm)">—</span>';
+    const col = ca.hardVeto ? 'var(--red)' : (ca.verdict === 'CONFIRM' ? 'var(--grn)' : (ca.verdict === 'CAUTION' || ca.verdict === 'VETO' ? 'var(--amb)' : 'var(--txd)'));
+    const icon = ca.hardVeto ? '🛑' : (ca.verdict === 'CONFIRM' ? '✅' : (ca.verdict === 'CAUTION' || ca.verdict === 'VETO' ? '⚠️' : 'ℹ️'));
+    const lbl = ca.hardVeto ? 'HARD VETO' : ca.verdict;
+    return `<span title="${(ca.reason || '').replace(/"/g, '&quot;')}" style="font-family:var(--fm);font-size:9px;font-weight:700;padding:2px 6px;border-radius:4px;border:1px solid ${col};color:${col}">${icon} ${lbl} ${ca.confidence || 0}%</span>`;
+  };
+
   const topSigHtml = (scan.topSignals || []).length
     ? scan.topSignals.map(s => {
         const p = s.plan;
@@ -4923,14 +4931,16 @@ function renderIntradayS6Desk(d, capital) {
         const sideBg = s.trigger.side === 'BUY' ? 'var(--grnbg)' : 'var(--redbg)';
         return `
         <div style="background:var(--bg3);border:1px solid ${sideCol};border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div style="display:flex;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span style="font-size:15px;font-weight:700;color:var(--tx)">${s.symbol}</span>
               <span style="font-family:var(--fm);font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px;background:${sideBg};color:${sideCol}">${s.trigger.side} MIS</span>
               <span style="font-family:var(--fm);font-size:10px;color:var(--gold);background:var(--goldbg);padding:2px 7px;border-radius:4px">RVOL ${s.rvol}×</span>
+              ${s.catalystAudit ? catBadgeHtml(s.catalystAudit) : ''}
             </div>
             <span style="font-family:var(--fm);font-size:10px;color:var(--txd)">Triggered ${s.trigger.triggerTime} IST · OR ${s.orRangePct}%</span>
           </div>
+          ${s.catalystAudit?.reason ? `<div style="font-family:var(--fm);font-size:10px;color:var(--cya);background:rgba(6,182,212,.06);padding:6px 9px;border-radius:5px">✨ <strong>Claude (${s.catalystAudit.catalystType}):</strong> ${s.catalystAudit.reason}</div>` : ''}
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-family:var(--fm);font-size:11px;background:var(--bg2);padding:9px;border-radius:6px">
             <div><div style="font-size:9px;color:var(--txd)">ENTRY / LTP</div><div style="color:var(--tx);font-weight:700">₹${p.entryPrice}</div></div>
             <div><div style="font-size:9px;color:var(--txd)">OR STOP-LOSS</div><div style="color:var(--red);font-weight:700">₹${p.stopLoss} (${p.stopDistancePct}%)</div></div>
@@ -4940,6 +4950,7 @@ function renderIntradayS6Desk(d, capital) {
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-family:var(--fm);font-size:10px;color:var(--txd)">
             <span>Zerodha MIS Fees: <strong style="color:var(--tx)">₹${p.statutoryFeesRs}</strong> (0.025% STT ₹${p.sttRs} + Brok ₹${p.brokerageRs}) · Slip ₹${p.estSlippageRs} · Hurdle <strong style="color:var(--gold)">${p.feeHurdlePct}%</strong> · BE ₹${p.breakevenPrice}</span>
             <div style="display:flex;gap:6px">
+              <button onclick="verifyS6Catalyst('${s.symbol}','${s.trigger.side}',${s.rvol},${s.orRangePct},${s.dayChangePct},${s.prevRangeRatio},'${bench.tape}',${p.entryPrice},${p.stopLoss},${p.qty})" style="background:var(--purbg);border:1px solid var(--pur);color:var(--pur);font-family:var(--fm);font-size:10px;padding:5px 9px;border-radius:5px;cursor:pointer">✨ Verify News</button>
               <button onclick="prefillMisCalc('${s.symbol}','${s.trigger.side}',${p.entryPrice},${p.stopLoss})" style="background:var(--bg4);border:1px solid var(--brl);color:var(--tx);font-family:var(--fm);font-size:10px;padding:5px 10px;border-radius:5px;cursor:pointer">🧮 Inspect</button>
               <button onclick="executeS6Paper('${s.symbol}','${s.trigger.side}',${p.entryPrice},${p.stopLoss},${s.orHigh},${s.orLow},${s.rvol},'${bench.tape}')" style="background:${sideBg};border:1px solid ${sideCol};color:${sideCol};font-family:var(--fm);font-size:10px;font-weight:700;padding:5px 12px;border-radius:5px;cursor:pointer">▶ Execute Shadow Paper</button>
             </div>
@@ -4969,8 +4980,12 @@ function renderIntradayS6Desk(d, capital) {
       <td style="color:${w.dayChangePct >= 0 ? 'var(--grn)' : 'var(--red)'}">${w.dayChangePct >= 0 ? '+' : ''}${w.dayChangePct}%</td>
       <td>₹${w.orLow}–₹${w.orHigh} <span style="color:var(--txd)">(${w.orRangePct}%)</span></td>
       <td style="color:${mlCol};font-weight:600">${mlProb}</td>
+      <td>${catBadgeHtml(w.catalystAudit)}</td>
       <td style="color:${stCol};font-weight:600">${w.status}</td>
-      <td><button onclick="prefillMisCalc('${w.symbol}','${prefSide}',${w.ltp},${prefStop})" style="background:var(--bg4);border:1px solid var(--br);color:var(--cya);font-family:var(--fm);font-size:9px;padding:2px 7px;border-radius:4px;cursor:pointer">Calc</button></td>
+      <td style="white-space:nowrap">
+        <button onclick="verifyS6Catalyst('${w.symbol}','${prefSide}',${w.rvol},${w.orRangePct},${w.dayChangePct},${w.prevRangeRatio},'${bench.tape}',${w.ltp},${prefStop},0)" style="background:var(--purbg);border:1px solid rgba(168,85,247,.5);color:var(--pur);font-family:var(--fm);font-size:9px;padding:2px 6px;border-radius:4px;cursor:pointer;margin-right:3px" title="Run Claude Haiku 4.5 News Catalyst Verifier (~₹0.05)">✨ News</button>
+        <button onclick="prefillMisCalc('${w.symbol}','${prefSide}',${w.ltp},${prefStop})" style="background:var(--bg4);border:1px solid var(--br);color:var(--cya);font-family:var(--fm);font-size:9px;padding:2px 7px;border-radius:4px;cursor:pointer">Calc</button>
+      </td>
     </tr>`;
   }).join('');
 
@@ -5008,6 +5023,19 @@ function renderIntradayS6Desk(d, capital) {
   const mlPct = Math.min(100, Math.round((mlSamples / mlTarget) * 100));
   const mlCol = ml?.status === 'ACTIVE_ML_GATE' ? 'var(--grn)' : 'var(--cya)';
   const slipCol = slipAudit.withinStressBudget === false ? 'var(--red)' : 'var(--grn)';
+
+  const byClaude = ledger.byClaudeVerdict || {};
+  const catSum = ledger.catalystAuditSummary || {};
+  const catAuditRows = (ledger.recentCatalystAudits || []).map(a => `
+    <tr>
+      <td>${a.date_ist}</td>
+      <td><strong>${a.symbol}</strong> <span style="color:${a.side === 'BUY' ? 'var(--grn)' : 'var(--red)'}">${a.side}</span></td>
+      <td>${catBadgeHtml({ verdict: a.verdict, confidence: a.confidence, hardVeto: Number(a.hard_veto) === 1, reason: a.reason })}</td>
+      <td style="color:var(--cya)">${a.catalyst_type}</td>
+      <td style="color:var(--txd);max-width:340px">${a.reason || '—'}</td>
+      <td>${a.headlines_count || 0} · ₹${Number(a.cost_inr || 0).toFixed(2)}</td>
+      <td style="color:${Number(a.graded) === 1 ? (Number(a.counterfactual_net_pnl) <= 0 ? 'var(--grn)' : 'var(--red)') : 'var(--txd)'}">${Number(a.hard_veto) === 1 ? (Number(a.graded) === 1 ? (Number(a.counterfactual_net_pnl) <= 0 ? `Saved +₹${Math.abs(a.counterfactual_net_pnl)}` : `Missed -₹${a.counterfactual_net_pnl}`) : 'Pending 15:08') : 'Allowed'}</td>
+    </tr>`).join('');
 
   el.innerHTML = `
     <div style="background:var(--bg2);border:1px solid rgba(245,197,66,.35);border-radius:12px;padding:16px 18px;margin-bottom:14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
@@ -5085,8 +5113,27 @@ function renderIntradayS6Desk(d, capital) {
       </div>
       <div style="overflow-x:auto">
         <table class="jtbl">
-          <thead><tr><th>Symbol</th><th>Open RVOL</th><th>T-1 Fuel</th><th>LTP</th><th>Day %</th><th>09:15–09:30 OR</th><th>ML Prob</th><th>S6 v2 Status</th><th>Action</th></tr></thead>
-          <tbody>${boardRows || '<tr><td colspan="9" class="j-empty">No clean 15m data available. Click Live 15m Scan.</td></tr>'}</tbody>
+          <thead><tr><th>Symbol</th><th>Open RVOL</th><th>T-1 Fuel</th><th>LTP</th><th>Day %</th><th>09:15–09:30 OR</th><th>ML Prob</th><th>Claude Catalyst</th><th>S6 v2 Status</th><th>Action</th></tr></thead>
+          <tbody>${boardRows || '<tr><td colspan="10" class="j-empty">No clean 15m data available. Click Live 15m Scan.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div style="background:var(--bg2);border:1px solid rgba(168,85,247,.32);border-radius:10px;padding:14px;margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+        <div style="font-size:12px;font-weight:700;color:var(--pur)">✨ Claude Haiku 4.5 S6 Catalyst Verifier &amp; Counterfactual Veto Audit (~₹0.05/call · Max 2/day)</div>
+        <div style="font-family:var(--fm);font-size:10px;color:var(--txd)">
+          Audits: <strong style="color:var(--tx)">${catSum.totalAudits || 0}</strong> ·
+          Confirm PF: <strong style="color:var(--grn)">${byClaude.CONFIRM?.netPf || 0}× (${byClaude.CONFIRM?.trades || 0})</strong> ·
+          Neutral PF: <strong style="color:var(--tx)">${byClaude.NEUTRAL?.netPf || 0}× (${byClaude.NEUTRAL?.trades || 0})</strong> ·
+          Hard Vetoes: <strong style="color:var(--red)">${catSum.hardVetoes || 0}</strong> (Saved: <strong style="color:${(catSum.vetoAvoidedLossRs || 0) >= 0 ? 'var(--grn)' : 'var(--red)'}">₹${catSum.vetoAvoidedLossRs || 0}</strong>) ·
+          Spend: <strong style="color:var(--gold)">₹${catSum.totalCostInr || 0}</strong>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="jtbl">
+          <thead><tr><th>Date</th><th>Symbol</th><th>Verdict</th><th>Catalyst Type</th><th>Claude Desk Rationale</th><th>News · Cost</th><th>Veto Impact</th></tr></thead>
+          <tbody>${catAuditRows || '<tr><td colspan="7" class="j-empty">Click <strong>✨ News</strong> on any stock above to test Claude Catalyst Verification live, or wait for 09:30–10:15 IST S6 auto-triggers.</td></tr>'}</tbody>
         </table>
       </div>
     </div>
@@ -5108,6 +5155,21 @@ function renderIntradayS6Desk(d, capital) {
       </div>
     </div>
   `;
+}
+
+async function verifyS6Catalyst(symbol, side, rvol, orRangePct, dayChangePct, prevRangeRatio, niftyTape, entryPrice, stopLoss, qty) {
+  try {
+    const r = await fetch('/api/intraday/catalyst-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol, side, rvol, orRangePct, dayChangePct, prevRangeRatio, niftyTape, entryPrice, stopLoss, qty, forceFresh: false })
+    });
+    const d = await r.json();
+    if (!d.ok) { alert('Catalyst check failed: ' + (d.error || 'Unknown')); return; }
+    await loadIntradayS6Desk(false);
+  } catch (e) {
+    alert('Catalyst check error: ' + e.message);
+  }
 }
 
 async function retrainIntradayMl() {
