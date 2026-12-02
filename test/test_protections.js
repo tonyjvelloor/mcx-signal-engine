@@ -1567,14 +1567,14 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
     const exTop = await liveExec.executeLiveOrder(topUpDb, niftyTopUp, {
       kiteClient: mockKiteTopUp,
       explicitUserConfirm: true,
-      dryRun: false
+      bypassMarketHoursForTest: true
     });
     assert.strictEqual(exTop.ok, true, `Smart NIFTYBEES top-up must execute cleanly (got ${exTop.error})`);
     // Immediate second click same day MUST still be blocked by DUPLICATE_LOCK!
     const exDup = await liveExec.executeLiveOrder(topUpDb, niftyTopUp, {
       kiteClient: mockKiteTopUp,
       explicitUserConfirm: true,
-      dryRun: false
+      bypassMarketHoursForTest: true
     });
     assert.strictEqual(exDup.ok, false);
     assert.strictEqual(exDup.code, 'DUPLICATE_LOCK', 'Same-day repeat after top-up must still be blocked by DUPLICATE_LOCK');
