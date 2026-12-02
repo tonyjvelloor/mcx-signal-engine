@@ -296,7 +296,8 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
           <span style="color:var(--txd)">MODE:</span>
           <button id="lt-mode-paper" onclick="setLiveMode('PAPER')" class="btn-sm" style="margin-left:0">PAPER</button>
           <button id="lt-mode-semi" onclick="setLiveMode('SEMI_AUTO')" class="btn-sm" style="margin-left:0">SEMI-AUTO (1-Click)</button>
-          <button id="lt-mode-auto" onclick="setLiveMode('AUTO_LIVE')" class="btn-sm" style="margin-left:0">AUTO-LIVE ETF</button>
+          <button id="lt-mode-split" onclick="setLiveMode('SPLIT_AUTO')" class="btn-sm" style="margin-left:0" title="Auto-executes proven Core ETFs & E1 Dip-Buys; keeps individual stocks in 1-click SEMI_AUTO">⚡ SPLIT-AUTO (ETF)</button>
+          <button id="lt-mode-auto" onclick="setLiveMode('AUTO_LIVE')" class="btn-sm" style="margin-left:0">AUTO-LIVE</button>
         </div>
         <button id="lt-kill-btn" onclick="toggleEmergencyKillSwitch()" class="btn-sm" style="margin-left:0;color:var(--red);border-color:rgba(239,68,68,0.5)">🛑 Kill Switch</button>
       </div>
@@ -509,6 +510,19 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
           </tbody>
         </table>
       </div>
+      <div style="margin-top:10px">
+        <div class="scard-title" style="margin-bottom:5px">🔬 Filter Attribution Ablation (Pre-Tax &amp; India Post-Tax — Proves What Adds Edge vs Over-Filters)</div>
+        <div style="overflow-x:auto">
+          <table class="log-tbl" style="font-size:9.3px">
+            <thead>
+              <tr><th>Shield Layer</th><th>6.2Y Post-Tax</th><th>Max DD</th><th>Post-Tax Calmar</th><th>Blind OOS Post-Tax</th><th>Tax Paid</th><th>Decision</th></tr>
+            </thead>
+            <tbody id="mp-ablation-body">
+              <tr><td colspan="7" style="color:var(--txd);text-align:center;padding:8px">Loading filter attribution matrix...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
 
     <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px">
@@ -524,6 +538,29 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
         <div class="scard-title" style="margin-bottom:6px">📐 Statistical Significance &amp; 27-Cell Plateau</div>
         <div id="mp-stats-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.5"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- ══ INDIA TAX OPTIMIZER (LTCG 300-365D BUFFER · TAX-LOSS HARVESTING · CAPITAL VELOCITY) ══ -->
+  <div id="tax-optimizer-panel" style="display:grid;grid-template-columns:1.15fr 1.15fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(168,85,247,0.35)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">🧾 India Tax Optimizer (LTCG 300–365d Buffer &amp; Tax-Loss Harvesting)</div>
+          <div id="tax-fy-sub" style="font-family:var(--fm);font-size:9.8px;color:var(--txd)">FIFO Lot Tracker · 20% STCG vs 12.5% LTCG (₹1.25L annual exemption)</div>
+        </div>
+        <span id="tax-tlh-badge" class="badge b-t1">TAX SHIELD ON</span>
+      </div>
+      <div id="tax-kpi-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;font-family:var(--fm);font-size:9.8px"></div>
+      <div id="tax-tlh-list" style="display:flex;flex-direction:column;gap:4px;font-family:var(--fm);font-size:9.3px;color:var(--txd)">Loading FIFO tax lots &amp; TLH scan...</div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(59,130,246,0.35)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
+        <div class="scard-title" style="margin-bottom:0">🚀 Capital Velocity Scaling Roadmap (₹15K → ₹75K → ₹3L+ Collateral Yield)</div>
+        <span id="cv-tier-badge" class="badge b-open">TIER 1</span>
+      </div>
+      <div id="cv-tiers-list" style="display:flex;flex-direction:column;gap:6px;font-family:var(--fm);font-size:9.4px">Loading capital velocity milestones...</div>
     </div>
   </div>
 
@@ -1669,6 +1706,28 @@ async function loadModelProofLab() {
         <div>• <strong>CNC Champions Blind 60/40 OOS:</strong> <span style="color:${cw.oosPassed ? 'var(--grn)' : 'var(--red)'}">${cw.oosBlindChampions?.trades || 0} tr · ${cw.oosBlindChampions?.winRate || 0}% WR · PF ${cw.oosBlindChampions?.profitFactor || 0}x (₹${Math.round(cw.oosBlindChampions?.netPnlRs || 0)})</span></div>
       `;
     }
+    const abBody = document.getElementById('mp-ablation-body');
+    const abVars = d.filterAttribution?.variants || [];
+    if (abBody && abVars.length) {
+      abBody.innerHTML = abVars.map(v => {
+        const badge = v.verdict === 'CHAMPION_LIVE'
+          ? '<span class="badge b-t1">🏆 LIVE</span>'
+          : (v.verdict === 'KEEP_PROVEN'
+              ? '<span class="badge b-t1">✓ KEEP</span>'
+              : (v.verdict === 'REJECTED_CHURN'
+                  ? '<span class="badge b-sl">✕ REJECT</span>'
+                  : '<span class="badge b-open">' + v.verdict.replace(/_/g, ' ') + '</span>'));
+        return `<tr>
+          <td><strong style="color:${v.verdict === 'CHAMPION_LIVE' ? 'var(--gold)' : 'var(--tx)'}">${v.name}</strong></td>
+          <td style="color:var(--grn);font-weight:700">${v.full?.postTaxCagr}%</td>
+          <td>${v.full?.maxDdPct}%</td>
+          <td style="color:var(--gold);font-weight:700">${v.full?.postTaxCalmar}</td>
+          <td style="color:${(v.oos?.postTaxCagr || 0) >= 14 ? 'var(--grn)' : 'var(--tx)'};font-weight:700">${v.oos?.postTaxCagr}%</td>
+          <td>₹${Number(v.full?.totalTaxPaidRs || 0).toLocaleString('en-IN')}</td>
+          <td>${badge}</td>
+        </tr>`;
+      }).join('');
+    }
   } catch (_) {}
 }
 
@@ -1727,14 +1786,14 @@ async function loadLiveTradingDesk() {
     }
 
     const mode = pf.config?.mode || 'SEMI_AUTO';
-    const modeMap = { PAPER: 'lt-mode-paper', SEMI_AUTO: 'lt-mode-semi', AUTO_LIVE: 'lt-mode-auto' };
+    const modeMap = { PAPER: 'lt-mode-paper', SEMI_AUTO: 'lt-mode-semi', SPLIT_AUTO: 'lt-mode-split', AUTO_LIVE: 'lt-mode-auto' };
     for (const [m, id] of Object.entries(modeMap)) {
       const btn = document.getElementById(id);
       if (!btn) continue;
       const active = m === mode;
-      btn.style.background = active ? (m === 'AUTO_LIVE' ? 'rgba(239,68,68,0.22)' : 'rgba(16,185,129,0.22)') : '';
-      btn.style.color = active ? (m === 'AUTO_LIVE' ? 'var(--red)' : 'var(--grn)') : 'var(--txd)';
-      btn.style.borderColor = active ? (m === 'AUTO_LIVE' ? 'rgba(239,68,68,0.6)' : 'rgba(16,185,129,0.6)') : '';
+      btn.style.background = active ? (m === 'AUTO_LIVE' ? 'rgba(239,68,68,0.22)' : (m === 'SPLIT_AUTO' ? 'rgba(245,197,66,0.22)' : 'rgba(16,185,129,0.22)')) : '';
+      btn.style.color = active ? (m === 'AUTO_LIVE' ? 'var(--red)' : (m === 'SPLIT_AUTO' ? 'var(--gold)' : 'var(--grn)')) : 'var(--txd)';
+      btn.style.borderColor = active ? (m === 'AUTO_LIVE' ? 'rgba(239,68,68,0.6)' : (m === 'SPLIT_AUTO' ? 'rgba(245,197,66,0.6)' : 'rgba(16,185,129,0.6)')) : '';
     }
 
     const ksCheck = (pf.checks || []).find(c => c.id === 'kill_switch');
@@ -2451,7 +2510,83 @@ async function loadHumanTradeDesk() {
   } catch (_) {}
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); loadHumanTradeDesk(); }, 8000);
+async function loadTaxOptimizerPanel() {
+  try {
+    const res = await fetch('/api/tax/optimizer');
+    if (!res.ok) return;
+    const d = await res.json();
+    if (!d || !d.ok) return;
+
+    const fy = d.fyInfo || {};
+    const rf = d.realizedFy || {};
+    const tlh = d.taxLossHarvesting || {};
+    const sub = document.getElementById('tax-fy-sub');
+    if (sub) sub.textContent = `${fy.fyLabel || 'FY'} (${fy.daysToFyClose ?? '—'}d to Mar 31) · LTCG Holding Buffer (300–365d) active upstream in Live Executor`;
+
+    const badge = document.getElementById('tax-tlh-badge');
+    if (badge) {
+      if (tlh.urgentWindow) {
+        badge.className = 'badge b-open';
+        badge.textContent = `HARVEST ₹${Math.round(tlh.totalNetTaxSavingsRs || 0)} TAX`;
+      } else {
+        badge.className = 'badge b-t1';
+        badge.textContent = `${(d.ltcgBufferCandidates || []).length} BUFFER · ${(tlh.opportunities || []).length} TLH`;
+      }
+    }
+
+    const kg = document.getElementById('tax-kpi-grid');
+    if (kg) {
+      kg.innerHTML = `
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">LTCG Tax-Free Left</div>
+          <div style="font-weight:700;color:var(--grn)">₹${Number(rf.ltcgExemptionRemainingRs ?? 125000).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">300–365d Buffer Lots</div>
+          <div style="font-weight:700;color:var(--gold)">${(d.ltcgBufferCandidates || []).length} held</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Harvestable Tax Save</div>
+          <div style="font-weight:700;color:var(--cya)">₹${Math.round(tlh.totalNetTaxSavingsRs || 0).toLocaleString('en-IN')}</div>
+        </div>
+      `;
+    }
+
+    const tl = document.getElementById('tax-tlh-list');
+    if (tl) {
+      const items = [];
+      for (const b of (d.ltcgBufferCandidates || [])) {
+        items.push(`<div style="background:rgba(245,197,66,0.08);border:1px solid rgba(245,197,66,0.3);border-radius:5px;padding:5px 7px"><strong style="color:var(--gold)">⏳ LTCG BUFFER (${b.symbol}):</strong> Held ${b.daysHeld}d (${b.daysToLtcg}d from LTCG). Mild trims auto-deferred to save ~₹${b.estTaxSavedByWaitingRs} STCG.</div>`);
+      }
+      for (const o of (tlh.opportunities || [])) {
+        items.push(`<div style="background:rgba(6,182,212,0.08);border:1px solid rgba(6,182,212,0.3);border-radius:5px;padding:5px 7px"><strong style="color:var(--cya)">🔄 TLH SWAP (${o.symbol} → ${o.swapPartner || 'T+1'}):</strong> ${o.actionPlan}</div>`);
+      }
+      if (!items.length) {
+        items.push('<div style="background:var(--bg3);border:1px solid var(--br);border-radius:5px;padding:6px 8px">✅ No losing Demat lots to harvest right now. Import your Zerodha Console Tradebook CSV once to unlock exact FIFO acquisition dates for legacy shares.</div>');
+      }
+      tl.innerHTML = items.join('');
+    }
+
+    const rm = d.capitalVelocityRoadmap || {};
+    const tb = document.getElementById('cv-tier-badge');
+    if (tb) tb.textContent = rm.currentTier || 'TIER 1';
+    const cvl = document.getElementById('cv-tiers-list');
+    if (cvl) {
+      cvl.innerHTML = (rm.tiers || []).map(t => `
+        <div style="background:var(--bg3);border:1px solid ${t.unlocked ? 'rgba(34,197,94,0.4)' : 'var(--br)'};border-radius:6px;padding:6px 8px;line-height:1.4">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong style="color:${t.unlocked ? 'var(--grn)' : 'var(--txd)'}">${t.unlocked ? '✓' : '🔒'} ${t.tier}</strong>
+            <span style="color:var(--gold);font-size:8.5px">${t.unlocked ? 'ACTIVE' : 'LOCKED'}</span>
+          </div>
+          <div style="color:var(--tx);margin-top:2px">${t.strategy}</div>
+          <div style="color:var(--txd);font-size:8.6px;margin-top:2px">${t.unlocked ? t.yieldSource : t.whyNotPledgeYet}</div>
+        </div>
+      `).join('');
+    }
+  } catch (_) {}
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); loadHumanTradeDesk(); loadTaxOptimizerPanel(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
@@ -2462,6 +2597,7 @@ loadZerodhaRealAccount();
 loadFundamentalsDesk();
 loadMlBrainLab();
 loadHumanTradeDesk();
+loadTaxOptimizerPanel();
 </script>
 </body>
 </html>

@@ -42,6 +42,7 @@ const fundamentalsEngine = require('./shared/fundamentals_engine');
 const mlBrain = require('./shared/ml_brain');
 const newsEngine = require('./shared/news_catalyst_engine');
 const humanDesk = require('./shared/human_trade_desk');
+const taxOptimizer = require('./shared/tax_optimizer');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1831,6 +1832,23 @@ const handleHttpRequest = async (req, res) => {
         }
       });
       return;
+    }
+
+    if (pathname === '/api/tax/optimizer' && req.method === 'GET') {
+      try {
+        const acc = getAccountProfile();
+        let totalEq = Number(acc.capital) || 15000;
+        try {
+          const snap = db.prepare(`SELECT total_real_equity FROM zerodha_account_snapshots ORDER BY date_ist DESC LIMIT 1`).get();
+          if (Number(snap?.total_real_equity || 0) > 0) totalEq = Math.max(totalEq, Number(snap.total_real_equity));
+        } catch (_) {}
+        const rep = taxOptimizer.getFullTaxOptimizerReport(db, { totalEquityRs: totalEq });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(rep));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
     }
 
     // 1d2g. Automated Daily SQLite Safe Backup (VACUUM INTO · 14-day retention)
@@ -3851,9 +3869,9 @@ setInterval(() => {
             for (const cl of (awRes.closed || [])) {
               logAutoPilotEvent('ALL_WEATHER_CLOSE', `[All-Weather] Closed ${cl.symbol} @ ₹${cl.exitPrice} via ${cl.exitReason} | Net P&L: ₹${cl.netPnl}`, cl);
             }
-            // Live Broker Bridge: stage orders for 1-click approval (SEMI_AUTO) or auto-fire proven ETFs (AUTO_LIVE)
+            // Live Broker Bridge: SEMI_AUTO (1-click all), SPLIT_AUTO (AUTO ETF Core/Dip-Buy + 1-click stocks), AUTO_LIVE
             const liveCfg = liveExecutor.getLiveConfig(db);
-            if (liveCfg.mode === 'SEMI_AUTO' || liveCfg.mode === 'AUTO_LIVE') {
+            if (liveCfg.mode === 'SEMI_AUTO' || liveCfg.mode === 'SPLIT_AUTO' || liveCfg.mode === 'AUTO_LIVE') {
               const broker = await liveExecutor.fetchBrokerSnapshot(kite);
               const livePlan = liveExecutor.planLiveAllWeatherOrders(db, {
                 broker,
@@ -3864,7 +3882,29 @@ setInterval(() => {
               if ((livePlan.orders || []).length > 0) {
                 if (liveCfg.mode === 'SEMI_AUTO') {
                   const staged = liveExecutor.stageLiveOrders(db, livePlan.orders, { dateIst: kt.dateStr });
-                  logAutoPilotEvent('LIVE_STAGED', `⚡ Staged ${staged.length} All-Weather v2 live order(s) for 1-click Zerodha confirmation`, { count: staged.length });
+                  logAutoPilotEvent('LIVE_STAGED', `⚡ Staged ${staged.length} All-Weather v4 live order(s) for 1-click Zerodha confirmation`, { count: staged.length });
+                } else if (liveCfg.mode === 'SPLIT_AUTO' && process.env.ENABLE_LIVE_ORDERS === 'true' && broker.connected) {
+                  const autoEtfOrders = livePlan.orders.filter(o => liveExecutor.PROVEN_ETF_AUTO_BUCKETS.has(String(o.bucket || '').toUpperCase()));
+                  const semiStockOrders = livePlan.orders.filter(o => !liveExecutor.PROVEN_ETF_AUTO_BUCKETS.has(String(o.bucket || '').toUpperCase()));
+                  for (const ord of autoEtfOrders) {
+                    const ex = await liveExecutor.executeLiveOrder(db, ord, {
+                      kiteClient: kite,
+                      killSwitchState,
+                      circuitBreakerState: getLiveCircuitState(),
+                      explicitUserConfirm: false
+                    });
+                    logAutoPilotEvent(
+                      ex.ok ? 'LIVE_ORDER_SENT' : 'LIVE_ORDER_BLOCKED',
+                      ex.ok
+                        ? `⚡ [SPLIT-AUTO ETF] ${ex.side} ${ex.symbol} ×${ex.qty} @ ₹${ex.limitPrice} (Order ${ex.orderId})`
+                        : `⚠️ [SPLIT-AUTO BLOCKED] ${ord.symbol}: ${ex.error}`,
+                      ex
+                    );
+                  }
+                  if (semiStockOrders.length > 0) {
+                    const staged = liveExecutor.stageLiveOrders(db, semiStockOrders, { dateIst: kt.dateStr });
+                    logAutoPilotEvent('LIVE_STAGED', `⚡ [SPLIT-AUTO] Staged ${staged.length} stock order(s) for 1-click confirmation`, { count: staged.length });
+                  }
                 } else if (liveCfg.mode === 'AUTO_LIVE' && process.env.ENABLE_LIVE_ORDERS === 'true' && broker.connected) {
                   for (const ord of livePlan.orders) {
                     const ex = await liveExecutor.executeLiveOrder(db, ord, {

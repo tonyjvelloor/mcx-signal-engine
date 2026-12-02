@@ -1,0 +1,247 @@
+{
+  "ok": true,
+  "generatedAt": "2026-12-02T09:25:08.647Z",
+  "fullRange": "2020-09-29 → 2026-12-01",
+  "oosRange": "2024-02-07 → 2026-12-01",
+  "championId": "6_PLUS_LTCG_BUF",
+  "championSummary": "+ India LTCG 300–365d Holding Buffer (Champion): 6.2Y Post-Tax CAGR 14.36% · DD 9.45% · Post-Tax Calmar 1.52 · Blind OOS Post-Tax CAGR 14.66% vs Nifty 7.56%",
+  "overFilterCheck": {
+    "baseCalmar": 1.14,
+    "championCalmar": 1.52,
+    "taxSavedByLtcgBufferRs": 2769,
+    "inverseVolRejectedReason": "Continuous 20d inverse-vol increased churn (+33% exits) and reduced Blind OOS CAGR from 15.54% to 13.10%; forward ML Tail-Risk Shield + Valuation Tilt wins."
+  },
+  "variants": [
+    {
+      "id": "0_BH_NIFTY",
+      "name": "NIFTYBEES Buy & Hold (Benchmark)",
+      "verdict": "BENCHMARK",
+      "full": {
+        "totalRetPct": 142.63,
+        "preTaxCagr": 15.8,
+        "postTaxCagr": 15.8,
+        "maxDdPct": 16.1,
+        "sharpe": 0.72,
+        "calmar": 0.98,
+        "postTaxCalmar": 0.98,
+        "exits": 0,
+        "winRatePct": 0,
+        "totalTaxPaidRs": 0,
+        "totalFeesRs": 145,
+        "ltcgDeferredTrims": 0
+      },
+      "oos": {
+        "totalRetPct": 22.17,
+        "preTaxCagr": 7.56,
+        "postTaxCagr": 7.56,
+        "maxDdPct": 15.23,
+        "sharpe": 0.16,
+        "calmar": 0.5,
+        "postTaxCalmar": 0.5,
+        "exits": 0,
+        "winRatePct": 0,
+        "totalTaxPaidRs": 0,
+        "totalFeesRs": 145,
+        "ltcgDeferredTrims": 0
+      }
+    },
+    {
+      "id": "1_AW_V2_BASE",
+      "name": "All-Weather v2 Base (60/40 Dual-Trend)",
+      "verdict": "CORE_BASE",
+      "full": {
+        "totalRetPct": 139.6,
+        "preTaxCagr": 15.56,
+        "postTaxCagr": 14.83,
+        "maxDdPct": 13.02,
+        "sharpe": 0.95,
+        "calmar": 1.2,
+        "postTaxCalmar": 1.14,
+        "exits": 19,
+        "winRatePct": 63,
+        "totalTaxPaidRs": 8943,
+        "totalFeesRs": 4722,
+        "ltcgDeferredTrims": 0
+      },
+      "oos": {
+        "totalRetPct": 51.93,
+        "preTaxCagr": 16.45,
+        "postTaxCagr": 15.65,
+        "maxDdPct": 13,
+        "sharpe": 0.95,
+        "calmar": 1.27,
+        "postTaxCalmar": 1.2,
+        "exits": 10,
+        "winRatePct": 60,
+        "totalTaxPaidRs": 2837,
+        "totalFeesRs": 2021,
+        "ltcgDeferredTrims": 0
+      }
+    },
+    {
+      "id": "2_PLUS_VAL_TILT",
+      "name": "+ Valuation Tilt v3 (70/30 · 60/40 · 45/45)",
+      "verdict": "KEEP_PROVEN",
+      "full": {
+        "totalRetPct": 133.62,
+        "preTaxCagr": 15.07,
+        "postTaxCagr": 13.96,
+        "maxDdPct": 9.45,
+        "sharpe": 1,
+        "calmar": 1.59,
+        "postTaxCalmar": 1.48,
+        "exits": 29,
+        "winRatePct": 76,
+        "totalTaxPaidRs": 13354,
+        "totalFeesRs": 5173,
+        "ltcgDeferredTrims": 0
+      },
+      "oos": {
+        "totalRetPct": 50.07,
+        "preTaxCagr": 15.93,
+        "postTaxCagr": 15,
+        "maxDdPct": 9.98,
+        "sharpe": 1.03,
+        "calmar": 1.6,
+        "postTaxCalmar": 1.5,
+        "exits": 12,
+        "winRatePct": 67,
+        "totalTaxPaidRs": 3268,
+        "totalFeesRs": 2052,
+        "ltcgDeferredTrims": 0
+      }
+    },
+    {
+      "id": "3_PLUS_DIP_BUY",
+      "name": "+ E1 Tactical Dip-Buy (RSI(2)<=12 +10%)",
+      "verdict": "KEEP_PROVEN",
+      "full": {
+        "totalRetPct": 138.95,
+        "preTaxCagr": 15.5,
+        "postTaxCagr": 14.26,
+        "maxDdPct": 9.45,
+        "sharpe": 1.04,
+        "calmar": 1.64,
+        "postTaxCalmar": 1.51,
+        "exits": 30,
+        "winRatePct": 77,
+        "totalTaxPaidRs": 15087,
+        "totalFeesRs": 5341,
+        "ltcgDeferredTrims": 0
+      },
+      "oos": {
+        "totalRetPct": 48.68,
+        "preTaxCagr": 15.54,
+        "postTaxCagr": 14.66,
+        "maxDdPct": 9.99,
+        "sharpe": 0.98,
+        "calmar": 1.56,
+        "postTaxCalmar": 1.47,
+        "exits": 11,
+        "winRatePct": 64,
+        "totalTaxPaidRs": 3072,
+        "totalFeesRs": 2022,
+        "ltcgDeferredTrims": 0
+      }
+    },
+    {
+      "id": "6_PLUS_LTCG_BUF",
+      "name": "+ India LTCG 300–365d Holding Buffer (Champion)",
+      "verdict": "CHAMPION_LIVE",
+      "full": {
+        "totalRetPct": 137.37,
+        "preTaxCagr": 15.38,
+        "postTaxCagr": 14.36,
+        "maxDdPct": 9.45,
+        "sharpe": 1.03,
+        "calmar": 1.63,
+        "postTaxCalmar": 1.52,
+        "exits": 29,
+        "winRatePct": 76,
+        "totalTaxPaidRs": 12318,
+        "totalFeesRs": 5257,
+        "ltcgDeferredTrims": 5
+      },
+      "oos": {
+        "totalRetPct": 48.68,
+        "preTaxCagr": 15.54,
+        "postTaxCagr": 14.66,
+        "maxDdPct": 9.99,
+        "sharpe": 0.98,
+        "calmar": 1.56,
+        "postTaxCalmar": 1.47,
+        "exits": 11,
+        "winRatePct": 64,
+        "totalTaxPaidRs": 3072,
+        "totalFeesRs": 2022,
+        "ltcgDeferredTrims": 0
+      }
+    },
+    {
+      "id": "4_PLUS_INV_VOL",
+      "name": "+ Continuous Inverse-Vol Sizing (0.70x–1.25x)",
+      "verdict": "REJECTED_CHURN",
+      "full": {
+        "totalRetPct": 132.72,
+        "preTaxCagr": 15,
+        "postTaxCagr": 13.7,
+        "maxDdPct": 9.69,
+        "sharpe": 1.01,
+        "calmar": 1.55,
+        "postTaxCalmar": 1.41,
+        "exits": 40,
+        "winRatePct": 75,
+        "totalTaxPaidRs": 15432,
+        "totalFeesRs": 6466,
+        "ltcgDeferredTrims": 0
+      },
+      "oos": {
+        "totalRetPct": 40.22,
+        "preTaxCagr": 13.1,
+        "postTaxCagr": 12.37,
+        "maxDdPct": 10.5,
+        "sharpe": 0.78,
+        "calmar": 1.25,
+        "postTaxCalmar": 1.18,
+        "exits": 16,
+        "winRatePct": 69,
+        "totalTaxPaidRs": 2454,
+        "totalFeesRs": 2348,
+        "ltcgDeferredTrims": 0
+      }
+    },
+    {
+      "id": "5_PLUS_FROTHY_SEC",
+      "name": "+ Frothy Sector ETF Rotation (BANK/IT/PHARMA)",
+      "verdict": "NEUTRAL_HOLD",
+      "full": {
+        "totalRetPct": 138.95,
+        "preTaxCagr": 15.5,
+        "postTaxCagr": 14.26,
+        "maxDdPct": 9.45,
+        "sharpe": 1.04,
+        "calmar": 1.64,
+        "postTaxCalmar": 1.51,
+        "exits": 30,
+        "winRatePct": 77,
+        "totalTaxPaidRs": 15087,
+        "totalFeesRs": 5341,
+        "ltcgDeferredTrims": 0
+      },
+      "oos": {
+        "totalRetPct": 48.68,
+        "preTaxCagr": 15.54,
+        "postTaxCagr": 14.66,
+        "maxDdPct": 9.99,
+        "sharpe": 0.98,
+        "calmar": 1.56,
+        "postTaxCalmar": 1.47,
+        "exits": 11,
+        "winRatePct": 64,
+        "totalTaxPaidRs": 3072,
+        "totalFeesRs": 2022,
+        "ltcgDeferredTrims": 0
+      }
+    }
+  ]
+}

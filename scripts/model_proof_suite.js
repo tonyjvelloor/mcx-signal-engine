@@ -733,8 +733,13 @@ function runModelProofSuite({
     // Pillar 4: Statistical Significance
     const stats = computeStatisticalMetrics(baseline);
 
-    // Pillar 5: Clean-Room Forward Epoch + Institutional Gate Certificate
+    // Pillar 5: Clean-Room Forward Epoch + Filter Attribution Ablation + Institutional Gate Certificate
     const cleanRoom = auditCleanRoomForwardEpoch(db);
+    let filterAttribution = null;
+    try {
+      const { runFilterAttributionStudy } = require('./filter_attribution_study');
+      filterAttribution = runFilterAttributionStudy({ db, saveToFile: true });
+    } catch (_) {}
 
     const proofGates = [
       {
@@ -818,6 +823,7 @@ function runModelProofSuite({
       plateauSummary,
       statisticalMetrics: stats,
       cleanRoomForward: cleanRoom,
+      filterAttribution,
       proofGates
     };
 

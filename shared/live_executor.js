@@ -18,6 +18,9 @@ const kite = require('../kite');
 const allWeatherEngine = require('./all_weather_engine');
 const fundamentalsEngine = require('./fundamentals_engine');
 const mlBrain = require('./ml_brain');
+const taxOptimizer = require('./tax_optimizer');
+
+const PROVEN_ETF_AUTO_BUCKETS = new Set(['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID']);
 const { getKolkataTime, isNseTradingDay } = require('./nse_holidays');
 
 // Empirically proven 6.2-year ETF core ONLY (p=0.0002, 9.49% Max DD, Calmar 1.56).
@@ -136,7 +139,7 @@ function getLiveConfig(db) {
 function updateLiveConfig(db, patch = {}) {
   ensureLiveExecutorSchema(db);
   const cur = getLiveConfig(db);
-  const validModes = new Set(['PAPER', 'SEMI_AUTO', 'AUTO_LIVE']);
+  const validModes = new Set(['PAPER', 'SEMI_AUTO', 'SPLIT_AUTO', 'AUTO_LIVE']);
   const nextMode = patch.mode && validModes.has(String(patch.mode).toUpperCase())
     ? String(patch.mode).toUpperCase()
     : cur.mode;
@@ -521,6 +524,34 @@ function planLiveAllWeatherOrders(db, {
     }
   }
 
+  // ── B2. FROTH / DRIFT PROFIT-TRIM WITH UPSTREAM INDIA LTCG (300–365d) HOLDING-PERIOD BUFFER ──
+  const deferredByLtcgBuffer = [];
+  if (wantNifty && heldNifty > 0 && totalCoreEquity >= 3000 && !openOrdersBySym['NIFTYBEES']) {
+    const curNW = existingNiftyVal / totalCoreEquity;
+    if (curNW - niftyTargetW >= 0.12) {
+      const keepQty = Math.floor((totalCoreEquity * niftyTargetW) / Math.max(1, niftyLtpCur));
+      const trimQty = Math.max(0, heldNifty - keepQty);
+      if (trimQty >= 1 && trimQty * niftyLtpCur >= 1200) {
+        const ltcgGuard = taxOptimizer.checkLtcgHoldingBuffer(db, 'NIFTYBEES', {
+          isHardStop: false,
+          isSevereVeto: newsMacroRisk === 'HIGH_EVENT_SHOCK'
+        });
+        if (ltcgGuard.deferSell) {
+          deferredByLtcgBuffer.push(ltcgGuard);
+        } else {
+          const lim = kite.computeMarketableLimitPrice(niftyLtpCur, 'SELL', 'NIFTYBEES', 'NSE', 0.0015);
+          planned.push({
+            symbol: 'NIFTYBEES', exchange: 'NSE', product: 'CNC', side: 'SELL',
+            bucket: 'ALL_WEATHER_NIFTY', qty: trimQty, ltp: niftyLtpCur, limitPrice: lim,
+            stopLoss: 0, target: 0, notionalRs: +(lim * trimQty).toFixed(2),
+            willAttachGtt: false,
+            reason: `Froth/ML Profit Trim (${Math.round(curNW * 100)}% → ${Math.round(niftyTargetW * 100)}% wt${mlNiftyTag})`
+          });
+        }
+      }
+    }
+  }
+
   // ── D. PARK REMAINING IDLE CORE CASH INTO LIQUIDBEES (~6.5% p.a., smart top-up supported) ──
   const idleDeployable = Math.max(0, remainingCash - cfg.satelliteReserveRs);
   if (allowedSet.has('ALL_WEATHER_LIQUID') && !openOrdersBySym['LIQUIDBEES'] && idleDeployable >= 2000) {
@@ -548,6 +579,7 @@ function planLiveAllWeatherOrders(db, {
     satelliteReserveRs: cfg.satelliteReserveRs,
     plannedCount: planned.length,
     orders: planned,
+    deferredByLtcgBuffer,
     state: {
       asOfDate: state.asOfDate,
       breadthPct: state.breadthPct,
@@ -654,12 +686,14 @@ async function runLivePreflight(db, {
     },
     {
       id: 'live_mode',
-      label: 'Execution Mode Armed (SEMI_AUTO or AUTO_LIVE)',
-      passed: config.mode === 'SEMI_AUTO' || config.mode === 'AUTO_LIVE',
+      label: 'Execution Mode Armed (SEMI_AUTO, SPLIT_AUTO or AUTO_LIVE)',
+      passed: config.mode === 'SEMI_AUTO' || config.mode === 'SPLIT_AUTO' || config.mode === 'AUTO_LIVE',
       blocking: true,
       detail: config.mode === 'SEMI_AUTO'
         ? 'SEMI_AUTO (1-click human approval required per order)'
-        : (config.mode === 'AUTO_LIVE' ? 'AUTO_LIVE (09:20 IST auto-exec for proven ETFs)' : 'PAPER (simulations only)')
+        : (config.mode === 'SPLIT_AUTO'
+            ? 'SPLIT_AUTO (Proven Core ETFs & E1 Dip-Buy AUTO; Stocks 1-Click SEMI_AUTO)'
+            : (config.mode === 'AUTO_LIVE' ? 'AUTO_LIVE (09:20 IST auto-exec for proven ETFs)' : 'PAPER (simulations only)'))
     },
     {
       id: 'kite_session',
@@ -819,8 +853,10 @@ async function executeLiveOrder(db, orderReq, {
   }
 
   // Decide whether this actually hits real Zerodha API or simulates safely
+  const isProvenEtfBucket = PROVEN_ETF_AUTO_BUCKETS.has(bucket);
   const wantsRealFire = Boolean(envLiveEnabled) && (
     cfg.mode === 'AUTO_LIVE' ||
+    (cfg.mode === 'SPLIT_AUTO' && (isProvenEtfBucket || Boolean(explicitUserConfirm))) ||
     (cfg.mode === 'SEMI_AUTO' && Boolean(explicitUserConfirm))
   );
 
@@ -954,6 +990,7 @@ async function executeLiveOrder(db, orderReq, {
 module.exports = {
   DEFAULT_ALLOWED_BUCKETS,
   PROVEN_ONLY_BUCKETS,
+  PROVEN_ETF_AUTO_BUCKETS,
   ensureLiveExecutorSchema,
   getLiveConfig,
   updateLiveConfig,

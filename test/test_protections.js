@@ -1669,5 +1669,81 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(logged.ok, true);
   assert.ok(logged.id >= 1);
 
-  console.log('✓ Test 35 Passed: Live India News Catalyst Engine & 7-Gate Zero-Assumption Human Trade Desk verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 35 Passed: Live India News Catalyst Engine & 7-Gate Zero-Assumption Human Trade Desk verified.');
+
+  // =========================================================================
+  // Test 36: India FIFO Tax-Lot LTCG Holding Buffer, Tax-Loss Harvesting Swap,
+  //          SPLIT_AUTO Execution Mode & Filter Attribution Ablation
+  // =========================================================================
+  const taxT36 = require('../shared/tax_optimizer');
+  const taxDb = new DatabaseSync(':memory:');
+  zSyncT34.ensureZerodhaSyncSchema(taxDb);
+  liveExec.ensureLiveExecutorSchema(taxDb);
+
+  // Seed a profitable NIFTYBEES lot bought 345 days ago (21 days shy of LTCG > 365d!)
+  // plus a losing GOLDBEES holding (-₹1,200) eligible for Tax-Loss Harvesting swap -> GOLDIETF
+  const nowT36 = new Date('2026-03-10T05:00:00Z'); // March FY-end TLH window!
+  taxDb.prepare(`
+    INSERT INTO zerodha_real_trades (trade_id, order_id, date_ist, symbol, exchange, side, product, qty, fill_price, notional_rs, est_charges_rs, source, fill_time)
+    VALUES ('T36_1', 'O1', '2025-03-30', 'NIFTYBEES', 'NSE', 'BUY', 'CNC', 30, 240, 7200, 12, 'CONSOLE_CSV', '2025-03-30')
+  `).run();
+  taxDb.prepare(`
+    INSERT INTO zerodha_holdings_mirror (symbol, exchange, isin, qty, t1_qty, pledged_qty, avg_price, ltp, invested_rs, current_rs, pnl_rs, pnl_pct, day_chg_pct, has_active_gtt, updated_at)
+    VALUES
+      ('NIFTYBEES', 'NSE', 'INF204KB14I2', 30, 0, 0, 240, 290, 7200, 8700, 1500, 20.8, 0.5, 1, '2026-03-10T05:00:00Z'),
+      ('GOLDBEES', 'NSE', 'INF204KB17I5', 80, 0, 0, 115, 100, 9200, 8000, -1200, -13.0, -0.4, 0, '2026-03-10T05:00:00Z')
+  `).run();
+
+  // 36a. Mild trim on 345-day winning NIFTYBEES lot MUST defer (saving STCG tax); hard stop MUST override!
+  const mildGuard = taxT36.checkLtcgHoldingBuffer(taxDb, 'NIFTYBEES', { isHardStop: false, nowDate: nowT36 });
+  assert.strictEqual(mildGuard.deferSell, true, '345-day profitable lot must trigger LTCG Holding-Period Buffer');
+  assert.ok(mildGuard.daysHeld >= 340 && mildGuard.daysToLtcg <= 25, `Expected ~345d held (got ${mildGuard.daysHeld}d)`);
+  const hardGuard = taxT36.checkLtcgHoldingBuffer(taxDb, 'NIFTYBEES', { isHardStop: true, nowDate: nowT36 });
+  assert.strictEqual(hardGuard.deferSell, false, 'Hard structural stop-loss MUST override LTCG holding buffer');
+
+  // 36b. Tax-Loss Harvesting scanner MUST detect GOLDBEES -₹1,200 loss in March & map correlated GOLDIETF swap
+  const tlh = taxT36.scanTaxLossHarvestOpportunities(taxDb, { nowDate: nowT36 });
+  assert.strictEqual(tlh.urgentWindow, true, 'March 10 must be flagged as urgent FY-end TLH window');
+  assert.strictEqual(tlh.opportunities.length, 1);
+  assert.strictEqual(tlh.opportunities[0].swapPartner, 'GOLDIETF', 'GOLDBEES TLH must suggest correlated GOLDIETF swap');
+  assert.ok(tlh.opportunities[0].netTaxBenefitRs > 150, `Net tax savings must exceed fees (got ₹${tlh.opportunities[0].netTaxBenefitRs})`);
+
+  // 36c. Capital Velocity Roadmap keeps ₹3L+ collateral pledging locked at ₹15K & unlocks at ₹3.5L
+  assert.strictEqual(taxT36.getCapitalVelocityRoadmap(15000).tiers[2].unlocked, false, 'Collateral pledging must stay locked at ₹15K');
+  assert.strictEqual(taxT36.getCapitalVelocityRoadmap(350000).tiers[2].unlocked, true, 'Collateral pledging unlocks at ₹3L+');
+
+  // 36d. SPLIT_AUTO execution mode: auto-fires proven Core ETF (ALL_WEATHER_NIFTY) without confirm, keeps stocks in simulation without confirm
+  liveExec.updateLiveConfig(taxDb, {
+    mode: 'SPLIT_AUTO',
+    allowedBuckets: ['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID', 'ALL_WEATHER_WASHOUT']
+  });
+  assert.strictEqual(liveExec.getLiveConfig(taxDb).mode, 'SPLIT_AUTO');
+  let placedCalls = [];
+  const mockSplitKite = {
+    isSessionValid: () => true,
+    loadSession: () => ({ user_id: 'DU3131', user_name: 'Tony' }),
+    getMargins: async () => ({ data: { equity: { available: { cash: 15000, live_balance: 15000 } } } }),
+    getHoldings: async () => ({ data: [] }),
+    getPositions: async () => ({ data: { net: [] } }),
+    getOrders: async () => ({ data: [] }),
+    getGTTs: async () => ({ data: [] }),
+    getTickSize: kiteT34.getTickSize,
+    roundToTick: kiteT34.roundToTick,
+    computeMarketableLimitPrice: kiteT34.computeMarketableLimitPrice,
+    placeOrder: async (p) => { placedCalls.push({ sym: p.tradingsymbol, sim: Boolean(p.simulated) }); return { data: { order_id: 'SP_' + placedCalls.length } }; },
+    placeGTT: async () => ({ data: { trigger_id: 901 } })
+  };
+  const exEtf = await liveExec.executeLiveOrder(taxDb, {
+    symbol: 'NIFTYBEES', side: 'BUY', bucket: 'ALL_WEATHER_NIFTY', qty: 10, ltp: 295, stopLoss: 270, target: 340
+  }, { kiteClient: mockSplitKite, explicitUserConfirm: false, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(exEtf.ok, true);
+  assert.strictEqual(exEtf.live, true, 'SPLIT_AUTO must auto-fire proven Core ETF without explicitUserConfirm');
+
+  const exStock = await liveExec.executeLiveOrder(taxDb, {
+    symbol: 'INFY', side: 'BUY', bucket: 'ALL_WEATHER_WASHOUT', qty: 2, ltp: 1500, stopLoss: 1410, target: 1620
+  }, { kiteClient: mockSplitKite, explicitUserConfirm: false, bypassMarketHoursForTest: true, envLiveEnabled: true });
+  assert.strictEqual(exStock.ok, true);
+  assert.strictEqual(exStock.live, false, 'SPLIT_AUTO must NOT auto-fire single stocks without explicitUserConfirm (stays simulated/SEMI_AUTO)');
+
+  console.log('✓ Test 36 Passed: India FIFO Tax-Lot LTCG Buffer, March TLH Correlated ETF Swap, Capital Velocity Roadmap & SPLIT_AUTO Mode verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
