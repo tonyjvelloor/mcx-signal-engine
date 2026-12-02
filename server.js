@@ -1778,8 +1778,8 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/human-desk' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        const capital = Number(parsedUrl.query?.capital) || Number(acc.capital) || 15000;
-        const maxRiskPct = Number(parsedUrl.query?.maxRiskPct) || 1.5;
+        const capital = Number(query?.capital) || Number(acc.capital) || 15000;
+        const maxRiskPct = Number(query?.maxRiskPct) || 1.5;
         const liveQuotes = await fetchAllWeatherLiveQuotes();
         const desk = humanDesk.getDisciplinedHumanDesk(db, { capital, maxRiskPct, liveQuotes });
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1793,9 +1793,9 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/human-desk/calculate' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        const sym = String(parsedUrl.query?.symbol || 'NIFTYBEES').toUpperCase().trim();
-        const capital = Number(parsedUrl.query?.capital) || Number(acc.capital) || 15000;
-        const maxRiskPct = Number(parsedUrl.query?.maxRiskPct) || 1.5;
+        const sym = String(query?.symbol || 'NIFTYBEES').toUpperCase().trim();
+        const capital = Number(query?.capital) || Number(acc.capital) || 15000;
+        const maxRiskPct = Number(query?.maxRiskPct) || 1.5;
         const liveQuotes = await fetchAllWeatherLiveQuotes([sym]);
         const plan = humanDesk.calculateHumanTradePlan(db, { symbol: sym, capital, maxRiskPct, liveQuotes });
         res.writeHead(200, { 'Content-Type': 'application/json' });
