@@ -318,6 +318,50 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ TRAINED WALK-FORWARD ML BRAIN LAB (ZERO-LEAKAGE OOS AUC & TAIL-RISK SHIELD) ══ -->
+  <div id="ml-brain-panel" style="display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(168,85,247,0.4)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">🧠 Trained Walk-Forward ML Brain (Purged Ridge-Logit · 327K Bars)</div>
+          <div id="ml-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Loading live 20d tail-risk stress odds &amp; blind out-of-sample ROC-AUC...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span id="ml-status-badge" class="badge b-t1">LOADING</span>
+          <button id="btn-ml-train" onclick="triggerMlBrainRetrain()" class="btn-sm" style="margin-left:0;color:var(--pur);border-color:rgba(168,85,247,0.5)">↻ Retrain ML Brain</button>
+        </div>
+      </div>
+
+      <div id="ml-live-kpis" style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;font-family:var(--fm);font-size:10px;margin-bottom:8px"></div>
+
+      <div style="overflow-x:auto">
+        <table class="log-tbl" style="font-size:9.6px">
+          <thead>
+            <tr><th>Trained ML Head</th><th>Train / OOS Samples</th><th>Blind OOS AUC</th><th>OOS Acc</th><th>Generalizes?</th></tr>
+          </thead>
+          <tbody id="ml-models-body">
+            <tr><td colspan="5" style="color:var(--txd);text-align:center;padding:10px">Loading walk-forward ML validation metrics...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-color:rgba(6,182,212,0.3)">
+      <div>
+        <div class="scard-title" style="margin-bottom:5px">🎯 Blind Unseen 2024–2026 OOS Portfolio Proof (ML Tail Shield v4 vs Rules)</div>
+        <div id="ml-oos-proof-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.55">
+          Loading 718-day blind out-of-sample comparison...
+        </div>
+      </div>
+      <div>
+        <div class="scard-title" style="margin-bottom:5px">🧬 Top Learned Feature Weights (What Actually Drives Stress &amp; Alpha)</div>
+        <div id="ml-features-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:9.4px;color:var(--txd);line-height:1.5">
+          Loading standardized Ridge-Logit weights...
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ FUNDAMENTAL VALUATION, FII/DII FLOWS & GLOBAL MACRO DESK ══ -->
   <div id="fundamentals-panel" style="display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-bottom:1.5rem">
     <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(34,197,94,0.35)">
@@ -1938,7 +1982,102 @@ async function refreshFundamentalsNow() {
   if (btn) { btn.disabled = false; btn.textContent = '↻ Refresh Fundamentals'; }
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); }, 8000);
+async function loadMlBrainLab() {
+  try {
+    const r = await fetch('/api/brain/ml');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.ok) return;
+
+    const badge = document.getElementById('ml-status-badge');
+    const lr = d.liveRegime || {};
+    if (badge) {
+      badge.textContent = d.trained ? `TRAINED (${d.version || 'V2'})` : 'UNTRAINED';
+      badge.className = d.trained ? 'badge b-t1' : 'badge b-open';
+    }
+    const sub = document.getElementById('ml-sub');
+    if (sub) {
+      sub.textContent = d.trained
+        ? `${lr.mlRegimeDirective || ''} · Trained ${d.trainedAt ? new Date(d.trainedAt).toLocaleString('en-IN') : ''} (${d.runtimeMs || 0}ms)`
+        : 'Click "Retrain ML Brain" to fit purged walk-forward models on 327K local bars.';
+    }
+
+    const kpi = document.getElementById('ml-live-kpis');
+    if (kpi) {
+      const nCol = lr.niftyRiskState === 'HIGH_STRESS_TRIM' ? 'var(--red)' : (lr.niftyRiskState === 'MODERATE' ? 'var(--amb)' : 'var(--grn)');
+      const gCol = lr.goldRiskState === 'HIGH_STRESS_TRIM' ? 'var(--red)' : (lr.goldRiskState === 'MODERATE' ? 'var(--amb)' : 'var(--grn)');
+      kpi.innerHTML = `
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">NIFTYBEES 20d Stress</div>
+          <div style="font-size:12px;font-weight:700;color:${nCol}">${lr.niftyTailRiskProbPct ?? '—'}% <span style="font-size:8.5px">(${lr.niftyRiskState || '—'})</span></div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">GOLDBEES 20d Stress</div>
+          <div style="font-size:12px;font-weight:700;color:${gCol}">${lr.goldTailRiskProbPct ?? '—'}% <span style="font-size:8.5px">(${lr.goldRiskState || '—'})</span></div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Intraday 5m ML Gate</div>
+          <div style="font-size:11px;font-weight:700;color:${d.intradayCalibration?.oosEdgeProven ? 'var(--grn)' : 'var(--red)'}">${d.intradayCalibration?.oosEdgeProven ? 'EDGE PROVEN' : 'BLOCKED (PF 0.35x)'}</div>
+        </div>
+      `;
+    }
+
+    const tbody = document.getElementById('ml-models-body');
+    if (tbody) {
+      const rows = [
+        { name: 'GOLDBEES 20d Tail-Risk Shield', m: d.goldRiskMetrics },
+        { name: 'NIFTYBEES 20d Tail-Risk Shield', m: d.niftyRiskMetrics },
+        { name: 'Intraday 5m Win Classifier', m: d.intradayMetrics }
+      ].filter(x => x.m);
+      tbody.innerHTML = rows.map(x => `
+        <tr>
+          <td><strong style="color:var(--tx)">${x.name}</strong></td>
+          <td>${x.m.trainSamples || 0} / ${x.m.walkForwardOosSamples || x.m.oosSamples || 0}</td>
+          <td style="color:${(x.m.oosAuc || 0) >= 0.58 ? 'var(--grn)' : 'var(--red)'};font-weight:700">${x.m.oosAuc ?? '—'}</td>
+          <td>${x.m.oosAccuracy50Pct ?? '—'}%</td>
+          <td><span class="badge ${x.m.generalizesOutOfSample ? 'b-t1' : 'b-sl'}">${x.m.generalizesOutOfSample ? 'PASS (LIVE)' : 'FAIL (BLOCKED)'}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    const oosBox = document.getElementById('ml-oos-proof-box');
+    const bp = d.blindOosPortfolioProof;
+    if (oosBox && bp) {
+      oosBox.innerHTML = `
+        <div>• <strong>Window (${bp.oosDateRange}, ${bp.tradingDays} unseen days):</strong></div>
+        <div>• <strong>Rules v2 (60/40):</strong> +${bp.rulesBaselineV2?.returnPct}% · DD ${bp.rulesBaselineV2?.maxDdPct}% · Ret/DD <strong>${bp.rulesBaselineV2?.retToDd}x</strong></div>
+        <div>• <strong>Valuation v3:</strong> +${bp.valuationTiltedV3?.returnPct}% · DD ${bp.valuationTiltedV3?.maxDdPct}% · Ret/DD <strong>${bp.valuationTiltedV3?.retToDd}x</strong></div>
+        <div>• <strong style="color:var(--grn)">🏆 ML Tail Shield v4:</strong> +${bp.mlTailShieldV4?.returnPct}% · DD <strong style="color:var(--gold)">${bp.mlTailShieldV4?.maxDdPct}%</strong> · Ret/DD <strong style="color:var(--grn)">${bp.mlTailShieldV4?.retToDd}x</strong></div>
+      `;
+    }
+
+    const fBox = document.getElementById('ml-features-box');
+    if (fBox) {
+      const fmt = (arr) => (arr || []).slice(0, 4).map(f => `${f.feature} (${f.weight >= 0 ? '+' : ''}${f.weight})`).join(' · ');
+      fBox.innerHTML = `
+        <div>• <strong>GOLD Risk (AUC ${d.goldRiskMetrics?.oosAuc || '—'}):</strong> ${fmt(d.goldTopFeatures)}</div>
+        <div>• <strong>NIFTY Risk (AUC ${d.niftyRiskMetrics?.oosAuc || '—'}):</strong> ${fmt(d.niftyTopFeatures)}</div>
+        <div>• <strong>Intraday Verdict:</strong> ${d.intradayCalibration?.verdict || '—'}</div>
+      `;
+    }
+  } catch (_) {}
+}
+
+async function triggerMlBrainRetrain() {
+  const btn = document.getElementById('btn-ml-train');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Retraining (~5s)...'; }
+  try {
+    await fetch('/api/brain/train', { method: 'POST' });
+    setTimeout(async () => {
+      await loadMlBrainLab();
+      if (btn) { btn.disabled = false; btn.textContent = '↻ Retrain ML Brain'; }
+    }, 6000);
+  } catch (_) {
+    if (btn) { btn.disabled = false; btn.textContent = '↻ Retrain ML Brain'; }
+  }
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
@@ -1947,6 +2086,7 @@ loadModelProofLab();
 loadLiveTradingDesk();
 loadZerodhaRealAccount();
 loadFundamentalsDesk();
+loadMlBrainLab();
 </script>
 </body>
 </html>

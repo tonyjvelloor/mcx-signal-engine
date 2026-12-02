@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const kite = require('../kite');
 const allWeatherEngine = require('./all_weather_engine');
 const fundamentalsEngine = require('./fundamentals_engine');
+const mlBrain = require('./ml_brain');
 const { getKolkataTime, isNseTradingDay } = require('./nse_holidays');
 
 // Empirically proven 6.2-year ETF core ONLY (p=0.0002, 9.49% Max DD, Calmar 1.56).
@@ -386,15 +387,24 @@ function planLiveAllWeatherOrders(db, {
     });
   }
 
-  // ── B. PLAN PROVEN CORE ENTRIES (Valuation-Tilted All-Weather v3: 9.49% DD, Calmar 1.56 across 6.2Y!) ──
-  // Uses official NSE Nifty 50 P/E & P/B Regime (DEEP_VALUE 70/30 · FAIR_VALUE 60/40 · STRETCHED 45/45/10 · EUPHORIA 35/45/20)
+  // ── B. PLAN PROVEN CORE ENTRIES (Valuation-Tilted v3 + Trained ML Tail-Risk Shield v4: 8.47% OOS DD, 4.20x Ret/DD!) ──
+  // Uses official NSE Nifty 50 P/E Regime + Purged Walk-Forward ML 20d Tail-Risk Stress (NIFTY AUC 0.60 · GOLD AUC 0.774)
   let valAlloc = { regime: 'FAIR_VALUE', niftyWeightPct: 60, goldWeightPct: 40, cashBufferPct: 0, rationale: '60/40 baseline' };
   try {
     const fRep = fundamentalsEngine.getFundamentalsReport(db);
     if (fRep?.valuationAllocation) valAlloc = fRep.valuationAllocation;
   } catch (_) {}
-  const niftyTargetW = Math.max(0.30, Math.min(0.75, (valAlloc.niftyWeightPct || 60) / 100));
-  const goldTargetW = Math.max(0.25, Math.min(0.50, (valAlloc.goldWeightPct || 40) / 100));
+  let mlLive = null;
+  try {
+    mlLive = mlBrain.predictLiveDailyRegimes(db);
+  } catch (_) {}
+
+  const nStressTrim = mlLive?.niftyRiskState === 'HIGH_STRESS_TRIM' ? 0.55 : 1.0;
+  const gStressTrim = mlLive?.goldRiskState === 'HIGH_STRESS_TRIM' ? 0.55 : 1.0;
+  const niftyTargetW = +(Math.max(0.20, Math.min(0.75, ((valAlloc.niftyWeightPct || 60) / 100) * nStressTrim))).toFixed(2);
+  const goldTargetW = +(Math.max(0.15, Math.min(0.50, ((valAlloc.goldWeightPct || 40) / 100) * gStressTrim))).toFixed(2);
+  const mlNiftyTag = mlLive?.niftyTailRiskProbPct != null ? ` · ML Stress ${mlLive.niftyTailRiskProbPct}%` : '';
+  const mlGoldTag = mlLive?.goldTailRiskProbPct != null ? ` · ML Stress ${mlLive.goldTailRiskProbPct}%` : '';
 
   const corePool = Math.max(0, remainingCash - cfg.satelliteReserveRs);
   const wantNifty = Boolean(state.niftyCoreTrend?.bullish) && allowedSet.has('ALL_WEATHER_NIFTY') && heldNifty === 0 && !openOrdersBySym['NIFTYBEES'];
@@ -416,7 +426,7 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_NIFTY', qty, ltp, limitPrice: lim,
         stopLoss: sl, target: tgt, notionalRs,
         willAttachGtt: cfg.autoAttachGtt,
-        reason: `All-Weather v3 (${valAlloc.regime} ${Math.round(niftyTargetW * 100)}% wt): NIFTYBEES +${state.niftyCoreTrend.distPct}% > 100-DMA (₹${state.niftyCoreTrend.sma100})`
+        reason: `All-Weather v4 (${valAlloc.regime} ${Math.round(niftyTargetW * 100)}% wt${mlNiftyTag}): NIFTYBEES +${state.niftyCoreTrend.distPct}% > 100-DMA (₹${state.niftyCoreTrend.sma100})`
       });
     }
   }
@@ -437,7 +447,7 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_GOLD', qty, ltp, limitPrice: lim,
         stopLoss: sl, target: tgt, notionalRs,
         willAttachGtt: cfg.autoAttachGtt,
-        reason: `All-Weather v3 Safe-Haven (${valAlloc.regime} ${Math.round(goldTargetW * 100)}% wt): GOLDBEES +${state.goldSafeHaven.distPct}% > 50-DMA (₹${state.goldSafeHaven.sma50})`
+        reason: `All-Weather v4 Safe-Haven (${valAlloc.regime} ${Math.round(goldTargetW * 100)}% wt${mlGoldTag}): GOLDBEES +${state.goldSafeHaven.distPct}% > 50-DMA (₹${state.goldSafeHaven.sma50})`
       });
     }
   }

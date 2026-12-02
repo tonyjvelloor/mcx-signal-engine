@@ -407,4 +407,4 @@ if (require.main === module) {
   for (const w of res.bySessionWindow) console.log(`  ${w.sessionWindow.padEnd(18)} ALL: n=${w.all.signals} WR=${w.all.winRate}% Net=₹${w.all.netPnlRs}  ||  QUAL: n=${w.qualifying.signals} WR=${w.qualifying.winRate}% PF=${w.qualifying.profitFactor}x Net=₹${w.qualifying.netPnlRs}`);
 }
 
-module.exports = { runHistoricalSignalReplay };
+module.exports = { runHistoricalSignalReplay, loadClean5mBars, gradeForwardBars };

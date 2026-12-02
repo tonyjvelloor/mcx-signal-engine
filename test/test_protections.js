@@ -1421,5 +1421,39 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   // Verify proven-only live default buckets exclude empirically failing ALL_WEATHER_WASHOUT (0.87x 6.2Y PF)
   assert.strictEqual(liveExec.DEFAULT_ALLOWED_BUCKETS.includes('ALL_WEATHER_WASHOUT'), false, 'Default real-money buckets must exclude unproven ALL_WEATHER_WASHOUT');
 
-  console.log('✓ Test 32 Passed: Fundamentals Engine (Official NSE Valuations, FII/DII, Global Macro, Q-Score & Valuation-Tilted All-Weather v3) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 32 Passed: Fundamentals Engine (Official NSE Valuations, FII/DII, Global Macro, Q-Score & Valuation-Tilted All-Weather v3) verified.');
+
+  // =========================================================================
+  // Test 33: Trained Walk-Forward ML Brain (Zero-Leakage Ridge-Logit, ROC-AUC, Calibration & Live Inference)
+  // =========================================================================
+  const mlBrainMod = require('../shared/ml_brain');
+  // Synthetic linearly separable dataset -> verify Ridge-Logit learns positive/negative weights & >0.90 OOS AUC
+  const synXTrain = [], synYTrain = [], synXTest = [], synYTest = [];
+  for (let i = 0; i < 200; i++) {
+    const f1 = ((i % 20) - 10) / 3;
+    const f2 = (((i * 7) % 17) - 8) / 3;
+    const y = (f1 * 1.4 - f2 * 0.9) > 0.2 ? 1 : 0;
+    if (i < 140) { synXTrain.push([f1, f2]); synYTrain.push(y); }
+    else { synXTest.push([f1, f2]); synYTest.push(y); }
+  }
+  const synFit = mlBrainMod.trainRidgeLogistic({
+    featureNames: ['volSpike', 'breadthStrength'],
+    XTrain: synXTrain, yTrain: synYTrain,
+    XTest: synXTest, yTest: synYTest,
+    l2Lambda: 0.05, epochs: 300, balanced: true
+  });
+  assert.strictEqual(synFit.ok, true);
+  assert.ok(synFit.metrics.oosAuc >= 0.90, `Synthetic separable OOS AUC must be >=0.90 (got ${synFit.metrics.oosAuc})`);
+  assert.ok(synFit.weights[0] > 0 && synFit.weights[1] < 0, 'Weights must match exact ground-truth feature signs');
+  const predHigh = mlBrainMod.predictWithModel(synFit, { volSpike: 3.0, breadthStrength: -2.0 });
+  const predLow = mlBrainMod.predictWithModel(synFit, { volSpike: -3.0, breadthStrength: 2.0 });
+  assert.ok(predHigh.prob > 0.75 && predLow.prob < 0.25, `Predicted probabilities must calibrate cleanly (${predHigh.prob} vs ${predLow.prob})`);
+
+  // Verify persisted production ML Brain artifact exists & generalized OOS on GOLD & NIFTY tail-risk shields
+  const prodMl = mlBrainMod.loadTrainedBrainModel(true);
+  assert.ok(prodMl && prodMl.ok, 'Production trained_brain_model.json must be present and valid');
+  assert.ok(prodMl.goldRiskModel?.metrics?.oosAuc >= 0.65, `GOLDBEES OOS AUC must generalize cleanly (got ${prodMl.goldRiskModel?.metrics?.oosAuc})`);
+  assert.ok(prodMl.niftyRiskModel?.metrics?.oosAuc >= 0.58, `NIFTYBEES OOS AUC must generalize cleanly (got ${prodMl.niftyRiskModel?.metrics?.oosAuc})`);
+
+  console.log('✓ Test 33 Passed: Trained Walk-Forward ML Brain (Ridge-Logit, ROC-AUC, OOS Generalization & Live Inference) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

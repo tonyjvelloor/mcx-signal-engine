@@ -1,0 +1,495 @@
+{
+  "ok": true,
+  "version": "ML_BRAIN_V2_PURGED_WF",
+  "trainedAt": "2026-12-02T04:44:59.230Z",
+  "runtimeMs": 4346,
+  "methodology": "Purged Expanding Walk-Forward L2-Regularized Logistic Regression (Head 1: 5m Intraday Win-Prob on 65/35 split; Head 2: Quarterly-Refit 20d Tail-Risk Stress Shield with 20d purge gap)",
+  "intradayModel": {
+    "ok": true,
+    "featureNames": [
+      "rawConfidence",
+      "netRR",
+      "rsiAligned",
+      "adxNorm",
+      "emaSpreadAtr",
+      "vwapDistAtr",
+      "volLogRatio",
+      "atrPct",
+      "bodyToAtr",
+      "mom5Aligned",
+      "isLong",
+      "isCommodity",
+      "isOpeningHour",
+      "isMidday",
+      "isPowerHour"
+    ],
+    "scaler": {
+      "means": [
+        0.74045,
+        1.36192,
+        0.1991,
+        0.44,
+        0.52676,
+        1.06921,
+        -0.37074,
+        0.18484,
+        0.44449,
+        0.0796,
+        0.48325,
+        0,
+        0.21758,
+        0.45978,
+        0.12482
+      ],
+      "stds": [
+        0.05998,
+        0.05456,
+        0.25312,
+        0.01692,
+        0.49848,
+        1.1486,
+        0.73631,
+        0.09492,
+        0.41116,
+        0.24162,
+        0.50001,
+        0.01692,
+        0.41295,
+        0.49867,
+        0.33095
+      ]
+    },
+    "weights": [
+      -0.00262,
+      -0.00437,
+      0.00605,
+      0,
+      0.00614,
+      0.01041,
+      -0.00348,
+      -0.00537,
+      0.00208,
+      0.00795,
+      -0.0005,
+      0,
+      0.00104,
+      0.00417,
+      0.00171
+    ],
+    "bias": -0.90429,
+    "metrics": {
+      "trainSamples": 3493,
+      "trainPosRatePct": 28.8,
+      "trainAuc": 0.5253,
+      "trainBrier": 0.205,
+      "oosSamples": 1881,
+      "oosPosRatePct": 29.8,
+      "oosAuc": 0.499,
+      "oosBrier": 0.2091,
+      "oosAccuracy50Pct": 70.2,
+      "generalizesOutOfSample": false
+    },
+    "featureImportances": [
+      {
+        "feature": "vwapDistAtr",
+        "weight": 0.0104,
+        "absWeight": 0.0104,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "mom5Aligned",
+        "weight": 0.008,
+        "absWeight": 0.008,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "emaSpreadAtr",
+        "weight": 0.0061,
+        "absWeight": 0.0061,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "rsiAligned",
+        "weight": 0.006,
+        "absWeight": 0.006,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "atrPct",
+        "weight": -0.0054,
+        "absWeight": 0.0054,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "netRR",
+        "weight": -0.0044,
+        "absWeight": 0.0044,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "isMidday",
+        "weight": 0.0042,
+        "absWeight": 0.0042,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "volLogRatio",
+        "weight": -0.0035,
+        "absWeight": 0.0035,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "rawConfidence",
+        "weight": -0.0026,
+        "absWeight": 0.0026,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "bodyToAtr",
+        "weight": 0.0021,
+        "absWeight": 0.0021,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "isPowerHour",
+        "weight": 0.0017,
+        "absWeight": 0.0017,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "isOpeningHour",
+        "weight": 0.001,
+        "absWeight": 0.001,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "isLong",
+        "weight": -0.0005,
+        "absWeight": 0.0005,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "adxNorm",
+        "weight": 0,
+        "absWeight": 0,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "isCommodity",
+        "weight": 0,
+        "absWeight": 0,
+        "direction": "POSITIVE"
+      }
+    ]
+  },
+  "intradayCalibration": {
+    "selectedL2Lambda": 1.5,
+    "trainDateRange": "2026-08-07 → 2026-11-23",
+    "oosDateRange": "2026-11-23 → 2026-12-02",
+    "optimalThreshold": 0.25,
+    "oosAllBaseline": {
+      "signals": 1881,
+      "wins": 560,
+      "winRatePct": 30,
+      "profitFactor": 0.35,
+      "netPnlRs": -7282.19,
+      "expectancyRs": -3.87
+    },
+    "oosRuleBaseline": {
+      "signals": 0,
+      "wins": 0,
+      "winRatePct": 0,
+      "profitFactor": 0,
+      "netPnlRs": 0,
+      "expectancyRs": 0
+    },
+    "oosMlTopSlice": {
+      "signals": 1881,
+      "wins": 560,
+      "winRatePct": 30,
+      "profitFactor": 0.35,
+      "netPnlRs": -7282.19,
+      "expectancyRs": -3.87
+    },
+    "thresholdSweep": [
+      {
+        "thresholdPct": 25,
+        "signals": 1881,
+        "wins": 560,
+        "winRatePct": 30,
+        "profitFactor": 0.35,
+        "netPnlRs": -7282.19,
+        "expectancyRs": -3.87
+      },
+      {
+        "thresholdPct": 30,
+        "signals": 5,
+        "wins": 2,
+        "winRatePct": 40,
+        "profitFactor": 0.23,
+        "netPnlRs": -11.27,
+        "expectancyRs": -2.25
+      },
+      {
+        "thresholdPct": 35,
+        "signals": 0,
+        "wins": 0,
+        "winRatePct": 0,
+        "profitFactor": 0,
+        "netPnlRs": 0,
+        "expectancyRs": 0
+      },
+      {
+        "thresholdPct": 40,
+        "signals": 0,
+        "wins": 0,
+        "winRatePct": 0,
+        "profitFactor": 0,
+        "netPnlRs": 0,
+        "expectancyRs": 0
+      },
+      {
+        "thresholdPct": 45,
+        "signals": 0,
+        "wins": 0,
+        "winRatePct": 0,
+        "profitFactor": 0,
+        "netPnlRs": 0,
+        "expectancyRs": 0
+      },
+      {
+        "thresholdPct": 50,
+        "signals": 0,
+        "wins": 0,
+        "winRatePct": 0,
+        "profitFactor": 0,
+        "netPnlRs": 0,
+        "expectancyRs": 0
+      },
+      {
+        "thresholdPct": 55,
+        "signals": 0,
+        "wins": 0,
+        "winRatePct": 0,
+        "profitFactor": 0,
+        "netPnlRs": 0,
+        "expectancyRs": 0
+      }
+    ],
+    "oosEdgeProven": false,
+    "verdict": "KEEP_INTRADAY_BLOCKED_LIVE (Best OOS PF 0.35x < 1.25x — ML confirms intraday fee drag dominates on ₹15K)"
+  },
+  "niftyRiskModel": {
+    "ok": true,
+    "featureNames": [
+      "realizedVol20d",
+      "volExpansionRatio",
+      "distSma100Pct",
+      "distSma200Pct",
+      "drawdownFrom60dHighPct",
+      "marketBreadthPct"
+    ],
+    "scaler": {
+      "means": [
+        11.84643,
+        0.96114,
+        2.77892,
+        6.00739,
+        -2.98919,
+        0.5836
+      ],
+      "stds": [
+        4.4791,
+        0.21505,
+        5.08396,
+        7.81543,
+        3.08594,
+        0.22881
+      ]
+    },
+    "weights": [
+      0.35214,
+      0.16197,
+      -0.02118,
+      0.06178,
+      -0.18093,
+      -0.04154
+    ],
+    "bias": -0.86725,
+    "metrics": {
+      "trainSamples": 1504,
+      "trainPosRatePct": 31.3,
+      "trainAuc": 0.7379,
+      "trainBrier": 0.1863,
+      "oosSamples": 0,
+      "oosPosRatePct": null,
+      "oosAuc": 0.5994,
+      "oosBrier": 0.2078,
+      "oosAccuracy50Pct": 69.8,
+      "generalizesOutOfSample": true,
+      "walkForwardOosSamples": 698,
+      "walkForwardOosPosRatePct": 28.9
+    },
+    "featureImportances": [
+      {
+        "feature": "realizedVol20d",
+        "weight": 0.3521,
+        "absWeight": 0.3521,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "drawdownFrom60dHighPct",
+        "weight": -0.1809,
+        "absWeight": 0.1809,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "volExpansionRatio",
+        "weight": 0.162,
+        "absWeight": 0.162,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "distSma200Pct",
+        "weight": 0.0618,
+        "absWeight": 0.0618,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "marketBreadthPct",
+        "weight": -0.0415,
+        "absWeight": 0.0415,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "distSma100Pct",
+        "weight": -0.0212,
+        "absWeight": 0.0212,
+        "direction": "NEGATIVE"
+      }
+    ],
+    "alertThresholdP85": 0.442,
+    "cautionThresholdP70": 0.3507
+  },
+  "goldRiskModel": {
+    "ok": true,
+    "featureNames": [
+      "realizedVol20d",
+      "volExpansionRatio",
+      "distSma100Pct",
+      "distSma200Pct",
+      "drawdownFrom60dHighPct",
+      "marketBreadthPct"
+    ],
+    "scaler": {
+      "means": [
+        14.21939,
+        0.94969,
+        3.41951,
+        7.34906,
+        -3.82586,
+        0.5836
+      ],
+      "stds": [
+        9.61894,
+        0.24476,
+        5.81795,
+        9.10272,
+        3.71077,
+        0.22881
+      ]
+    },
+    "weights": [
+      0.22277,
+      -0.09608,
+      0.21414,
+      0.26174,
+      -0.25844,
+      -0.07741
+    ],
+    "bias": -0.95021,
+    "metrics": {
+      "trainSamples": 1504,
+      "trainPosRatePct": 29.7,
+      "trainAuc": 0.7631,
+      "trainBrier": 0.17,
+      "oosSamples": 0,
+      "oosPosRatePct": null,
+      "oosAuc": 0.7743,
+      "oosBrier": 0.2462,
+      "oosAccuracy50Pct": 60.3,
+      "generalizesOutOfSample": true,
+      "walkForwardOosSamples": 698,
+      "walkForwardOosPosRatePct": 44.7
+    },
+    "featureImportances": [
+      {
+        "feature": "distSma200Pct",
+        "weight": 0.2617,
+        "absWeight": 0.2617,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "drawdownFrom60dHighPct",
+        "weight": -0.2584,
+        "absWeight": 0.2584,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "realizedVol20d",
+        "weight": 0.2228,
+        "absWeight": 0.2228,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "distSma100Pct",
+        "weight": 0.2141,
+        "absWeight": 0.2141,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "volExpansionRatio",
+        "weight": -0.0961,
+        "absWeight": 0.0961,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "marketBreadthPct",
+        "weight": -0.0774,
+        "absWeight": 0.0774,
+        "direction": "NEGATIVE"
+      }
+    ],
+    "alertThresholdP85": 0.3696,
+    "cautionThresholdP70": 0.2994
+  },
+  "dailyTrainingSplit": {
+    "fullRange": "2020-09-29 → 2026-10-30",
+    "walkForwardOosRange": "2024-01-01 → 2026-10-30"
+  },
+  "blindOosPortfolioProof": {
+    "oosDateRange": "2024-01-01 → 2026-12-01",
+    "tradingDays": 718,
+    "rulesBaselineV2": {
+      "finalEquity": 22870,
+      "returnPct": 52.47,
+      "maxDdPct": 13.57,
+      "retToDd": 3.87,
+      "trades": 22
+    },
+    "valuationTiltedV3": {
+      "finalEquity": 21663,
+      "returnPct": 44.42,
+      "maxDdPct": 12.75,
+      "retToDd": 3.48,
+      "trades": 23
+    },
+    "mlTailShieldV4": {
+      "finalEquity": 20337,
+      "returnPct": 35.58,
+      "maxDdPct": 8.47,
+      "retToDd": 4.2,
+      "trades": 34
+    }
+  }
+}

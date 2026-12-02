@@ -39,6 +39,7 @@ const modelProofSuite = require('./scripts/model_proof_suite');
 const liveExecutor = require('./shared/live_executor');
 const zerodhaSync = require('./shared/zerodha_sync');
 const fundamentalsEngine = require('./shared/fundamentals_engine');
+const mlBrain = require('./shared/ml_brain');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1232,7 +1233,7 @@ const handleHttpRequest = async (req, res) => {
       }
     }
 
-    // 1d2c. Self-Auditing Trading Brain v2 CIO Endpoint (Live Intraday Regime + Strategy Bandit + Equity Governor + Temporal Edge)
+    // 1d2c. Self-Auditing Trading Brain v2 CIO Endpoint (Live Intraday Regime + Strategy Bandit + Equity Governor + Temporal Edge + ML Live Risk)
     if (pathname === '/api/brain' && req.method === 'GET') {
       try {
         const cachedSwingBt = swingBacktest.loadCachedSwingBacktest();
@@ -1245,9 +1246,57 @@ const handleHttpRequest = async (req, res) => {
           allWeatherBacktest: cachedAwBt,
           baseCapital: getAccountProfile().capital || 15000
         });
+        brainState.mlLiveRegime = mlBrain.predictLiveDailyRegimes(db);
         autoPilotState.brainState = brainState;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: true, ...brainState }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    // 1d2c-ml. Trained Walk-Forward ML Brain Model & Background Retrain APIs
+    if (pathname === '/api/brain/ml' && req.method === 'GET') {
+      try {
+        const model = mlBrain.loadTrainedBrainModel();
+        const liveRegime = mlBrain.predictLiveDailyRegimes(db);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true,
+          trained: Boolean(model?.ok),
+          version: model?.version || null,
+          trainedAt: model?.trainedAt || null,
+          runtimeMs: model?.runtimeMs || null,
+          methodology: model?.methodology || null,
+          liveRegime,
+          intradayMetrics: model?.intradayModel?.metrics || null,
+          intradayTopFeatures: (model?.intradayModel?.featureImportances || []).slice(0, 6),
+          intradayCalibration: model?.intradayCalibration || null,
+          niftyRiskMetrics: model?.niftyRiskModel?.metrics || null,
+          niftyAlertP85: model?.niftyRiskModel?.alertThresholdP85 || null,
+          niftyTopFeatures: (model?.niftyRiskModel?.featureImportances || []).slice(0, 6),
+          goldRiskMetrics: model?.goldRiskModel?.metrics || null,
+          goldAlertP85: model?.goldRiskModel?.alertThresholdP85 || null,
+          goldTopFeatures: (model?.goldRiskModel?.featureImportances || []).slice(0, 6),
+          dailyTrainingSplit: model?.dailyTrainingSplit || null,
+          blindOosPortfolioProof: model?.blindOosPortfolioProof || null
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/brain/train' && req.method === 'POST') {
+      try {
+        spawnBackgroundScript('scripts/train_trading_brain.js', 'ML-BRAIN-RETRAIN');
+        res.writeHead(202, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true,
+          status: 'TRAINING_STARTED_IN_BACKGROUND',
+          message: 'Walk-forward ML Brain retraining started (~5s). Predictions will refresh automatically.'
+        }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -3636,9 +3685,10 @@ setInterval(() => {
               dateIst: kt.dateStr
             });
             const bk = createSafeSqliteBackup(db, kt.dateStr);
-            // Offload heavy replay & 10K Monte Carlo proof refreshes to background child processes
+            // Offload heavy replay, 10K Monte Carlo proof & walk-forward ML Brain retrain to background child processes
             spawnBackgroundScript('scripts/replay_historical_signals.js', 'EOD-SIGNAL-REPLAY');
             spawnBackgroundScript('scripts/model_proof_suite.js', 'EOD-MODEL-PROOF');
+            spawnBackgroundScript('scripts/train_trading_brain.js', 'EOD-ML-BRAIN-TRAIN');
             console.log(`🧠 [EOD BRAIN ${kt.dateStr} · ${pm.source}] Regime: ${pm.regime} | ExecScore: ${pm.executionScore}/100 | Day P&L: ₹${pm.netPnlDay} | Champions: ${bt.provenChampionsCount} | Backup: ${bk.ok ? bk.file : 'skipped'}`);
           } catch (e) {
             console.error('Scheduler EOD Brain pipeline error:', e.message);
