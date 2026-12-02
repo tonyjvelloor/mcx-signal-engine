@@ -452,8 +452,49 @@ const ZERODHA_PLEDGE_HAIRCUTS = {
 };
 
 /**
+ * Verifies the strict 55% Cash/Cash-Equivalent safety buffer (5% above SEBI's 50% statutory floor)
+ * before staging any Tier 3 overnight F&O/credit spread — preventing Zerodha's 0.035%/day + 18% GST
+ * (15.07% p.a.) delayed payment interest penalty on overnight cash-collateral shortfalls.
+ */
+function checkTier3SpreadMarginBuffer({
+  freeCashRs = 0,
+  liquidBeesCollateralRs = 0,
+  nonCashCollateralRs = 0,
+  requiredMarginRs = 0,
+  minCashRatio = 0.55
+} = {}) {
+  const cashSideRs = +(Number(freeCashRs || 0) + Number(liquidBeesCollateralRs || 0)).toFixed(2);
+  const totalMarginAvailRs = +(cashSideRs + Number(nonCashCollateralRs || 0)).toFixed(2);
+  const req = Math.max(0, Number(requiredMarginRs || 0));
+  const minCashNeededRs = +(req * minCashRatio).toFixed(2);
+  const actualCashRatioPct = req > 0 ? +((cashSideRs / req) * 100).toFixed(1) : 100;
+  const cashShortfallRs = Math.max(0, +(minCashNeededRs - cashSideRs).toFixed(2));
+  const totalMarginShortfallRs = Math.max(0, +(req - totalMarginAvailRs).toFixed(2));
+  // Zerodha charges 0.035%/day + 18% GST = 0.0413%/day on any shortfall below 50% regulatory floor
+  const regFloorShortfall = Math.max(0, req * 0.50 - cashSideRs);
+  const estDailyInterestPenaltyRs = +(regFloorShortfall * 0.00035 * 1.18).toFixed(2);
+  const allowed = req > 0 && cashShortfallRs === 0 && totalMarginShortfallRs === 0;
+  return {
+    allowed,
+    requiredMarginRs: req,
+    cashSideRs,
+    minCashNeededRs,
+    actualCashRatioPct,
+    minCashRatioPct: Math.round(minCashRatio * 100),
+    cashShortfallRs,
+    totalMarginShortfallRs,
+    estDailyInterestPenaltyRs,
+    reason: allowed
+      ? `PASS: Cash+LIQUIDBEES ₹${Math.round(cashSideRs).toLocaleString('en-IN')} = ${actualCashRatioPct}% of ₹${Math.round(req).toLocaleString('en-IN')} margin (≥55% zero-interest buffer).`
+      : (totalMarginShortfallRs > 0
+          ? `BLOCKED: Total margin ₹${Math.round(totalMarginAvailRs).toLocaleString('en-IN')} < required ₹${Math.round(req).toLocaleString('en-IN')}.`
+          : `BLOCKED (55% Cash Buffer): Cash+LIQUIDBEES ₹${Math.round(cashSideRs).toLocaleString('en-IN')} (${actualCashRatioPct}%) < 55% floor ₹${Math.round(minCashNeededRs).toLocaleString('en-IN')} — add ₹${Math.round(cashShortfallRs).toLocaleString('en-IN')} cash/LIQUIDBEES to prevent Zerodha 0.035%/day + 18% GST overnight interest.`)
+  };
+}
+
+/**
  * Computes live Zerodha ETF Collateral Pledging capacity (Tier 3 >= ₹3,00,000 unlock)
- * respecting official Zerodha haircuts & SEBI's mandatory 50:50 Cash-to-Collateral F&O margin rule.
+ * respecting official Zerodha haircuts, SEBI's 50:50 rule & our strict 55% cash zero-interest buffer.
  */
 function computePledgeableCollateral(holdings = [], cashAvailable = 0) {
   let grossHoldingsRs = 0;
@@ -473,25 +514,29 @@ function computePledgeableCollateral(holdings = [], cashAvailable = 0) {
   }
 
   const totalEquityRs = +(grossHoldingsRs + Number(cashAvailable || 0)).toFixed(2);
-  // SEBI 50:50 Rule: Non-cash collateral can only match free cash/cash-equivalent ETFs for overnight F&O margin!
+  // SEBI 50:50 Rule + 55% Zero-Interest Safety Buffer (5% above 50% regulatory floor to avoid 0.035%/day + 18% GST charge!)
   const cashEqCollat = breakdown.filter(b => b.isCashEquivalent).reduce((s, b) => s + b.collateralRs, 0);
   const nonCashCollat = Math.max(0, pledgeableAfterHaircutRs - cashEqCollat);
   const cashSide = Number(cashAvailable || 0) + cashEqCollat;
   const sebiUsableSpreadMarginRs = +(cashSide + Math.min(cashSide, nonCashCollat)).toFixed(2);
+  const safeSpreadMargin55PctBufferRs = +Math.min(cashSide + nonCashCollat, cashSide / 0.55).toFixed(2);
   const tier3Unlocked = totalEquityRs >= 300000;
 
   return {
     totalEquityRs,
     grossHoldingsRs: +grossHoldingsRs.toFixed(2),
     pledgeableAfterHaircutRs: +pledgeableAfterHaircutRs.toFixed(2),
+    cashEqCollateralRs: +cashEqCollat.toFixed(2),
+    nonCashCollateralRs: +nonCashCollat.toFixed(2),
     cashSideMarginRs: +cashSide.toFixed(2),
     sebiUsableSpreadMarginRs,
+    safeSpreadMargin55PctBufferRs,
     tier3Unlocked,
     minCapitalToUnlockRs: 300000,
-    estAnnualSpreadYieldRs: tier3Unlocked ? Math.round(sebiUsableSpreadMarginRs * 0.06) : 0,
+    estAnnualSpreadYieldRs: tier3Unlocked ? Math.round(safeSpreadMargin55PctBufferRs * 0.06) : 0,
     note: tier3Unlocked
-      ? `TIER 3 UNLOCKED: ₹${Math.round(sebiUsableSpreadMarginRs).toLocaleString('en-IN')} SEBI 50:50 usable spread margin (+₹${Math.round(sebiUsableSpreadMarginRs * 0.06).toLocaleString('en-IN')}/yr est. defined-risk yield).`
-      : `Locked until ₹3,00,000 equity (currently ₹${Math.round(totalEquityRs).toLocaleString('en-IN')}). Ready to compute exact haircuts automatically as you scale.`
+      ? `TIER 3 UNLOCKED: ₹${Math.round(safeSpreadMargin55PctBufferRs).toLocaleString('en-IN')} zero-interest spread margin (55% Cash+LIQUIDBEES buffer enforced; +₹${Math.round(safeSpreadMargin55PctBufferRs * 0.06).toLocaleString('en-IN')}/yr est. yield).`
+      : `Locked until ₹3,00,000 equity (currently ₹${Math.round(totalEquityRs).toLocaleString('en-IN')}). Enforces 55% Cash+LIQUIDBEES buffer to prevent Zerodha 0.035%/day + GST interest.`
   };
 }
 
@@ -753,6 +798,7 @@ module.exports = {
   reconcileLiveOrdersWithBroker,
   computeAccountIntelligence,
   computePledgeableCollateral,
+  checkTier3SpreadMarginBuffer,
   getPersistedZerodhaSummary,
   importConsoleTradebookCsv
 };

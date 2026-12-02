@@ -38,11 +38,151 @@ function computeDynamicOrderCap(netEquityRs = 15000, cfg = {}, { isCoreEtf = tru
   return Math.max(5000, Math.round(eq * 0.15));
 }
 
-function evaluateCapitalTierUnlocks(netEquityRs = 15000) {
+const MCX_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const MCX_EXPIRY_SPECS = {
+  GOLDM:     { expiryDay: 5,  cycle: 'all' },                // 5th of every month (tender starts ~T-5)
+  GOLD:      { expiryDay: 5,  cycle: [1, 3, 5, 7, 9, 11] },  // 5th of bi-monthly contract months
+  GOLDPETAL: { expiryDay: 28, cycle: 'all' },                // Last business day of month
+  CRUDEOILM: { expiryDay: 19, cycle: 'all' },                // ~19th of every month
+  CRUDEOIL:  { expiryDay: 19, cycle: 'all' },
+  NATGASM:   { expiryDay: 25, cycle: 'all' },                // ~25th of every month
+  NATGAS:    { expiryDay: 25, cycle: 'all' },
+  SILVERM:   { expiryDay: 28, cycle: [1, 3, 5, 7, 10] },     // Last business day of Feb/Apr/Jun/Aug/Nov
+  SILVERMIC: { expiryDay: 28, cycle: [1, 3, 5, 7, 10] },
+  SILVER:    { expiryDay: 5,  cycle: [2, 4, 6, 8, 11] }      // 5th of Mar/May/Jul/Sep/Dec
+};
+
+function countWeekdaysBetween(fromUtcDate, toUtcDate) {
+  const start = new Date(Date.UTC(fromUtcDate.getUTCFullYear(), fromUtcDate.getUTCMonth(), fromUtcDate.getUTCDate()));
+  const end = new Date(Date.UTC(toUtcDate.getUTCFullYear(), toUtcDate.getUTCMonth(), toUtcDate.getUTCDate()));
+  if (end <= start) return 0;
+  let count = 0;
+  const cur = new Date(start.getTime());
+  while (cur < end) {
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    const dow = cur.getUTCDay();
+    if (dow !== 0 && dow !== 6) count++;
+  }
+  return count;
+}
+
+/**
+ * Hard T-6 Trading-Day MCX Tender-Period Expiry & Rollover Guard:
+ * Prevents entering any MCX futures contract within 6 trading days of expiry (where MCX hikes
+ * tender-period margins 20–50% & imposes physical delivery penalties) and returns the exact
+ * next valid rollover contract symbol. Always allows closing an expiring open position!
+ */
+function checkMcxExpiryRolloverGuard(symbol, exchange = 'NSE', {
+  nowDate = new Date(),
+  isClosingPosition = false,
+  rollBufferTradingDays = 6
+} = {}) {
+  const ex = String(exchange || 'NSE').toUpperCase();
+  const sym = String(symbol || '').toUpperCase().trim();
+  if (ex !== 'MCX') {
+    return { blocked: false, isMcx: false, rolloverRequired: false, symbol: sym };
+  }
+  const m = sym.match(/^([A-Z]+?)(\d{2})([A-Z]{3})FUT$/);
+  if (!m) {
+    return {
+      blocked: !isClosingPosition,
+      isMcx: true,
+      code: 'MCX_CONTRACT_SYMBOL_UNPARSED',
+      rolloverRequired: true,
+      symbol: sym,
+      reason: `MCX symbol ${sym} must specify explicit futures expiry (e.g., CRUDEOILM26DECFUT) for T-${rollBufferTradingDays} tender guard.`
+    };
+  }
+  const base = m[1];
+  const yr = 2000 + Number(m[2]);
+  const moIdx = MCX_MONTHS.indexOf(m[3]);
+  const spec = MCX_EXPIRY_SPECS[base];
+  if (moIdx < 0 || !spec) {
+    return { blocked: false, isMcx: true, rolloverRequired: false, symbol: sym };
+  }
+
+  // Approximate expiry date (last weekday <= expiryDay, or last weekday of month for day=28+)
+  let expDate;
+  if (spec.expiryDay >= 28) {
+    expDate = new Date(Date.UTC(yr, moIdx + 1, 0)); // last calendar day of contract month
+  } else {
+    expDate = new Date(Date.UTC(yr, moIdx, spec.expiryDay));
+  }
+  while (expDate.getUTCDay() === 0 || expDate.getUTCDay() === 6) {
+    expDate.setUTCDate(expDate.getUTCDate() - 1);
+  }
+
+  const istNow = new Date(nowDate.getTime() + 5.5 * 3600000);
+  const todayUtc = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()));
+  const tradingDaysLeft = countWeekdaysBetween(todayUtc, expDate);
+  const inTenderWindow = tradingDaysLeft <= rollBufferTradingDays;
+
+  // Compute next valid rollover contract
+  let nextMo = moIdx + 1;
+  let nextYr = yr;
+  if (nextMo > 11) { nextMo = 0; nextYr++; }
+  if (Array.isArray(spec.cycle)) {
+    while (!spec.cycle.includes(nextMo)) {
+      nextMo++;
+      if (nextMo > 11) { nextMo = 0; nextYr++; }
+    }
+  }
+  const nextContractSymbol = `${base}${String(nextYr).slice(-2)}${MCX_MONTHS[nextMo]}FUT`;
+  const expiryDateStr = expDate.toISOString().slice(0, 10);
+
+  if (inTenderWindow && !isClosingPosition) {
+    return {
+      blocked: true,
+      isMcx: true,
+      code: 'MCX_TENDER_ROLLOVER_BLOCK',
+      rolloverRequired: true,
+      symbol: sym,
+      expiryDate: expiryDateStr,
+      tradingDaysLeft,
+      nextContractSymbol,
+      reason: `MCX T-${rollBufferTradingDays} Tender Guard: ${sym} expires ${expiryDateStr} (${tradingDaysLeft} trading day(s) left). Blocking new entry to prevent tender-period margin hikes — roll to ${nextContractSymbol}.`
+    };
+  }
+  return {
+    blocked: false,
+    isMcx: true,
+    rolloverRequired: inTenderWindow,
+    symbol: sym,
+    expiryDate: expiryDateStr,
+    tradingDaysLeft,
+    nextContractSymbol,
+    reason: inTenderWindow
+      ? `Closing expiring ${sym} (${tradingDaysLeft}d to ${expiryDateStr}) allowed — roll next leg into ${nextContractSymbol}.`
+      : `OK: ${sym} has ${tradingDaysLeft} trading days until ${expiryDateStr} (> T-${rollBufferTradingDays} buffer).`
+  };
+}
+
+function evaluateCapitalTierUnlocks(netEquityRs = 15000, {
+  freeCashRs = null,
+  liquidBeesCollateralRs = null,
+  nonCashCollateralRs = null,
+  requiredSpreadMarginRs = 0
+} = {}) {
   const eq = Math.max(0, Number(netEquityRs || 0));
   const tier2StocksUnlocked = eq >= 75000;
   const tier2McxUnlocked = eq >= 100000;
-  const tier3CollateralUnlocked = eq >= 300000;
+  const tier3EquityQualified = eq >= 300000;
+
+  // Enforce strict 55% Cash+LIQUIDBEES buffer (5% above SEBI 50% floor) against Zerodha 0.035%/day + 18% GST overnight interest!
+  let tier3SpreadBuffer = null;
+  let tier3CollateralUnlocked = tier3EquityQualified;
+  if (requiredSpreadMarginRs > 0 && (freeCashRs != null || liquidBeesCollateralRs != null)) {
+    const zerodhaSync = require('./zerodha_sync');
+    tier3SpreadBuffer = zerodhaSync.checkTier3SpreadMarginBuffer({
+      freeCashRs: Number(freeCashRs || 0),
+      liquidBeesCollateralRs: Number(liquidBeesCollateralRs || 0),
+      nonCashCollateralRs: Number(nonCashCollateralRs || 0),
+      requiredMarginRs: Number(requiredSpreadMarginRs || 0),
+      minCashRatio: 0.55
+    });
+    tier3CollateralUnlocked = tier3EquityQualified && tier3SpreadBuffer.allowed;
+  }
+
   const currentTier = tier3CollateralUnlocked
     ? 'TIER_3_COLLATERAL_SPREADS'
     : (tier2StocksUnlocked ? 'TIER_2_HYBRID_ALPHA_MCX' : 'TIER_1_PROVEN_ETF_CORE');
@@ -53,14 +193,18 @@ function evaluateCapitalTierUnlocks(netEquityRs = 15000) {
     effectiveSingleStockCapRs: computeDynamicOrderCap(eq, {}, { isCoreEtf: false }),
     tier2StocksUnlocked,
     tier2McxUnlocked,
+    tier3EquityQualified,
     tier3CollateralUnlocked,
+    tier3SpreadBuffer,
     nextUnlockHint: !tier2StocksUnlocked
       ? `At ₹75,000 equity: auto-unlocks 25% G1 Alpha-LowVol Quality Stocks (1.83x Blind OOS PF)`
       : (!tier2McxUnlocked
-          ? `At ₹1,00,000 equity: auto-unlocks 20% MCX Mini Trend Sleeve (2.16 OOS Calmar, -0.029 corr)`
-          : (!tier3CollateralUnlocked
-              ? `At ₹3,00,000 equity: auto-unlocks Zerodha ETF Collateral Pledging + Defined-Risk Credit Spreads (+5–8% yield)`
-              : `All 3 Institutional Capital Velocity Tiers UNLOCKED!`))
+          ? `At ₹1,00,000 equity: auto-unlocks 20% MCX Mini Trend Sleeve (2.16 OOS Calmar, -0.029 corr, T-6 tender rollover guard)`
+          : (!tier3EquityQualified
+              ? `At ₹3,00,000 equity: auto-unlocks Zerodha ETF Collateral Pledging + Defined-Risk Credit Spreads (requires ≥55% Cash+LIQUIDBEES buffer)`
+              : (tier3SpreadBuffer && !tier3SpreadBuffer.allowed
+                  ? tier3SpreadBuffer.reason
+                  : `All 3 Institutional Capital Velocity Tiers UNLOCKED (≥55% Cash+LIQUIDBEES buffer verified)!`)))
   };
 }
 const { getKolkataTime, isNseTradingDay } = require('./nse_holidays');
@@ -877,6 +1021,23 @@ async function executeLiveOrder(db, orderReq, {
   if (!symbol || qty < 1 || !(limitPrice > 0)) {
     return { ok: false, code: 'INVALID_PARAMS', error: 'Symbol, positive integer qty, and valid limitPrice are required.' };
   }
+  // Hard T-6 Trading-Day MCX Tender-Period Expiry & Rollover Guard (blocks new MCX entries inside T-6)
+  if (exchange === 'MCX') {
+    const mcxGuard = checkMcxExpiryRolloverGuard(symbol, exchange, {
+      nowDate,
+      isClosingPosition: Boolean(orderReq.isClosingPosition),
+      rollBufferTradingDays: 6
+    });
+    if (mcxGuard.blocked) {
+      return {
+        ok: false,
+        code: mcxGuard.code || 'MCX_TENDER_ROLLOVER_BLOCK',
+        nextContractSymbol: mcxGuard.nextContractSymbol || null,
+        tradingDaysLeft: mcxGuard.tradingDaysLeft,
+        error: mcxGuard.reason
+      };
+    }
+  }
   if (!cfg.allowedBuckets.includes(bucket)) {
     return { ok: false, code: 'BUCKET_BLOCKED', error: `Bucket ${bucket} is NOT approved for live money. Allowed: ${cfg.allowedBuckets.join(', ')}` };
   }
@@ -1046,6 +1207,7 @@ module.exports = {
   PROVEN_ONLY_BUCKETS,
   PROVEN_ETF_AUTO_BUCKETS,
   computeDynamicOrderCap,
+  checkMcxExpiryRolloverGuard,
   evaluateCapitalTierUnlocks,
   ensureLiveExecutorSchema,
   getLiveConfig,

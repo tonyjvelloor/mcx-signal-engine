@@ -21,6 +21,9 @@ const LTCG_BUFFER_MIN_DAYS = 300;
 const LTCG_DAYS_THRESHOLD = 365;
 const ONE_SIDE_COST = 0.00145;
 const CDSL_DP_FEE = 15.34;
+const MCX_CTT_SELL_RATE = 0.0001;  // 0.01% Commodities Transaction Tax on MCX non-agri futures sell leg
+const ZERODHA_FNO_BROKERAGE = 20;  // ₹20 flat per executed order (MCX / NFO)
+const ZERODHA_DELAYED_INT_DAILY = 0.00035; // 0.035%/day (12.775% p.a. + 18% GST = 15.0745% p.a.) on cash collateral shortfall
 
 // 1-for-1 correlated NSE ETF swap pairs for Tax-Loss Harvesting without missing market exposure
 const CORRELATED_SWAP_PAIRS = {
@@ -82,9 +85,9 @@ function computeFifoTaxLots(db, { nowDate = new Date() } = {}) {
   let holdings = [];
   try {
     trades = db.prepare(`
-      SELECT date_ist, symbol, side, qty, fill_price, product
+      SELECT date_ist, symbol, side, qty, fill_price, product, exchange
       FROM zerodha_real_trades
-      WHERE COALESCE(product, 'CNC') = 'CNC'
+      WHERE COALESCE(product, 'CNC') = 'CNC' AND COALESCE(exchange, 'NSE') NOT IN ('MCX', 'NFO', 'BFO')
       ORDER BY date_ist ASC, fill_time ASC, trade_id ASC
     `).all();
   } catch (_) {}
@@ -329,9 +332,130 @@ function getCapitalVelocityRoadmap(totalEquityRs = 15000) {
   return { currentEquityRs: eq, currentTier: currentTier.tier, tiers };
 }
 
+/**
+ * Separate Section 43(5) Non-Speculative Business Income Ledger (ITR-3 / Schedule BP):
+ *   - Keeps MCX Commodity Futures (GOLDM, SILVERM, CRUDEOILM) and NSE Equity F&O (NFO)
+ *     100% segregated from Equity CNC Capital Gains (STCG 20% / LTCG 12.5%).
+ *   - Logs 0.01% sell-side CTT, ₹20/order brokerage, and exchange/GST fees as deductible
+ *     business expenses under Section 37 / Schedule BP.
+ *   - Automatically nets MCX non-speculative losses against NFO Equity F&O profits (and vice versa),
+ *     as permitted under the same Schedule BP head in Indian Income Tax Act Section 43(5).
+ */
+function computeMcxAndFnOBusinessLedger(db, { nowDate = new Date(), slabRatePct = 30 } = {}) {
+  const fyInfo = getIndiaFyInfo(nowDate);
+  const emptyBucket = {
+    tradesCount: 0,
+    closedLegs: 0,
+    grossRealizedPnlRs: 0,
+    cttOrSttRs: 0,
+    brokerageAndExchangeRs: 0,
+    totalDeductibleExpensesRs: 0,
+    netBusinessPnlRs: 0
+  };
+  if (!db) {
+    return {
+      ok: false,
+      fyInfo,
+      taxHead: 'Section 43(5) Non-Speculative Business Income (ITR-3 · Schedule BP)',
+      mcx: { ...emptyBucket },
+      nfo: { ...emptyBucket },
+      combinedNetBusinessPnlRs: 0,
+      crossOffsetAppliedRs: 0,
+      estSlabTaxRs: 0,
+      carryForwardLossRs: 0
+    };
+  }
+
+  let rows = [];
+  try {
+    rows = db.prepare(`
+      SELECT date_ist, symbol, exchange, side, product, qty, fill_price, notional_rs, est_charges_rs
+      FROM zerodha_real_trades
+      WHERE (COALESCE(exchange, '') IN ('MCX', 'NFO', 'BFO') OR COALESCE(product, '') = 'NRML')
+        AND date_ist >= ? AND date_ist <= ?
+      ORDER BY date_ist ASC, fill_time ASC, trade_id ASC
+    `).all(fyInfo.fyStartDate, fyInfo.fyEndDate);
+  } catch (_) {}
+
+  const processExchange = (exList, isMcx) => {
+    const out = { ...emptyBucket };
+    const openLots = {}; // sym -> [{ side, qty, px }]
+    for (const tr of exList) {
+      const sym = String(tr.symbol || '').toUpperCase();
+      const side = String(tr.side || '').toUpperCase();
+      const qty = Number(tr.qty || 0);
+      const px = Number(tr.fill_price || 0);
+      const notional = Number(tr.notional_rs || qty * px);
+      if (!sym || qty <= 0 || px <= 0) continue;
+      out.tradesCount++;
+
+      // Deductible expenses: MCX 0.01% sell-side CTT (or NFO sell STT) + ₹20 flat brokerage + exchange/SEBI/GST
+      const statutoryTax = side === 'SELL' ? +(notional * (isMcx ? MCX_CTT_SELL_RATE : 0.0002)).toFixed(2) : 0;
+      const brokAndEx = Number(tr.est_charges_rs || 0) > 0
+        ? Math.max(0, Number(tr.est_charges_rs) - statutoryTax)
+        : +(ZERODHA_FNO_BROKERAGE + notional * (isMcx ? 0.000035 : 0.00005)).toFixed(2);
+      out.cttOrSttRs += statutoryTax;
+      out.brokerageAndExchangeRs += brokAndEx;
+
+      if (!openLots[sym]) openLots[sym] = [];
+      const q = openLots[sym];
+      let rem = qty;
+      // Match FIFO against opposite-side open derivatives lots
+      while (rem > 0 && q.length > 0 && q[0].side !== side) {
+        const opp = q[0];
+        const take = Math.min(rem, opp.qty);
+        const legPnl = opp.side === 'BUY' ? (px - opp.px) * take : (opp.px - px) * take;
+        out.grossRealizedPnlRs += legPnl;
+        out.closedLegs++;
+        opp.qty -= take;
+        rem -= take;
+        if (opp.qty <= 0) q.shift();
+      }
+      if (rem > 0) q.push({ side, qty: rem, px });
+    }
+    out.grossRealizedPnlRs = +out.grossRealizedPnlRs.toFixed(2);
+    out.cttOrSttRs = +out.cttOrSttRs.toFixed(2);
+    out.brokerageAndExchangeRs = +out.brokerageAndExchangeRs.toFixed(2);
+    out.totalDeductibleExpensesRs = +(out.cttOrSttRs + out.brokerageAndExchangeRs).toFixed(2);
+    out.netBusinessPnlRs = +(out.grossRealizedPnlRs - out.totalDeductibleExpensesRs).toFixed(2);
+    return out;
+  };
+
+  const mcx = processExchange(rows.filter(r => String(r.exchange || '').toUpperCase() === 'MCX'), true);
+  const nfo = processExchange(rows.filter(r => String(r.exchange || '').toUpperCase() !== 'MCX'), false);
+
+  const combinedNetBusinessPnlRs = +(mcx.netBusinessPnlRs + nfo.netBusinessPnlRs).toFixed(2);
+  // Cross-offset occurs when one derivative bucket is profitable and the other has a loss under Schedule BP
+  let crossOffsetAppliedRs = 0;
+  if ((mcx.netBusinessPnlRs > 0 && nfo.netBusinessPnlRs < 0) || (mcx.netBusinessPnlRs < 0 && nfo.netBusinessPnlRs > 0)) {
+    crossOffsetAppliedRs = +Math.min(Math.abs(mcx.netBusinessPnlRs), Math.abs(nfo.netBusinessPnlRs)).toFixed(2);
+  }
+  const slab = Math.max(0, Math.min(42.744, Number(slabRatePct || 30))) / 100;
+  const estSlabTaxRs = combinedNetBusinessPnlRs > 0 ? +(combinedNetBusinessPnlRs * slab).toFixed(2) : 0;
+  const carryForwardLossRs = combinedNetBusinessPnlRs < 0 ? +Math.abs(combinedNetBusinessPnlRs).toFixed(2) : 0;
+
+  return {
+    ok: true,
+    fyInfo,
+    taxHead: 'Section 43(5) Non-Speculative Business Income (ITR-3 · Schedule BP)',
+    segregatedFromEquityCnc: true,
+    mcx,
+    nfo,
+    combinedNetBusinessPnlRs,
+    crossOffsetAppliedRs,
+    slabRatePct,
+    estSlabTaxRs,
+    carryForwardLossRs,
+    note: crossOffsetAppliedRs > 0
+      ? `Schedule BP Cross-Offset active: ₹${Math.round(crossOffsetAppliedRs).toLocaleString('en-IN')} legally offset between MCX futures and Equity F&O (kept strictly separate from Equity CNC STCG/LTCG).`
+      : `MCX & Equity F&O tracked separately under Section 43(5) ITR-3 Schedule BP (0.01% CTT + ₹20 brokerage deductible; never mixed with Equity CNC STCG/LTCG).`
+  };
+}
+
 function getFullTaxOptimizerReport(db, { totalEquityRs = 15000, nowDate = new Date() } = {}) {
   const fifo = computeFifoTaxLots(db, { nowDate });
   const tlh = scanTaxLossHarvestOpportunities(db, { nowDate });
+  const businessIncomeLedger = computeMcxAndFnOBusinessLedger(db, { nowDate });
   const roadmap = getCapitalVelocityRoadmap(totalEquityRs);
   return {
     ok: true,
@@ -340,6 +464,7 @@ function getFullTaxOptimizerReport(db, { totalEquityRs = 15000, nowDate = new Da
     realizedFy: fifo.realizedFy,
     ltcgBufferCandidates: fifo.ltcgBufferCandidates,
     lotsBySymbol: fifo.lotsBySymbol,
+    businessIncomeLedger,
     taxLossHarvesting: tlh,
     capitalVelocityRoadmap: roadmap
   };
@@ -351,9 +476,12 @@ module.exports = {
   LTCG_EXEMPT_RS,
   LTCG_BUFFER_MIN_DAYS,
   LTCG_DAYS_THRESHOLD,
+  MCX_CTT_SELL_RATE,
+  ZERODHA_DELAYED_INT_DAILY,
   CORRELATED_SWAP_PAIRS,
   getIndiaFyInfo,
   computeFifoTaxLots,
+  computeMcxAndFnOBusinessLedger,
   checkLtcgHoldingBuffer,
   scanTaxLossHarvestOpportunities,
   getCapitalVelocityRoadmap,

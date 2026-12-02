@@ -1794,5 +1794,85 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.ok(prodMl37.niftyRiskModel?.featureNames?.includes('indiaVixRatio100d'), 'NIFTYBEES ML model must use stationary cross-asset VIX features');
   assert.ok(prodMl37.goldRiskModel?.metrics?.oosAuc >= 0.75, `GOLDBEES OOS AUC must remain >=0.75 (got ${prodMl37.goldRiskModel?.metrics?.oosAuc})`);
 
-  console.log('✓ Test 37 Passed: Dynamic Capital-Tier Scaling, SEBI 50:50 Collateral Pledging, Frothy Sector Rotation & Upgraded Cross-Asset ML Brain verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 37 Passed: Dynamic Capital-Tier Scaling, SEBI 50:50 Collateral Pledging, Frothy Sector Rotation & Upgraded Cross-Asset ML Brain verified.');
+
+  // =========================================================================
+  // Test 38: Live Operational Governance Lockdown
+  //          (Sec 43(5) MCX/F&O Tax Segregation, Hard T-6 MCX Rollover Guard, 55% Cash Collateral Buffer)
+  // =========================================================================
+  // 38a. MCX & NFO Section 43(5) ITR-3 Business Income strictly segregated from Equity CNC FIFO + Cross-Offset!
+  const govDb = new DatabaseSync(':memory:');
+  zSyncT34.ensureZerodhaSyncSchema(govDb);
+  liveExec.ensureLiveExecutorSchema(govDb);
+  const nowGov = new Date('2026-12-02T06:00:00Z');
+  const insG = govDb.prepare(`
+    INSERT INTO zerodha_real_trades (trade_id, order_id, date_ist, symbol, exchange, side, product, qty, fill_price, notional_rs, est_charges_rs, source, fill_time)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'KITE_API', ?)
+  `);
+  // MCX CRUDEOILM loss: Buy 10 @ 6000, Sell 10 @ 5800 (-₹2,000 gross + deductible CTT & brokerage)
+  insG.run('G1', 'O1', '2026-11-10', 'CRUDEOILM26DECFUT', 'MCX', 'BUY', 'NRML', 10, 6000, 60000, 0, '2026-11-10T05:00:00Z');
+  insG.run('G2', 'O2', '2026-11-15', 'CRUDEOILM26DECFUT', 'MCX', 'SELL', 'NRML', 10, 5800, 58000, 0, '2026-11-15T05:00:00Z');
+  // NFO Equity F&O spread profit: Sell 100 @ 100, Buy 100 @ 50 (+₹5,000 gross)
+  insG.run('G3', 'O3', '2026-11-20', 'NIFTY26NOV25000CE', 'NFO', 'SELL', 'NRML', 100, 100, 10000, 0, '2026-11-20T05:00:00Z');
+  insG.run('G4', 'O4', '2026-11-24', 'NIFTY26NOV25000CE', 'NFO', 'BUY', 'NRML', 100, 50, 5000, 0, '2026-11-24T05:00:00Z');
+  // NSE Equity CNC profit (+₹1,500 STCG — MUST remain 100% separate!)
+  insG.run('G5', 'O5', '2026-08-01', 'NIFTYBEES', 'NSE', 'BUY', 'CNC', 30, 250, 7500, 11, '2026-08-01T05:00:00Z');
+  insG.run('G6', 'O6', '2026-11-28', 'NIFTYBEES', 'NSE', 'SELL', 'CNC', 30, 300, 9000, 28, '2026-11-28T05:00:00Z');
+
+  const eqFifo38 = taxT36.computeFifoTaxLots(govDb, { nowDate: nowGov });
+  assert.strictEqual(eqFifo38.realizedFy.stcgRs, 1500, 'Equity CNC STCG must include ONLY NSE CNC trades (never MCX/NFO)');
+  const bp38 = taxT36.computeMcxAndFnOBusinessLedger(govDb, { nowDate: nowGov });
+  assert.strictEqual(bp38.segregatedFromEquityCnc, true);
+  assert.ok(bp38.mcx.grossRealizedPnlRs === -2000 && bp38.mcx.cttOrSttRs > 0 && bp38.mcx.totalDeductibleExpensesRs > 40, 'MCX must deduct 0.01% CTT + ₹20 brokerage');
+  assert.strictEqual(bp38.nfo.grossRealizedPnlRs, 5000);
+  assert.ok(bp38.crossOffsetAppliedRs > 2000, `MCX loss must legally cross-offset NFO profit under Sec 43(5) (got ₹${bp38.crossOffsetAppliedRs})`);
+
+  // 38b. Hard T-6 Trading-Day MCX Tender-Period Expiry & Rollover Guard
+  const mcxBlock = liveExec.checkMcxExpiryRolloverGuard('CRUDEOILM26DECFUT', 'MCX', {
+    nowDate: new Date('2026-12-14T06:00:00Z'), // 4 trading days before Dec 18 expiry (<= T-6!)
+    isClosingPosition: false
+  });
+  assert.strictEqual(mcxBlock.blocked, true, 'Opening CRUDEOILM inside T-6 tender window MUST be hard-blocked');
+  assert.strictEqual(mcxBlock.code, 'MCX_TENDER_ROLLOVER_BLOCK');
+  assert.strictEqual(mcxBlock.nextContractSymbol, 'CRUDEOILM27JANFUT', 'Must compute exact next-month rollover contract');
+
+  const mcxCloseAllowed = liveExec.checkMcxExpiryRolloverGuard('CRUDEOILM26DECFUT', 'MCX', {
+    nowDate: new Date('2026-12-14T06:00:00Z'),
+    isClosingPosition: true
+  });
+  assert.strictEqual(mcxCloseAllowed.blocked, false, 'Closing an expiring MCX contract to roll MUST be allowed');
+
+  const silverRoll = liveExec.checkMcxExpiryRolloverGuard('SILVERM26NOVFUT', 'MCX', {
+    nowDate: new Date('2026-11-25T06:00:00Z'), // inside T-6 of Nov 30 expiry
+    isClosingPosition: false
+  });
+  assert.strictEqual(silverRoll.blocked, true);
+  assert.strictEqual(silverRoll.nextContractSymbol, 'SILVERM27FEBFUT', 'SILVERM bi-monthly cycle must roll NOV -> FEB');
+
+  // Verify executeLiveOrder enforces T-6 guard automatically
+  const execMcxBlocked = await liveExec.executeLiveOrder(govDb, {
+    exchange: 'MCX', symbol: 'CRUDEOILM26DECFUT', side: 'BUY', product: 'NRML', bucket: 'ALL_WEATHER_GOLD', qty: 1, ltp: 6000
+  }, { nowDate: new Date('2026-12-14T06:00:00Z'), explicitUserConfirm: true, envLiveEnabled: false });
+  assert.strictEqual(execMcxBlocked.ok, false);
+  assert.strictEqual(execMcxBlocked.code, 'MCX_TENDER_ROLLOVER_BLOCK', 'executeLiveOrder must hard-block T-6 MCX opening entry');
+
+  // 38c. 55% Cash+LIQUIDBEES Buffer Guard against Zerodha 0.035%/day + 18% GST overnight interest
+  const tier3FailBuf = liveExec.evaluateCapitalTierUnlocks(350000, {
+    freeCashRs: 25000,
+    liquidBeesCollateralRs: 50000, // 75K = 50.0% of 150K required margin -> FAILS 55% safety buffer!
+    nonCashCollateralRs: 180000,
+    requiredSpreadMarginRs: 150000
+  });
+  assert.strictEqual(tier3FailBuf.tier3CollateralUnlocked, false, '50% cash ratio without 5% safety cushion must BLOCK Tier 3 spread');
+  assert.strictEqual(tier3FailBuf.tier3SpreadBuffer.cashShortfallRs, 7500);
+
+  const tier3PassBuf = liveExec.evaluateCapitalTierUnlocks(350000, {
+    freeCashRs: 35000,
+    liquidBeesCollateralRs: 50000, // 85K = 56.7% >= 55% -> PASSES!
+    nonCashCollateralRs: 180000,
+    requiredSpreadMarginRs: 150000
+  });
+  assert.strictEqual(tier3PassBuf.tier3CollateralUnlocked, true, '56.7% Cash+LIQUIDBEES ratio (>=55%) must unlock Tier 3 spread safely');
+
+  console.log('✓ Test 38 Passed: Live Operational Governance (Sec 43(5) MCX/F&O Tax Segregation, Hard T-6 MCX Rollover Guard & 55% Zero-Interest Collateral Buffer) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
