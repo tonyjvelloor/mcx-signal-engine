@@ -4954,17 +4954,21 @@ function renderIntradayS6Desk(d, capital) {
   const boardRows = (scan.stocksInPlayBoard || []).map(w => {
     const stCol = w.status.startsWith('TRIGGERED_BUY') ? 'var(--grn)'
       : w.status.startsWith('TRIGGERED_SELL') ? 'var(--red)'
-      : w.status === 'NEWS_VETO' ? 'var(--red)'
+      : w.status.startsWith('BLOCKED_') || w.status.startsWith('EXHAUSTED_') || w.status === 'NEWS_VETO' ? 'var(--red)'
       : w.isStockInPlay ? 'var(--gold)' : 'var(--txd)';
     const prefSide = w.orDirection === 'BEAR' ? 'SELL' : 'BUY';
     const prefStop = prefSide === 'BUY' ? w.orLow : w.orHigh;
+    const fuelCol = w.fuelOk ? 'var(--grn)' : 'var(--red)';
+    const mlProb = w.mlScore?.available ? `${w.mlScore.probPct}%` : '—';
+    const mlCol = (w.mlScore?.probPct || 50) >= 62 ? 'var(--grn)' : ((w.mlScore?.probPct || 50) < 48 ? 'var(--red)' : 'var(--txd)');
     return `<tr>
-      <td><strong style="color:var(--tx)">${w.symbol}</strong></td>
+      <td><strong style="color:var(--tx)">${w.symbol}</strong> <span style="font-size:8px;color:${w.above20Dma ? 'var(--grn)' : 'var(--red)'}">${w.above20Dma ? '>20D' : '<20D'}</span></td>
       <td style="color:${w.rvol >= 1.8 ? 'var(--gold)' : 'var(--txd)'};font-weight:${w.rvol >= 1.8 ? '700' : '400'}">${w.rvol}×</td>
+      <td style="color:${fuelCol}">${w.prevRangeRatio}×</td>
       <td>₹${w.ltp}</td>
       <td style="color:${w.dayChangePct >= 0 ? 'var(--grn)' : 'var(--red)'}">${w.dayChangePct >= 0 ? '+' : ''}${w.dayChangePct}%</td>
-      <td>₹${w.orLow} – ₹${w.orHigh} <span style="color:var(--txd)">(${w.orRangePct}%)</span></td>
-      <td>₹${w.vwap} <span style="color:${w.aboveVwap ? 'var(--grn)' : 'var(--red)'}">${w.aboveVwap ? '▲' : '▼'}</span></td>
+      <td>₹${w.orLow}–₹${w.orHigh} <span style="color:var(--txd)">(${w.orRangePct}%)</span></td>
+      <td style="color:${mlCol};font-weight:600">${mlProb}</td>
       <td style="color:${stCol};font-weight:600">${w.status}</td>
       <td><button onclick="prefillMisCalc('${w.symbol}','${prefSide}',${w.ltp},${prefStop})" style="background:var(--bg4);border:1px solid var(--br);color:var(--cya);font-family:var(--fm);font-size:9px;padding:2px 7px;border-radius:4px;cursor:pointer">Calc</button></td>
     </tr>`;
@@ -4975,7 +4979,7 @@ function renderIntradayS6Desk(d, capital) {
       <td>#${t.id}</td>
       <td><strong>${t.symbol}</strong> <span style="color:${t.side === 'BUY' ? 'var(--grn)' : 'var(--red)'}">${t.side}</span></td>
       <td>${t.qty}</td>
-      <td>₹${t.entry_price}</td>
+      <td>₹${t.entry_price} <span style="color:var(--txd)">(${t.measured_slip_bps || 4}bp)</span></td>
       <td style="color:var(--red)">₹${t.stop_loss}</td>
       <td>${t.rvol}×</td>
       <td>₹${Math.round(t.risk_rs)}</td>
@@ -4989,65 +4993,75 @@ function renderIntradayS6Desk(d, capital) {
       <td>${t.qty}</td>
       <td>₹${t.entry_price} → ₹${t.exit_price}</td>
       <td>${t.exit_reason}</td>
-      <td>₹${t.fees_rs}</td>
+      <td>${t.measured_slip_bps || 4}bp · ₹${t.fees_rs}</td>
       <td style="color:${Number(t.net_pnl) >= 0 ? 'var(--grn)' : 'var(--red)'};font-weight:700">${Number(t.net_pnl) >= 0 ? '+' : ''}₹${t.net_pnl} (${t.r_multiple}R)</td>
     </tr>`).join('');
 
   const rb = proof.riskBounded || {};
   const mc = proof.monteCarlo5000 || {};
+  const bySideProof = proof.bySide || {};
+  const bySideLed = ledger.bySide || { BUY: {}, SELL: {} };
+  const slipAudit = ledger.slippageAudit || {};
+  const ml = d.mlModel || null;
+  const mlSamples = ml?.dataset?.totalSamples || 0;
+  const mlTarget = ml?.gateRequirements?.minSamplesToActivate || 200;
+  const mlPct = Math.min(100, Math.round((mlSamples / mlTarget) * 100));
+  const mlCol = ml?.status === 'ACTIVE_ML_GATE' ? 'var(--grn)' : 'var(--cya)';
+  const slipCol = slipAudit.withinStressBudget === false ? 'var(--red)' : 'var(--grn)';
 
   el.innerHTML = `
     <div style="background:var(--bg2);border:1px solid rgba(245,197,66,.35);border-radius:12px;padding:16px 18px;margin-bottom:14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span style="font-size:18px">⚡</span>
-          <h2 style="font-size:16px;color:var(--gold);margin:0">Institutional Intraday Engine — S6 High-RVOL 15m ORB</h2>
+          <h2 style="font-size:16px;color:var(--gold);margin:0">Institutional Intraday Engine — S6 v2 (CAS-Safe 15:08 IST)</h2>
           <span style="font-family:var(--fm);font-size:9px;font-weight:700;padding:2px 8px;border-radius:4px;background:var(--bg4);color:${gateCol};border:1px solid ${gateCol}">${gate.status || 'SHADOW_PROVING'}</span>
         </div>
         <div style="font-family:var(--fm);font-size:10px;color:var(--txd);margin-top:5px">
           Session: <strong style="color:var(--tx)">${sess.phase || 'CLOSED'}</strong> (${sess.date || '—'} ${sess.timeStr || ''} IST) ·
-          As-Of Data: <strong style="color:var(--tx)">${scan.asOfDate || '—'}</strong> ·
-          Nifty Tape (${bench.symbol || 'NIFTYBEES'} ₹${bench.ltp || 0} vs VWAP ₹${bench.vwap || 0}): <strong style="color:${tapeCol}">${bench.tape || 'UNKNOWN'} (${bench.allowedDirection || '—'})</strong> ·
-          15:15 IST Auto-SqOff: <strong style="color:var(--cya)">${sess.isNseOpen ? sess.minsToSqOff + ' min left' : 'HARD 15:15 IST GUARD'}</strong>
+          As-Of: <strong style="color:var(--tx)">${scan.asOfDate || '—'}</strong> ·
+          Nifty Tape (${bench.symbol || 'NIFTYBEES'} ₹${bench.ltp || 0} vs VWAP ₹${bench.vwap || 0} · 20D ${bench.above20Dma ? '▲' : '▼'}): <strong style="color:${tapeCol}">${bench.allowedDirection || '—'}</strong> ·
+          CAS-Safe Auto-SqOff: <strong style="color:var(--grn)">${sess.isNseOpen ? sess.minsToSqOff + ' min left (15:08 IST)' : '15:08 IST (4m BEFORE 15:12 CAS)'}</strong>
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;font-family:var(--fm)">
         <label style="font-size:10px;color:var(--txd)">Capital (₹):</label>
         <input id="s6-cap-input" type="number" value="${capital}" min="5000" step="5000" onchange="localStorage.setItem('s6_capital',this.value);loadIntradayS6Desk(false)" style="width:86px;background:var(--bg3);border:1px solid var(--brl);color:var(--tx);padding:5px 8px;border-radius:5px;font-family:var(--fm);font-size:11px">
+        <button onclick="retrainIntradayMl()" style="background:var(--cyabg);border:1px solid rgba(6,182,212,.5);color:var(--cya);font-family:var(--fm);font-size:10px;font-weight:700;padding:6px 11px;border-radius:6px;cursor:pointer">🧠 Sync &amp; Train ML</button>
         <button onclick="loadIntradayS6Desk(true)" style="background:var(--goldbg);border:1px solid rgba(245,197,66,.5);color:var(--gold);font-family:var(--fm);font-size:10px;font-weight:700;padding:6px 12px;border-radius:6px;cursor:pointer">↻ Live 15m Scan</button>
       </div>
     </div>
 
     <div class="b-perf-grid4" style="margin-bottom:14px">
       <div class="bpcard" style="text-align:left">
-        <div class="bpcard-l">Verified Blind OOS (S6 · 30 Stocks)</div>
-        <div class="bpcard-v" style="color:var(--grn);font-size:17px">PF ${rb.oos?.netPf || 1.79}× <span style="font-size:11px;color:var(--txd)">(+₹${rb.oos?.netPnl || 1404})</span></div>
-        <div style="font-family:var(--fm);font-size:9px;color:var(--txd);margin-top:4px">Train PF ${rb.train?.netPf || 1.36}× · Plateau ${proof.plateauSummary?.profitableFull || 27}/${proof.plateauSummary?.totalCombos || 27} (100%) · DD ${rb.oos?.maxDdPct || 4.22}%</div>
+        <div class="bpcard-l">S6 v2 Blind OOS (CAS-Safe 15:00)</div>
+        <div class="bpcard-v" style="color:var(--grn);font-size:17px">PF ${rb.oos?.netPf || 1.96}× <span style="font-size:11px;color:var(--txd)">(+₹${rb.oos?.netPnl || 1370})</span></div>
+        <div style="font-family:var(--fm);font-size:9px;color:var(--txd);margin-top:4px">Plateau ${proof.plateauSummary?.profitableBothTrainAndOos || 27}/${proof.plateauSummary?.totalCombos || 27} BOTH Tr&amp;OOS · BUY ${bySideProof.BUY?.netPf || 1.23}× · SELL ${bySideProof.SELL?.netPf || 6.24}×</div>
       </div>
       <div class="bpcard" style="text-align:left">
-        <div class="bpcard-l">5K Monte Carlo (120 Tr · 6 Mo)</div>
-        <div class="bpcard-v" style="color:var(--cya);font-size:17px">${mc.probProfitPct || 97.2}% <span style="font-size:11px;color:var(--txd)">Profit Prob</span></div>
-        <div style="font-family:var(--fm);font-size:9px;color:var(--txd);margin-top:4px">Median +₹${mc.medianNet || 5155} · P5 +₹${mc.p5Net || 727} · Ruin ${mc.probRuin50Pct || 0}%</div>
-      </div>
-      <div class="bpcard" style="text-align:left">
-        <div class="bpcard-l">Forward Clean-Room Gate (${gate.tradesDone || 0}/${gate.tradesRequired || 40})</div>
-        <div class="bpcard-v" style="color:${gateCol};font-size:17px">PF ${ledger.netPf || 0}× <span style="font-size:11px;color:var(--txd)">(${ledger.netPnl >= 0 ? '+' : ''}₹${ledger.netPnl || 0})</span></div>
+        <div class="bpcard-l">Split Long vs Short Shadow Gate (${gate.tradesDone || 0}/${gate.tradesRequired || 40})</div>
+        <div class="bpcard-v" style="color:${gateCol};font-size:16px">L: ${bySideLed.BUY?.netPf || 0}× <span style="font-size:11px;color:var(--txd)">(${bySideLed.BUY?.trades || 0})</span> · S: ${bySideLed.SELL?.netPf || 0}× <span style="font-size:11px;color:var(--txd)">(${bySideLed.SELL?.trades || 0})</span></div>
         <div style="height:5px;background:var(--bg4);border-radius:3px;margin-top:6px;overflow:hidden"><div style="height:100%;width:${gate.progressPct || 0}%;background:${gateCol}"></div></div>
       </div>
       <div class="bpcard" style="text-align:left">
-        <div class="bpcard-l">Intraday Risk &amp; Real-Money Shield</div>
-        <div class="bpcard-v" style="color:var(--tx);font-size:17px">₹${Math.round(capital * 0.02)} <span style="font-size:11px;color:var(--txd)">Max Risk / Trade</span></div>
-        <div style="font-family:var(--fm);font-size:9px;color:var(--txd);margin-top:4px">Today ${ledger.todayCount || 0}/2 · Breaker ₹${ledger.todayRealizedPnl || 0}/-₹${ledger.dailyLossLimitRs || 600} · Live MIS LOCKED</div>
+        <div class="bpcard-l">Live Slippage &amp; CAS Guard</div>
+        <div class="bpcard-v" style="color:${slipCol};font-size:17px">${slipAudit.avgEntrySlipBps || 0} <span style="font-size:11px;color:var(--txd)">bps / side (≤ 8.0)</span></div>
+        <div style="font-family:var(--fm);font-size:9px;color:var(--txd);margin-top:4px">15:08 IST Exit (Zero ₹59 CAS Penalty) · Breaker ₹${ledger.todayRealizedPnl || 0}/-₹${ledger.dailyLossLimitRs || 600}</div>
+      </div>
+      <div class="bpcard" style="text-align:left">
+        <div class="bpcard-l">Self-Training Intraday ML (${mlSamples}/${mlTarget})</div>
+        <div class="bpcard-v" style="color:${mlCol};font-size:16px">${ml?.status || 'SHADOW_COLLECTING'}</div>
+        <div style="font-family:var(--fm);font-size:9px;color:var(--txd);margin-top:3px">OOS AUC ${ml?.validation?.oosAuc || '—'} (Need ≥ 0.60) · ${mlPct}% data collected</div>
       </div>
     </div>
 
     <div style="background:rgba(245,197,66,.06);border:1px solid rgba(245,197,66,.22);border-radius:8px;padding:9px 12px;margin-bottom:14px;font-family:var(--fm);font-size:10px;color:var(--tx)">
-      🛡️ <strong style="color:var(--gold)">Promotion Gate:</strong> ${gate.message || ''} <span style="color:var(--txd)">(Core SPLIT_AUTO ETFs remain 100% isolated &amp; protected.)</span>
+      🛡️ <strong style="color:var(--gold)">Promotion Gate (${gate.recommendedLiveMode || 'PAPER_ONLY'}):</strong> ${gate.message || ''} <span style="color:var(--txd)">(Core SPLIT_AUTO ETFs remain 100% isolated &amp; protected.)</span>
     </div>
 
     <div style="display:grid;grid-template-columns:1.45fr 1fr;gap:14px;margin-bottom:14px">
       <div style="background:var(--bg2);border:1px solid var(--br);border-radius:10px;padding:14px">
-        <div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:10px">🎯 Active S6 High-RVOL Breakout Triggers (Max 2/Day · 09:30–10:15 IST Window)</div>
+        <div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:10px">🎯 Active S6 v2 Triggers (RVOL ≥ 1.8× · Fuel ≤ 1.25× ATR · Asym 20-DMA · 09:30–10:15 IST)</div>
         <div style="display:flex;flex-direction:column;gap:10px">${topSigHtml}</div>
       </div>
 
@@ -5067,12 +5081,12 @@ function renderIntradayS6Desk(d, capital) {
     <div style="background:var(--bg2);border:1px solid var(--br);border-radius:10px;padding:14px;margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <div style="font-size:12px;font-weight:700;color:var(--tx)">🔥 30-Stock Live Stocks-In-Play Leaderboard (Ranked by 09:15–09:30 Opening RVOL)</div>
-        <span style="font-family:var(--fm);font-size:10px;color:var(--txd)">SIP Gate: RVOL ≥ 1.8× · OR Range 0.5%–2.8%</span>
+        <span style="font-family:var(--fm);font-size:10px;color:var(--txd)">S6 v2 Gates: RVOL ≥ 1.8× · T-1 Fuel ≤ 1.25× ATR · OR 0.5%–2.8%</span>
       </div>
       <div style="overflow-x:auto">
         <table class="jtbl">
-          <thead><tr><th>Symbol</th><th>Open RVOL</th><th>LTP</th><th>Day %</th><th>09:15–09:30 OR Range</th><th>VWAP</th><th>S6 Status</th><th>Action</th></tr></thead>
-          <tbody>${boardRows || '<tr><td colspan="8" class="j-empty">No clean 15m data available. Click Live 15m Scan.</td></tr>'}</tbody>
+          <thead><tr><th>Symbol</th><th>Open RVOL</th><th>T-1 Fuel</th><th>LTP</th><th>Day %</th><th>09:15–09:30 OR</th><th>ML Prob</th><th>S6 v2 Status</th><th>Action</th></tr></thead>
+          <tbody>${boardRows || '<tr><td colspan="9" class="j-empty">No clean 15m data available. Click Live 15m Scan.</td></tr>'}</tbody>
         </table>
       </div>
     </div>
@@ -5081,19 +5095,31 @@ function renderIntradayS6Desk(d, capital) {
       <div style="background:var(--bg2);border:1px solid var(--br);border-radius:10px;padding:14px">
         <div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:8px">📌 Open S6 Shadow Paper Positions (${ledger.openCount || 0})</div>
         <table class="jtbl">
-          <thead><tr><th>ID</th><th>Symbol</th><th>Qty</th><th>Entry</th><th>Stop</th><th>RVOL</th><th>Risk</th><th>Action</th></tr></thead>
-          <tbody>${openRows || '<tr><td colspan="8" class="j-empty">No open intraday positions. Auto-executes 09:30–10:15 IST &amp; auto-squares off at 15:15 IST.</td></tr>'}</tbody>
+          <thead><tr><th>ID</th><th>Symbol</th><th>Qty</th><th>Fill (Slip)</th><th>Stop</th><th>RVOL</th><th>Risk</th><th>Action</th></tr></thead>
+          <tbody>${openRows || '<tr><td colspan="8" class="j-empty">No open intraday positions. Auto-executes 09:30–10:15 IST &amp; CAS-squares off at 15:08 IST.</td></tr>'}</tbody>
         </table>
       </div>
       <div style="background:var(--bg2);border:1px solid var(--br);border-radius:10px;padding:14px">
         <div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:8px">🧾 Forward Shadow Proving Ledger (${ledger.closedCount || 0} Closed · WR ${ledger.winRatePct || 0}% · Fees ₹${ledger.totalFees || 0})</div>
         <table class="jtbl">
-          <thead><tr><th>Date</th><th>Symbol</th><th>Qty</th><th>Fill</th><th>Exit</th><th>MIS Fees</th><th>Net P&amp;L</th></tr></thead>
+          <thead><tr><th>Date</th><th>Symbol</th><th>Qty</th><th>Fill</th><th>Exit</th><th>Slip · Fees</th><th>Net P&amp;L</th></tr></thead>
           <tbody>${closedRows || '<tr><td colspan="7" class="j-empty">Forward shadow proving starts automatically on the next NSE 09:30 IST open.</td></tr>'}</tbody>
         </table>
       </div>
     </div>
   `;
+}
+
+async function retrainIntradayMl() {
+  try {
+    const r = await fetch('/api/intraday/train', { method: 'POST' });
+    const d = await r.json();
+    if (!d.ok) { alert('ML Retrain failed: ' + (d.error || 'Unknown')); return; }
+    alert(`Intraday ML Synced & Retrained!\nSamples: ${d.model?.dataset?.totalSamples || 0} / 200\nBlind OOS ROC-AUC: ${d.model?.validation?.oosAuc || 0.5}\nGate Status: ${d.model?.status}`);
+    await loadIntradayS6Desk(false);
+  } catch (e) {
+    alert('ML Retrain error: ' + e.message);
+  }
 }
 
 function prefillMisCalc(sym, side, entry, stop) {

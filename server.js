@@ -44,6 +44,7 @@ const newsEngine = require('./shared/news_catalyst_engine');
 const humanDesk = require('./shared/human_trade_desk');
 const taxOptimizer = require('./shared/tax_optimizer');
 const intradayEngine = require('./shared/intraday_engine');
+const intradayMl = require('./shared/intraday_ml');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1934,6 +1935,20 @@ const handleHttpRequest = async (req, res) => {
         }
       });
       return;
+    }
+
+    if (pathname === '/api/intraday/train' && req.method === 'POST') {
+      try {
+        const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
+        const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
+        intradayMl.loadIntradayMlModel(true); // refresh RAM cache
+        logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Intraday ML retrained: ${trainRes.dataset?.totalSamples || 0} samples · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Gate ${trainRes.status}`, { syncRes, status: trainRes.status });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, sync: syncRes, model: trainRes }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
     }
 
     if (pathname === '/api/tax/optimizer' && req.method === 'GET') {
@@ -4734,7 +4749,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
       }
     }
 
-    // 4. Institutional S6 Intraday Shadow Proving Cycle (30 Nifty-50 Stocks, Clean 15m High-RVOL ORB + Hard 15:15 IST Auto-Square-Off)
+    // 4. Institutional S6 v2 Intraday Shadow Proving Cycle (30 Nifty-50 Stocks, Clean 15m High-RVOL ORB + Hard 15:08 IST CAS Auto-Square-Off)
     let intradayShadow = null;
     if (db && sessionInfo.isNseHours) {
       try {
@@ -4747,13 +4762,29 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
         autoPilotState.intradayShadow = intradayShadow;
         for (const act of (intradayShadow.actions || [])) {
           if (act.type === 'AUTO_SHADOW_ENTRY') {
-            logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 Shadow Entry #${act.id}: ${act.symbol} ${act.side} ×${act.plan.qty} @ ₹${act.fillEntry} (SL ₹${act.plan.stopLoss}, Risk ₹${act.plan.exactRiskRs})`, act);
+            logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 v2 Shadow Entry #${act.id}: ${act.symbol} ${act.side} ×${act.plan.qty} @ ₹${act.fillEntry} (SL ₹${act.plan.stopLoss}, Slip ${act.measuredSlipBps}bps, Risk ₹${act.plan.exactRiskRs})`, act);
           } else {
-            logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 Shadow Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
+            logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 v2 Shadow Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
           }
         }
       } catch (e) {
         console.error('[S6 Intraday Shadow] Error:', e.message);
+      }
+    }
+    // Nightly post-market (15:35–16:05 IST) permanent 15m archive sync & Walk-Forward Intraday ML retraining (once per IST day)
+    if (db) {
+      const nowIstMl = intradayEngine.getNowIst();
+      if (nowIstMl.isWeekday && nowIstMl.mins >= (15 * 60 + 35) && autoPilotState.lastIntradayMlDate !== nowIstMl.date) {
+        autoPilotState.lastIntradayMlDate = nowIstMl.date;
+        try {
+          await intradayEngine.refreshLive15mArchive(db, { force: true }).catch(() => null);
+          const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
+          const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
+          intradayMl.loadIntradayMlModel(true);
+          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly Intraday ML synced ${syncRes.totalSamples} samples · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
+        } catch (e) {
+          console.error('[Intraday ML Nightly] Error:', e.message);
+        }
       }
     }
 

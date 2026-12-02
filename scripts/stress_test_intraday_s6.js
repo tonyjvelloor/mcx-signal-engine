@@ -2,13 +2,14 @@
 /**
  * scripts/stress_test_intraday_s6.js
  *
- * BRUTAL FORENSIC STRESS-TEST OF S6 (Zarattini/Aziz High-RVOL 15m Stocks-In-Play ORB):
- *   1. Full Trade-by-Trade Audit (every single symbol, date, side, RVOL, gross, fees, net).
- *   2. Outlier Removal Test: Drop Top-1 & Top-2 biggest winners — does edge STILL survive?
- *   3. 27-Combo Parameter Plateau (RVOL x MaxTrades/Day x BreakoutWindow) — no brittle cliff!
- *   4. Slippage Stress Ladder (2 bps limit, 4 bps base, 6 bps 1.5x, 8 bps 2x) + Capital Tier Ladder (₹15K -> ₹1L).
- *   5. 5,000-Path Bootstrap Monte Carlo (P(profit), P5, Median, P95, Ruin Risk).
- *   6. Independent 80-Day 5m Archive Validation (2026-08-06 -> 2026-12-02, resampling 5m -> 15m & pure 5m ORB!).
+ * OFFICIAL FORENSIC PROOF FOR S6 v2 (CAS-SAFE 15:00 EXIT + FUEL <= 1.25x ATR + ASYM LONG 20-DMA):
+ *   1. Exact Risk-Bounded Sizing (₹300/trade = 2% cap, <= 3x MIS = ₹45K, 0.025% NSE MIS STT).
+ *   2. Safe CAS Exit (15:00 IST conservative proxy for live 15:08 IST exit ahead of Zerodha 15:12 CAS sweep!).
+ *   3. Outlier Removal Check (drop Top-1, Top-2, Top-3 biggest winners).
+ *   4. 27-Combo Parameter Plateau (RVOL x MaxTrades x BreakoutWindow).
+ *   5. Slippage Stress Ladder (2, 4, 6, 8 bps/side up to 16 bps RT!).
+ *   6. Independent 80-Day 5m Archive Validation (12 Stocks, Aug-Dec 2026).
+ *   7. 5,000-Path Bootstrap Monte Carlo (120 trades ~ 6 months on ₹15,000).
  */
 const fs = require('fs');
 const path = require('path');
@@ -53,6 +54,29 @@ function loadByDay(db, symbol, interval, bucketSec = null) {
   return byDay;
 }
 
+function loadDailyContext(db, syms) {
+  const out = {};
+  for (const sym of syms) {
+    const rows = db.prepare(`SELECT date, open, high, low, close FROM daily_candles WHERE symbol = ? ORDER BY date ASC`).all(sym);
+    const m = new Map();
+    for (let i = 20; i < rows.length; i++) {
+      let s20 = 0, atrSum = 0;
+      for (let k = i - 20; k < i; k++) {
+        s20 += Number(rows[k].close);
+        const pc = k > 0 ? Number(rows[k - 1].close) : Number(rows[k].open);
+        atrSum += Math.max(Number(rows[k].high) - Number(rows[k].low), Math.abs(Number(rows[k].high) - pc), Math.abs(Number(rows[k].low) - pc));
+      }
+      const p = rows[i - 1];
+      m.set(rows[i].date, {
+        above20: Number(p.close) > s20 / 20,
+        prevRangeRatio: (atrSum / 20) > 0 ? (Number(p.high) - Number(p.low)) / (atrSum / 20) : 1.0
+      });
+    }
+    out[sym] = m;
+  }
+  return out;
+}
+
 function addVwap(dayBars) {
   let pv = 0, vSum = 0;
   return dayBars.map(b => {
@@ -63,11 +87,7 @@ function addVwap(dayBars) {
   });
 }
 
-/**
- * Exact risk-bounded intraday simulator (real integer shares, ₹15K capital guardrails,
- * max risk per trade = riskBudget ₹225–₹300, max MIS leverage capped at notionalCap).
- */
-function simExactMisTrade({ bars, entryIdx, side, stopPrice, squareOffMins = 15 * 60 + 15, notionalCap = 45000, riskBudget = 300, slipBps = 4, useFixedNotional = false }) {
+function simExactMisTrade({ bars, entryIdx, side, stopPrice, squareOffMins = 15 * 60, notionalCap = 45000, riskBudget = 300, slipBps = 4, useFixedNotional = false }) {
   if (entryIdx >= bars.length) return null;
   const rawEntry = bars[entryIdx].open;
   if (!(rawEntry > 0)) return null;
@@ -76,21 +96,16 @@ function simExactMisTrade({ bars, entryIdx, side, stopPrice, squareOffMins = 15 
   const riskPerShare = side === 'BUY' ? (entry - stopPrice) : (stopPrice - entry);
   if (!(riskPerShare > entry * 0.003)) return null;
 
-  let qty;
-  if (useFixedNotional) {
-    qty = Math.max(1, Math.floor(notionalCap / entry));
-  } else {
-    const qtyByRisk = Math.floor(riskBudget / riskPerShare);
-    const qtyByMargin = Math.floor(notionalCap / entry);
-    qty = Math.min(qtyByRisk, qtyByMargin);
-  }
+  const qty = useFixedNotional
+    ? Math.max(1, Math.floor(notionalCap / entry))
+    : Math.min(Math.floor(riskBudget / riskPerShare), Math.floor(notionalCap / entry));
   if (qty < 1 || qty * entry < 6000) return null;
 
   let exitRaw = bars[bars.length - 1].close;
-  let exitReason = 'EOD_SQOFF';
+  let exitReason = 'EOD_CAS_SAFE';
   for (let j = entryIdx; j < bars.length; j++) {
     const b = bars[j];
-    if (b.mins >= squareOffMins) { exitRaw = b.open; exitReason = 'EOD_SQOFF'; break; }
+    if (b.mins >= squareOffMins) { exitRaw = b.open; exitReason = 'EOD_CAS_SAFE'; break; }
     if (side === 'BUY') {
       if (b.open <= stopPrice) { exitRaw = b.open; exitReason = 'SL_GAP'; break; }
       if (b.low <= stopPrice) { exitRaw = stopPrice; exitReason = 'SL'; break; }
@@ -148,7 +163,7 @@ function summarize(trades, startCap = 15000) {
   };
 }
 
-function runS6({ dataBySym, niftyByDay = null, days, syms, minRvol = 1.8, maxPerDay = 2, maxBreakBar = 3, minOrPct = 0.005, maxOrPct = 0.028, notionalCap = 45000, riskBudget = 300, slipBps = 4, useFixedNotional = false, requireBodyMatch = true, useNiftyAlign = true }) {
+function runS6v2({ dataBySym, niftyByDay, dailyCtx, days, syms, minRvol = 1.8, maxPerDay = 2, maxBreakBar = 3, maxPrevRatio = 1.25, asymLong20 = true, notionalCap = 45000, riskBudget = 300, slipBps = 4, useFixedNotional = false }) {
   const openVolAvg = {};
   for (const sym of syms) {
     openVolAvg[sym] = new Map();
@@ -164,29 +179,31 @@ function runS6({ dataBySym, niftyByDay = null, days, syms, minRvol = 1.8, maxPer
   for (const d of days) {
     const nbRaw = niftyByDay ? niftyByDay.get(d) : null;
     const nb = nbRaw && nbRaw.length >= 15 ? addVwap(nbRaw) : null;
+    const nd = dailyCtx['NIFTYBEES']?.get(d);
     const cands = [];
     for (const sym of syms) {
-      const raw = dataBySym[sym].get(d);
-      const avgV = openVolAvg[sym]?.get(d);
-      if (!raw || raw.length < 15 || !avgV) continue;
-      const bars = addVwap(raw);
-      const or = bars[0];
-      const rvol = or.volume / avgV;
+      const raw = dataBySym[sym].get(d), avgV = openVolAvg[sym]?.get(d), sd = dailyCtx[sym]?.get(d);
+      if (!raw || raw.length < 15 || !avgV || !sd) continue;
+      if (sd.prevRangeRatio > maxPrevRatio) continue;
+      const bars = addVwap(raw), or = bars[0], rvol = or.volume / avgV;
       if (rvol < minRvol) continue;
       const orRng = (or.high - or.low) / or.open;
-      if (orRng < minOrPct || orRng > maxOrPct) continue;
+      if (orRng < 0.005 || orRng > 0.028) continue;
       for (let i = 1; i <= maxBreakBar && i < bars.length - 3; i++) {
-        const nBull = !useNiftyAlign || !nb?.[i] || nb[i].close >= nb[i].vwap;
-        const nBear = !useNiftyAlign || !nb?.[i] || nb[i].close <= nb[i].vwap;
-        const bullOk = (!requireBodyMatch || or.close > or.open) && bars[i].close > or.high && bars[i].close > bars[i].vwap && nBull;
-        const bearOk = (!requireBodyMatch || or.close < or.open) && bars[i].close < or.low && bars[i].close < bars[i].vwap && nBear;
-        if (bullOk) { cands.push({ sym, side: 'BUY', rvol: +rvol.toFixed(2), bars, entryIdx: i + 1, sl: or.low }); break; }
-        if (bearOk) { cands.push({ sym, side: 'SELL', rvol: +rvol.toFixed(2), bars, entryIdx: i + 1, sl: or.high }); break; }
+        const nBull = !nb?.[i] || nb[i].close >= nb[i].vwap;
+        const nBear = !nb?.[i] || nb[i].close <= nb[i].vwap;
+        const longOk = !asymLong20 || (sd.above20 && (nd?.above20 ?? true));
+        if (or.close > or.open && bars[i].close > or.high && bars[i].close > bars[i].vwap && nBull && longOk) {
+          cands.push({ sym, side: 'BUY', rvol: +rvol.toFixed(2), bars, entryIdx: i + 1, sl: or.low }); break;
+        }
+        if (or.close < or.open && bars[i].close < or.low && bars[i].close < bars[i].vwap && nBear) {
+          cands.push({ sym, side: 'SELL', rvol: +rvol.toFixed(2), bars, entryIdx: i + 1, sl: or.high }); break;
+        }
       }
     }
     cands.sort((a, b) => b.rvol - a.rvol);
     for (const c of cands.slice(0, maxPerDay)) {
-      const t = simExactMisTrade({ bars: c.bars, entryIdx: c.entryIdx, side: c.side, stopPrice: c.sl, notionalCap, riskBudget, slipBps, useFixedNotional });
+      const t = simExactMisTrade({ bars: c.bars, entryIdx: c.entryIdx, side: c.side, stopPrice: c.sl, squareOffMins: 15 * 60, notionalCap, riskBudget, slipBps, useFixedNotional });
       if (t) trades.push({ ...t, sym: c.sym, rvol: c.rvol });
     }
   }
@@ -226,8 +243,8 @@ function monteCarlo(trades, paths = 5000, startCap = 15000, simTrades = 120) {
 
 function main() {
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
+  const dailyCtx = loadDailyContext(db, [...NSE_30, 'NIFTYBEES']);
 
-  // Dataset A: 60-day clean 15m across 30 Nifty-50 stocks + NIFTYBEES tape benchmark
   const data15 = {}, d15Set = new Set();
   for (const sym of NSE_30) {
     data15[sym] = loadByDay(db, sym, '15m');
@@ -237,59 +254,23 @@ function main() {
   const d15 = [...d15Set].sort();
   const s15 = d15[Math.floor(d15.length * 0.60)];
 
-  // Dataset B: 80-day 5m archive resampled cleanly to 15m across 12 stocks (includes EARLIER Aug 2026!)
   const data5as15 = {}, d80Set = new Set();
   for (const sym of NSE_12) {
     data5as15[sym] = loadByDay(db, sym, '5m', 900);
     for (const d of data5as15[sym].keys()) d80Set.add(d);
   }
   const d80 = [...d80Set].sort();
-  const s80 = d80[Math.floor(d80.length * 0.60)];
 
-  console.log('=================================================================================');
-  console.log('S6 CHAMPION STRESS-TEST: HIGH-RVOL 15m STOCKS-IN-PLAY ORB + NIFTY TAPE ALIGNMENT');
-  console.log(`Dataset A: 30 Stocks x ${d15.length}d (${d15[0]} -> ${d15[d15.length-1]}, OOS >= ${s15})`);
-  console.log(`Dataset B: 12 Stocks x ${d80.length}d from 5m archive (${d80[0]} -> ${d80[d80.length-1]}, OOS >= ${s80})`);
-  console.log('=================================================================================\n');
+  const baseRisk = runS6v2({ dataBySym: data15, niftyByDay: nifty15, dailyCtx, days: d15, syms: NSE_30 });
+  const baseFixed = runS6v2({ dataBySym: data15, niftyByDay: nifty15, dailyCtx, days: d15, syms: NSE_30, useFixedNotional: true });
 
-  // 1. Exact Risk-Sized (₹300/trade max risk = 2% of ₹15K, cap ₹45K MIS) vs Fixed Notional ₹45K
-  const baseTradesFixed = runS6({ dataBySym: data15, niftyByDay: nifty15, days: d15, syms: NSE_30, minRvol: 1.8, maxPerDay: 2, maxBreakBar: 3, notionalCap: 45000, useFixedNotional: true });
-  const baseTradesRisk = runS6({ dataBySym: data15, niftyByDay: nifty15, days: d15, syms: NSE_30, minRvol: 1.8, maxPerDay: 2, maxBreakBar: 3, notionalCap: 45000, riskBudget: 300, useFixedNotional: false });
-
-  console.log('--- 1. EXACT POSITION SIZING COMPARISON (₹15,000 ACCOUNT, MAX 3x MIS = ₹45K) ---');
-  for (const [label, trs] of [['Fixed ₹45K MIS', baseTradesFixed], ['Risk-Bounded ₹300/trade (2% cap, <=₹45K)', baseTradesRisk]]) {
-    const tr = summarize(trs.filter(t => t.date < s15));
-    const oos = summarize(trs.filter(t => t.date >= s15));
-    const full = summarize(trs);
-    console.log(`${label}:`);
-    console.log(`   TRAIN: ${tr.trades} tr | WR ${tr.wr}% | PF ${tr.netPf}x (Gross ${tr.grossPf}x) | AvgR ${tr.avgR}R | Net ₹${tr.netPnl} (Fees ₹${tr.fees}) | DD ${tr.maxDdPct}% | Sh ${tr.sharpe}`);
-    console.log(`   OOS  : ${oos.trades} tr | WR ${oos.wr}% | PF ${oos.netPf}x (Gross ${oos.grossPf}x) | AvgR ${oos.avgR}R | Net ₹${oos.netPnl} (Fees ₹${oos.fees}) | DD ${oos.maxDdPct}% | Sh ${oos.sharpe}`);
-    console.log(`   FULL : ${full.trades} tr | WR ${full.wr}% | PF ${full.netPf}x | Payoff ${full.payoff}:1 | Net ₹${full.netPnl} | DD ${full.maxDdPct}% | Sh ${full.sharpe}\n`);
-  }
-
-  // 2. Outlier Removal Test (Drop Top-1, Top-2, Top-3 biggest winners!)
-  console.log('--- 2. OUTLIER ROBUSTNESS CHECK (Risk-Bounded ₹300/trade, Drop Biggest Winners) ---');
-  const sortedByPnl = [...baseTradesRisk].sort((a, b) => b.netPnl - a.netPnl);
-  console.log('Top-5 Winners:', sortedByPnl.slice(0, 5).map(t => `${t.date} ${t.sym} ${t.side} RVOL=${t.rvol}x +₹${t.netPnl} (${t.rMult}R)`).join(' | '));
-  console.log('Top-3 Losers :', sortedByPnl.slice(-3).map(t => `${t.date} ${t.sym} ${t.side} RVOL=${t.rvol}x ₹${t.netPnl} (${t.rMult}R)`).join(' | '));
-  for (const dropK of [0, 1, 2, 3]) {
-    const kept = sortedByPnl.slice(dropK);
-    const full = summarize(kept);
-    const oos = summarize(kept.filter(t => t.date >= s15));
-    console.log(`   Drop Top-${dropK}: Full ${full.trades} tr | PF ${full.netPf}x | Net ₹${full.netPnl} | OOS PF ${oos.netPf}x | OOS Net ₹${oos.netPnl}`);
-  }
-
-  // 3. 27-Combo Parameter Plateau (RVOL x MaxTrades x BreakoutWindow)
-  console.log('\n--- 3. 27-COMBO PARAMETER PLATEAU (NO OVERFITTING CLIFFS!) ---');
-  const rvols = [1.5, 1.8, 2.1];
-  const maxDs = [1, 2, 3];
-  const wins = [2, 3, 4];
-  let passBoth = 0, posFull = 0;
+  const sortedByPnl = [...baseRisk].sort((a, b) => b.netPnl - a.netPnl);
+  let posFull = 0, passBoth = 0;
   const plateau = [];
-  for (const rv of rvols) {
-    for (const md of maxDs) {
-      for (const wb of wins) {
-        const trs = runS6({ dataBySym: data15, niftyByDay: nifty15, days: d15, syms: NSE_30, minRvol: rv, maxPerDay: md, maxBreakBar: wb, notionalCap: 45000, riskBudget: 300, useFixedNotional: false });
+  for (const rv of [1.5, 1.8, 2.1]) {
+    for (const md of [1, 2, 3]) {
+      for (const wb of [2, 3, 4]) {
+        const trs = runS6v2({ dataBySym: data15, niftyByDay: nifty15, dailyCtx, days: d15, syms: NSE_30, minRvol: rv, maxPerDay: md, maxBreakBar: wb });
         const tr = summarize(trs.filter(t => t.date < s15));
         const oos = summarize(trs.filter(t => t.date >= s15));
         const full = summarize(trs);
@@ -299,65 +280,55 @@ function main() {
       }
     }
   }
-  console.log(`   Profitable Full: ${posFull}/27 (${Math.round(posFull/27*100)}%) | Profitable BOTH Train & OOS: ${passBoth}/27 (${Math.round(passBoth/27*100)}%)`);
-  console.log(`   Median Full PF: ${plateau.map(p => p.fullPf).sort((a,b)=>a-b)[13]}x | Min Full PF: ${Math.min(...plateau.map(p => p.fullPf))}x | Max Full PF: ${Math.max(...plateau.map(p => p.fullPf))}x`);
 
-  // 4. Slippage Stress Ladder (2, 4, 6, 8 bps per side)
-  console.log('\n--- 4. SLIPPAGE STRESS LADDER (Risk-Bounded ₹300/trade) ---');
-  const slipResults = [];
-  for (const sb of [2, 4, 6, 8]) {
-    const trs = runS6({ dataBySym: data15, niftyByDay: nifty15, days: d15, syms: NSE_30, minRvol: 1.8, maxPerDay: 2, maxBreakBar: 3, notionalCap: 45000, riskBudget: 300, slipBps: sb });
+  const slipResults = [2, 4, 6, 8].map(sb => {
+    const trs = runS6v2({ dataBySym: data15, niftyByDay: nifty15, dailyCtx, days: d15, syms: NSE_30, slipBps: sb });
     const tr = summarize(trs.filter(t => t.date < s15));
     const oos = summarize(trs.filter(t => t.date >= s15));
     const full = summarize(trs);
-    slipResults.push({ slipBps: sb, trPf: tr.netPf, trNet: tr.netPnl, oosPf: oos.netPf, oosNet: oos.netPnl, fullPf: full.netPf, fullNet: full.netPnl });
-    console.log(`   ${sb} bps/side (${sb*2} bps RT): Train PF ${tr.netPf}x (₹${tr.netPnl}) | OOS PF ${oos.netPf}x (₹${oos.netPnl}) | Full PF ${full.netPf}x (₹${full.netPnl})`);
-  }
+    return { slipBps: sb, trPf: tr.netPf, trNet: tr.netPnl, oosPf: oos.netPf, oosNet: oos.netPnl, fullPf: full.netPf, fullNet: full.netPnl };
+  });
 
-  // 5. Independent Earlier-Month Check (Dataset B: 80d 5m -> 15m across 12 stocks, Aug-Dec 2026!)
-  console.log('\n--- 5. INDEPENDENT DATASET B CHECK (80-Day 5m Archive Resampled -> 15m, 12 Stocks, Aug-Dec 2026) ---');
-  const tr80 = runS6({ dataBySym: data5as15, days: d80, syms: NSE_12, minRvol: 1.8, maxPerDay: 2, maxBreakBar: 3, notionalCap: 45000, riskBudget: 300 });
-  const tr80Pre = summarize(tr80.filter(t => t.date < '2026-09-15')); // Pure Aug-midSep unseen window!
+  const tr80 = runS6v2({ dataBySym: data5as15, niftyByDay: nifty15, dailyCtx, days: d80, syms: NSE_12 });
+  const tr80Pre = summarize(tr80.filter(t => t.date < '2026-09-15'));
   const tr80Full = summarize(tr80);
-  console.log(`   Unseen Aug-MidSep Window: ${tr80Pre.trades} tr | WR ${tr80Pre.wr}% | PF ${tr80Pre.netPf}x (Gross ${tr80Pre.grossPf}x) | Net ₹${tr80Pre.netPnl}`);
-  console.log(`   Full 80d (12 Stocks)    : ${tr80Full.trades} tr | WR ${tr80Full.wr}% | PF ${tr80Full.netPf}x (Gross ${tr80Full.grossPf}x) | Net ₹${tr80Full.netPnl} | DD ${tr80Full.maxDdPct}%`);
+  const bySide = { BUY: summarize(baseRisk.filter(t => t.side === 'BUY')), SELL: summarize(baseRisk.filter(t => t.side === 'SELL')) };
+  const mc = monteCarlo(baseRisk, 5000, 15000, 120);
 
-  // 6. Per-Symbol & Side Breakdown
-  const bySide = { BUY: summarize(baseTradesRisk.filter(t => t.side === 'BUY')), SELL: summarize(baseTradesRisk.filter(t => t.side === 'SELL')) };
-  const uniqueSyms = new Set(baseTradesRisk.map(t => t.sym)).size;
-  console.log(`\n--- 6. BREADTH & DIRECTIONAL BALANCE (${uniqueSyms} distinct stocks traded) ---`);
-  console.log(`   LONG  (BUY) : ${bySide.BUY.trades} tr | WR ${bySide.BUY.wr}% | PF ${bySide.BUY.netPf}x | Net ₹${bySide.BUY.netPnl}`);
-  console.log(`   SHORT (SELL): ${bySide.SELL.trades} tr | WR ${bySide.SELL.wr}% | PF ${bySide.SELL.netPf}x | Net ₹${bySide.SELL.netPnl}`);
-
-  // 7. 5,000-Path Bootstrap Monte Carlo (6-month ~120 trades horizon on ₹15,000 capital)
-  const mc = monteCarlo(baseTradesRisk, 5000, 15000, 120);
-  console.log('\n--- 7. 5,000-PATH BOOTSTRAP MONTE CARLO (120 TRADES ~ 6 MONTHS ON ₹15,000) ---');
-  console.log(`   P(Profit): ${mc.probProfitPct}% | P(50% Ruin): ${mc.probRuin50Pct}% | P5: ₹${mc.p5Net} | Median: +₹${mc.medianNet} | P95: +₹${mc.p95Net} | Median MaxDD: ${mc.medianMaxDdPct}% | P95 MaxDD: ${mc.p95MaxDdPct}%`);
-
-  fs.writeFileSync(OUT_FILE, JSON.stringify({
+  const result = {
     generatedAt: new Date().toISOString(),
-    strategyId: 'S6_ZARATTINI_RVOL15_ORB',
-    name: 'High-RVOL (>=1.8x) 15m Stocks-In-Play Opening Range Breakout',
+    strategyId: 'S6_V2_RVOL15_FUEL_CAS',
+    name: 'S6 v2 High-RVOL 15m Stocks-In-Play ORB (Fuel<=1.25x + Asym 20-DMA + CAS 15:08 Safe Exit)',
+    casSquareOffNote: 'Backtested conservatively at 15:00 IST exit; live engine squares off at 15:08 IST (4m ahead of Zerodha 15:12 CAS RMS sweep -> zero ₹59 penalty)',
     datasetA: { stocks: NSE_30.length, days: d15.length, first: d15[0], split: s15, last: d15[d15.length - 1] },
     riskBounded: {
-      train: summarize(baseTradesRisk.filter(t => t.date < s15)),
-      oos: summarize(baseTradesRisk.filter(t => t.date >= s15)),
-      full: summarize(baseTradesRisk)
+      train: summarize(baseRisk.filter(t => t.date < s15)),
+      oos: summarize(baseRisk.filter(t => t.date >= s15)),
+      full: summarize(baseRisk)
     },
     fixedNotional45k: {
-      train: summarize(baseTradesFixed.filter(t => t.date < s15)),
-      oos: summarize(baseTradesFixed.filter(t => t.date >= s15)),
-      full: summarize(baseTradesFixed)
+      train: summarize(baseFixed.filter(t => t.date < s15)),
+      oos: summarize(baseFixed.filter(t => t.date >= s15)),
+      full: summarize(baseFixed)
     },
     outlierDrops: [0, 1, 2, 3].map(k => ({ dropTopK: k, full: summarize(sortedByPnl.slice(k)), oos: summarize(sortedByPnl.slice(k).filter(t => t.date >= s15)) })),
     plateauSummary: { totalCombos: 27, profitableFull: posFull, profitableBothTrainAndOos: passBoth, plateau },
     slippageLadder: slipResults,
     independentAugSepCheck: { unseenAugMidSep: tr80Pre, full80d12Stocks: tr80Full },
     bySide,
-    distinctSymbolsTraded: uniqueSyms,
+    distinctSymbolsTraded: new Set(baseRisk.map(t => t.sym)).size,
     monteCarlo5000: mc,
-    sampleTrades: baseTradesRisk.slice(-20)
-  }, null, 2));
+    sampleTrades: baseRisk.slice(-20)
+  };
+
+  fs.writeFileSync(OUT_FILE, JSON.stringify(result, null, 2));
+  console.log('=== S6 v2 CAS-SAFE PROOF LOCKED ===');
+  console.log('Train:', result.riskBounded.train);
+  console.log('OOS  :', result.riskBounded.oos);
+  console.log('Full :', result.riskBounded.full);
+  console.log('Plateau:', `${posFull}/27 Full | ${passBoth}/27 BOTH Train & OOS`);
+  console.log('By Side:', bySide);
+  console.log('5K Monte Carlo:', mc);
   db.close();
 }
 

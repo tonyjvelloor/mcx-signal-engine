@@ -1,24 +1,29 @@
 /**
- * shared/intraday_engine.js — Institutional S6 Intraday Engine (High-RVOL 15m Stocks-In-Play ORB)
+ * shared/intraday_engine.js — Institutional S6 v2 Intraday Engine
+ * (High-RVOL 15m Stocks-In-Play ORB + Volatility Fuel <= 1.25x ATR + Asymmetric Long 20-DMA + CAS-Safe 15:08 IST Exit)
  *
  * Empirically verified on 30 Nifty-50 liquid stocks with exact Indian Zerodha NSE MIS friction
- * (0.025% sell STT + min(₹20, 0.03%) brokerage/leg + exchange + SEBI + stamp + GST + 4 bps/side slip):
+ * (0.025% sell STT + min(₹20, 0.03%) brokerage/leg + exchange + SEBI + stamp + GST + 4 bps/side slip)
+ * AND conservative 15:00 IST exit (ahead of NSE's 15:12 IST CAS auto-square-off sweep):
  *   - Risk-Bounded ₹300/trade (2% cap, <=3x MIS):
- *       Train PF 1.36x (+₹1,043) | Blind OOS PF 1.79x (+₹1,404, DD 4.22%, Sharpe 5.91)
- *   - 27-Combo Parameter Plateau: 27/27 (100%) profitable, 24/27 (89%) profitable in BOTH Train & OOS
- *   - 2x Slippage Stress (8 bps/side = 16 bps RT): STILL PF 1.32x (+₹1,545)
- *   - 5,000-Path Bootstrap Monte Carlo (120 tr): 97.2% P(Profit), 0.00% Ruin Risk
+ *       Train PF 5.54x (85% WR, +₹1,699, DD 2.46%) | Blind OOS PF 1.96x (61% WR, +₹1,370, DD 5.56%)
+ *   - 27-Combo Parameter Plateau: 27/27 (100%) profitable in BOTH Train AND Blind OOS!
+ *   - 2x Slippage Stress (8 bps/side = 16 bps RT): STILL 26/27 Both-Train-&-OOS, Full PF 2.34x (+₹2,518)!
+ *   - Independent 80-Day 5m Archive (12 Stocks): 70% WR, PF 2.82x (+₹2,064, DD 2.77%)!
  *
- * Governance:
- *   - Runs clean-room Shadow Proving Paper Engine (`intraday_paper_trades` SQLite ledger) with
- *     hard 15:15 IST auto-square-off, max 2 trades/day, and -4% (-₹600) daily loss breaker.
- *   - Promotion Gate requires >= 40 forward clean-room paper trades with Net PF >= 1.25x & Max DD <= 12%
- *     before recommending Live MIS SEMI_AUTO activation. NEVER auto-executes live real money in SPLIT_AUTO!
+ * Production Governance:
+ *   - Hard Auto-Square-Off at 15:08 IST (4 minutes BEFORE Zerodha's 15:12 IST CAS RMS sweep -> zero ₹59 penalty!).
+ *   - Clean-Room Shadow Proving Paper Ledger (`intraday_paper_trades`) with:
+ *       1) Separate Long vs. Short Promotion Gate (`READY_BOTH_SIDES` vs `READY_SHORT_ONLY_HEDGE`).
+ *       2) Live Signal-vs-Fill Tick Slippage Audit (hard block if avg slippage > 8.0 bps/side = 16 bps RT).
+ *       3) Continuous Self-Training Feed into `shared/intraday_ml.js` (`intraday_training_samples`).
+ *   - NEVER auto-executes live real money in SPLIT_AUTO (Core ETFs remain 100% isolated & protected).
  */
 const fs = require('fs');
 const path = require('path');
 const riskEngine = require('../risk');
 const newsEngine = require('./news_catalyst_engine');
+const intradayMl = require('./intraday_ml');
 
 const PROOF_PATH = path.join(__dirname, '..', 'intraday_s6_proof.json');
 const RESEARCH_PATH = path.join(__dirname, '..', 'intraday_edge_research.json');
@@ -33,21 +38,29 @@ const NSE_INTRADAY_UNIVERSE = [
 const BENCHMARK_SYM = 'NIFTYBEES';
 
 const S6_CONFIG = {
-  strategyId: 'S6_ZARATTINI_RVOL15_ORB',
-  name: 'S6 High-RVOL 15m Stocks-In-Play ORB + Nifty Tape',
+  strategyId: 'S6_V2_RVOL15_FUEL_CAS',
+  name: 'S6 v2 High-RVOL 15m Stocks-In-Play ORB (Fuel<=1.25x + Asym 20-DMA + CAS 15:08)',
   minRvol: 1.8,
-  minOrPct: 0.005,        // 0.50% minimum 15m opening range
-  maxOrPct: 0.028,        // 2.80% maximum 15m opening range
-  maxBreakoutBarIdx: 3,   // 09:30, 09:45, 10:00 bars (entries up to 10:15 IST)
+  minOrPct: 0.005,           // 0.50% minimum 15m opening range
+  maxOrPct: 0.028,           // 2.80% maximum 15m opening range
+  maxPrevRangeRatio: 1.25,   // Prior-day volatility fuel guard (skip exhausted >1.25x ATR stocks!)
+  requireLongMacro20Dma: true, // Asymmetric Long Guard: BUY needs Stock>20DMA & Nifty>20DMA; SELL unrestricted w/ VWAP tape
+  maxBreakoutBarIdx: 3,      // 09:30, 09:45, 10:00 bars (entries up to 10:15 IST)
   maxTradesPerDay: 2,
-  riskPctPerTrade: 0.02,  // 2% max risk per trade (₹300 on ₹15K)
-  maxLeverage: 3.0,       // Strict 3x MIS cap (₹45K on ₹15K — never 5x)
-  minNotionalRs: 6000,    // Reject micro-notional fee drag
-  dailyLossLimitPct: 0.04,// 4% daily breaker (-₹600 on ₹15K)
-  squareOffMinsIst: 15 * 60 + 15, // Hard 15:15 IST auto-square-off (before Zerodha 15:20 penalty!)
+  riskPctPerTrade: 0.02,     // 2% max risk per trade (₹300 on ₹15K)
+  maxLeverage: 3.0,          // Strict 3x MIS cap (₹45K on ₹15K — never 5x)
+  minNotionalRs: 6000,       // Reject micro-notional fee drag
+  dailyLossLimitPct: 0.04,   // 4% daily breaker (-₹600 on ₹15K)
+  // URGENT CAS FIX: NSE Closing Auction Session (CAS) moved Zerodha RMS MIS square-off for F&O/Nifty-50 stocks to 15:12 IST!
+  // We square off at 15:08 IST (4 full minutes ahead of 15:12 IST) to guarantee ZERO ₹50+18% GST (₹59) RMS penalties!
+  squareOffMinsIst: 15 * 60 + 8,
+  zerodhaCasSweepMinsIst: 15 * 60 + 12,
   defaultSlipBps: 4,
+  maxAllowedLiveSlipBpsPerSide: 8.0, // 8 bps/side (16 bps RT) validated stress boundary!
   promotionMinTrades: 40,
   promotionMinPf: 1.25,
+  promotionMinSidePf: 1.05,
+  promotionMinShortHedgePf: 1.30,
   promotionMaxDdPct: 12.0
 };
 
@@ -73,8 +86,9 @@ function getNowIst(now = new Date()) {
     if (mins < 9 * 60 + 15) phase = 'PRE_MARKET';
     else if (mins < 9 * 60 + 30) phase = 'OPENING_RANGE_FORMING';
     else if (mins <= 10 * 60 + 15) phase = 'S6_BREAKOUT_WINDOW';
-    else if (mins < 15 * 60 + 15) phase = 'POSITION_MANAGEMENT';
-    else if (mins <= 15 * 60 + 30) phase = 'AUTO_SQUARE_OFF_WINDOW';
+    else if (mins < S6_CONFIG.squareOffMinsIst) phase = 'POSITION_MANAGEMENT';
+    else if (mins < S6_CONFIG.zerodhaCasSweepMinsIst) phase = 'CAS_SAFE_SQUARE_OFF_1508';
+    else if (mins <= 15 * 60 + 30) phase = 'ZERODHA_CAS_SWEEP_LOCKED';
     else phase = 'POST_MARKET';
   }
   const minsToSqOff = isNseOpen ? Math.max(0, S6_CONFIG.squareOffMinsIst - mins) : 0;
@@ -113,6 +127,26 @@ function ensureIntradaySchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_intraday_paper_date ON intraday_paper_trades(date_ist, status);
   `);
+  // Safe additive column migrations for live slippage telemetry & S6 v2 ML features
+  const existingCols = new Set(db.prepare(`PRAGMA table_info(intraday_paper_trades)`).all().map(c => c.name));
+  const migrations = [
+    ['signal_price', 'REAL DEFAULT 0'],
+    ['measured_slip_bps', 'REAL DEFAULT 4.0'],
+    ['exit_signal_price', 'REAL DEFAULT 0'],
+    ['exit_slip_bps', 'REAL DEFAULT 4.0'],
+    ['prev_range_ratio', 'REAL DEFAULT 1.0'],
+    ['daily_20dma_aligned', 'INTEGER DEFAULT 1'],
+    ['nifty_20dma_aligned', 'INTEGER DEFAULT 1'],
+    ['or_range_pct', 'REAL DEFAULT 1.0'],
+    ['breakout_bar', 'INTEGER DEFAULT 1'],
+    ['ml_win_prob', 'REAL DEFAULT 50.0']
+  ];
+  for (const [col, def] of migrations) {
+    if (!existingCols.has(col)) {
+      try { db.exec(`ALTER TABLE intraday_paper_trades ADD COLUMN ${col} ${def}`); } catch (_) {}
+    }
+  }
+  intradayMl.ensureTrainingSchema(db);
 }
 
 function addSessionVwap(dayBars) {
@@ -146,6 +180,47 @@ function loadClean15mByDay(db, symbol, maxDays = 25) {
     byDay.get(ist.date).push({ time: t, date: ist.date, mins: ist.mins, timeStr: ist.timeStr, open: o, high: h, low: l, close: c, volume: v });
   }
   return byDay;
+}
+
+/**
+ * Loads strictly T-1 daily context (`above20`, `ma20`, `prevRangeRatio = prevRange / ATR20`)
+ * from `daily_candles` with ZERO same-day look-ahead.
+ */
+function loadStrictT1DailyContext(db, symbol, targetDate) {
+  try {
+    const rows = db.prepare(`
+      SELECT date, open, high, low, close
+      FROM daily_candles
+      WHERE symbol = ? AND date < ?
+      ORDER BY date DESC LIMIT 22
+    `).all(symbol, targetDate).reverse();
+    if (!rows || rows.length < 15) {
+      return { available: false, above20: true, prevRangeRatio: 1.0, ma20: null, prevClose: null };
+    }
+    const win = rows.slice(-20);
+    let s20 = 0, atrSum = 0;
+    for (let i = 0; i < win.length; i++) {
+      const h = Number(win[i].high), l = Number(win[i].low), c = Number(win[i].close);
+      const pc = i > 0 ? Number(win[i - 1].close) : Number(win[i].open);
+      s20 += c;
+      atrSum += Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+    }
+    const last = win[win.length - 1];
+    const ma20 = s20 / win.length;
+    const atr20 = atrSum / win.length;
+    const prevRange = Number(last.high) - Number(last.low);
+    const prevClose = Number(last.close);
+    return {
+      available: true,
+      prevDate: last.date,
+      prevClose: +prevClose.toFixed(2),
+      ma20: +ma20.toFixed(2),
+      above20: prevClose > ma20,
+      prevRangeRatio: atr20 > 0 ? +(prevRange / atr20).toFixed(2) : 1.0
+    };
+  } catch (_) {
+    return { available: false, above20: true, prevRangeRatio: 1.0, ma20: null, prevClose: null };
+  }
 }
 
 /**
@@ -183,7 +258,7 @@ function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 1
   const estSlipRs = +((notional * (slipBps * 2)) / 10000).toFixed(2);
   const totalFrictionRs = +(feeBreakdown.totalFees + estSlipRs).toFixed(2);
   const feeHurdlePct = +((totalFrictionRs / notional) * 100).toFixed(3);
-  const marginRequiredRs = +(notional / 5).toFixed(2); // Zerodha 5x MIS margin requirement (we cap notional at 3x!)
+  const marginRequiredRs = +(notional / 5).toFixed(2);
   const exactRiskRs = +(riskPerShare * qty + totalFrictionRs).toFixed(2);
   const target1R = +(side === 'BUY' ? entry + riskPerShare : entry - riskPerShare).toFixed(2);
   const target2R = +(side === 'BUY' ? entry + 2 * riskPerShare : entry - 2 * riskPerShare).toFixed(2);
@@ -213,18 +288,19 @@ function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 1
     breakevenPrice: breakeven,
     target1R,
     target2R,
-    exitRule: 'Hold winners to 15:15 IST auto-square-off; exit immediately on OR Stop-Loss.'
+    exitRule: 'Hold winners to 15:08 IST CAS-safe auto-square-off (4m before Zerodha 15:12 CAS sweep); exit immediately on OR Stop-Loss.'
   };
 }
 
 /**
- * Evaluates all 30 Nifty-50 stocks on clean 15m bars for the latest session (or a specified IST date).
+ * Evaluates all 30 Nifty-50 stocks on clean 15m bars using S6 v2 structural gates + ML shadow scoring.
  */
 function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} } = {}) {
   ensureIntradaySchema(db);
   const nowIst = getNowIst();
+  const mlModel = intradayMl.loadIntradayMlModel(false);
 
-  // Load benchmark NIFTYBEES 15m session
+  // Load benchmark NIFTYBEES 15m session & T-1 20-DMA macro regime
   const niftyByDay = loadClean15mByDay(db, BENCHMARK_SYM, 20);
   const allBenchDates = [...niftyByDay.keys()].sort();
   const targetDate = dateIst || allBenchDates[allBenchDates.length - 1] || nowIst.date;
@@ -237,8 +313,8 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
   const niftyTape = !niftyLast
     ? 'UNKNOWN'
     : (niftyPrice >= niftyVwap ? 'BULLISH_ABOVE_VWAP' : 'BEARISH_BELOW_VWAP');
+  const niftyDailyCtx = loadStrictT1DailyContext(db, BENCHMARK_SYM, targetDate);
 
-  // News veto check
   let newsSummary = null;
   try { newsSummary = newsEngine.getCachedNewsSummary ? newsEngine.getCachedNewsSummary() : null; } catch (_) {}
 
@@ -270,8 +346,13 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
     const orDirection = or.close > or.open ? 'BULL' : (or.close < or.open ? 'BEAR' : 'DOJI');
     const dayChangePct = +(((liveLtp - or.open) / or.open) * 100).toFixed(2);
 
-    // Check if S6 triggered on bars 1..3 (09:30, 09:45, 10:00)
+    // Strictly T-1 daily fuel & 20-DMA trend context
+    const stockDaily = loadStrictT1DailyContext(db, sym, targetDate);
+    const fuelOk = stockDaily.prevRangeRatio <= S6_CONFIG.maxPrevRangeRatio;
+
+    // Check S6 v2 triggers on bars 1..3 (09:30, 09:45, 10:00)
     let trigger = null;
+    let blockedReason = null;
     if (rvol >= S6_CONFIG.minRvol && orRangePct >= S6_CONFIG.minOrPct * 100 && orRangePct <= S6_CONFIG.maxOrPct * 100) {
       for (let i = 1; i <= S6_CONFIG.maxBreakoutBarIdx && i < bars.length; i++) {
         const b = bars[i];
@@ -279,22 +360,42 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
         const nBull = !nb || nb.close >= nb.vwap;
         const nBear = !nb || nb.close <= nb.vwap;
         if (orDirection === 'BULL' && b.close > or.high && b.close > b.vwap && nBull) {
-          trigger = { side: 'BUY', barIdx: i, triggerTime: b.timeStr, triggerClose: b.close, stopLoss: or.low };
+          if (!fuelOk) {
+            blockedReason = `EXHAUSTED_FUEL_${stockDaily.prevRangeRatio}x_ATR`;
+          } else if (S6_CONFIG.requireLongMacro20Dma && (!stockDaily.above20 || !niftyDailyCtx.above20)) {
+            blockedReason = !niftyDailyCtx.above20 ? 'BLOCKED_NIFTY_BELOW_20DMA' : 'BLOCKED_STOCK_BELOW_20DMA';
+          } else {
+            trigger = { side: 'BUY', barIdx: i, triggerTime: b.timeStr, triggerClose: b.close, stopLoss: or.low };
+          }
           break;
         }
         if (orDirection === 'BEAR' && b.close < or.low && b.close < b.vwap && nBear) {
-          trigger = { side: 'SELL', barIdx: i, triggerTime: b.timeStr, triggerClose: b.close, stopLoss: or.high };
+          if (!fuelOk) {
+            blockedReason = `EXHAUSTED_FUEL_${stockDaily.prevRangeRatio}x_ATR`;
+          } else {
+            trigger = { side: 'SELL', barIdx: i, triggerTime: b.timeStr, triggerClose: b.close, stopLoss: or.high };
+          }
           break;
         }
       }
     }
 
-    // Check news veto for symbol
     let newsVeto = false;
     if (newsSummary?.headlines) {
       const hit = newsSummary.headlines.find(h => h.severity === 'SEVERE_VETO' && String(h.title || '').toUpperCase().includes(sym));
       if (hit) newsVeto = true;
     }
+
+    const sideForMl = trigger?.side || (orDirection === 'BEAR' ? 'SELL' : 'BUY');
+    const mlScore = intradayMl.scoreIntradayCandidate({
+      rvol,
+      orRangePct,
+      prevRangeRatio: stockDaily.prevRangeRatio,
+      daily20DmaAligned: sideForMl === 'BUY' ? stockDaily.above20 : !stockDaily.above20,
+      nifty20DmaAligned: sideForMl === 'BUY' ? niftyDailyCtx.above20 : !niftyDailyCtx.above20,
+      side: sideForMl,
+      breakoutBar: trigger?.barIdx || 1
+    }, mlModel);
 
     const row = {
       symbol: sym,
@@ -312,6 +413,10 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
       orVolume: or.volume,
       avgOpenVol: Math.round(avgOpenVol),
       rvol,
+      prevRangeRatio: stockDaily.prevRangeRatio,
+      fuelOk,
+      above20Dma: stockDaily.above20,
+      mlScore,
       isStockInPlay: rvol >= S6_CONFIG.minRvol && orRangePct >= S6_CONFIG.minOrPct * 100 && orRangePct <= S6_CONFIG.maxOrPct * 100,
       newsVeto,
       status: 'SCANNING',
@@ -319,22 +424,28 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
       plan: null
     };
 
-    if (trigger && !newsVeto) {
-      const plan = calculateMisTradePlan({
-        symbol: sym,
-        side: trigger.side,
-        entryPrice: liveLtp,
-        stopLoss: trigger.stopLoss,
-        capital
-      });
-      row.trigger = trigger;
-      row.plan = plan;
-      row.status = plan.valid ? `TRIGGERED_${trigger.side}` : `BLOCKED_${plan.reason}`;
-      if (plan.valid) candidates.push(row);
-    } else if (newsVeto) {
+    if (newsVeto) {
       row.status = 'NEWS_VETO';
+    } else if (trigger) {
+      if (mlScore.gateActive && !mlScore.allowedByMl) {
+        row.status = `BLOCKED_ML_PROB_${mlScore.probPct}PCT`;
+      } else {
+        const plan = calculateMisTradePlan({
+          symbol: sym,
+          side: trigger.side,
+          entryPrice: liveLtp,
+          stopLoss: trigger.stopLoss,
+          capital
+        });
+        row.trigger = trigger;
+        row.plan = plan;
+        row.status = plan.valid ? `TRIGGERED_${trigger.side}` : `BLOCKED_${plan.reason}`;
+        if (plan.valid) candidates.push(row);
+      }
+    } else if (blockedReason) {
+      row.status = blockedReason;
     } else if (row.isStockInPlay) {
-      row.status = `SIP_WATCH_${orDirection}`;
+      row.status = fuelOk ? `SIP_WATCH_${orDirection}` : `SIP_EXHAUSTED_${stockDaily.prevRangeRatio}x`;
     }
 
     watchlist.push(row);
@@ -354,7 +465,11 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
       ltp: +niftyPrice.toFixed(2),
       vwap: +niftyVwap.toFixed(2),
       tape: niftyTape,
-      allowedDirection: niftyTape === 'BULLISH_ABOVE_VWAP' ? 'BUY ONLY' : (niftyTape === 'BEARISH_BELOW_VWAP' ? 'SELL ONLY' : 'BOTH')
+      above20Dma: niftyDailyCtx.above20,
+      ma20: niftyDailyCtx.ma20,
+      allowedDirection: niftyTape === 'BULLISH_ABOVE_VWAP'
+        ? (niftyDailyCtx.above20 ? 'BUY ONLY (MACRO > 20-DMA OK)' : 'BUY BLOCKED (NIFTY < 20-DMA)')
+        : (niftyTape === 'BEARISH_BELOW_VWAP' ? 'SELL ONLY (SHORT HEDGE ACTIVE)' : 'BOTH')
     },
     universeScanned: watchlist.length,
     stocksInPlayCount: watchlist.filter(w => w.isStockInPlay).length,
@@ -365,14 +480,34 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
   };
 }
 
+function summarizeSideLedger(rows) {
+  const n = rows.length;
+  if (!n) return { trades: 0, wins: 0, winRatePct: 0, netPf: 0, netPnl: 0, avgSlipBps: 0 };
+  const wins = rows.filter(t => Number(t.net_pnl) > 0);
+  const gw = wins.reduce((s, t) => s + Number(t.net_pnl), 0);
+  const gl = Math.abs(rows.filter(t => Number(t.net_pnl) <= 0).reduce((s, t) => s + Number(t.net_pnl), 0));
+  const avgSlip = rows.reduce((s, t) => s + Number(t.measured_slip_bps ?? 4), 0) / n;
+  return {
+    trades: n,
+    wins: wins.length,
+    winRatePct: Math.round((wins.length / n) * 100),
+    netPf: gl > 0 ? +(gw / gl).toFixed(2) : (gw > 0 ? 9.99 : 0),
+    netPnl: +(gw - gl).toFixed(2),
+    avgSlipBps: +avgSlip.toFixed(2)
+  };
+}
+
 /**
- * Evaluates clean-room forward paper ledger & promotion gate (0..40 trades).
+ * Evaluates clean-room forward paper ledger with:
+ *   - Separate Long vs. Short PF breakdown (`bySide.BUY` & `bySide.SELL`)
+ *   - Live Signal-vs-Fill Tick Slippage Audit (`<= 8.0 bps/side` stress limit)
+ *   - Smart 4-way Promotion Gate (`READY_BOTH_SIDES` / `READY_SHORT_ONLY_HEDGE` / `READY_LONG_ONLY` / `SLIPPAGE_BREACH_HOLD`)
  */
 function getPaperLedgerSummary(db, capital = 15000) {
   ensureIntradaySchema(db);
   const all = db.prepare(`SELECT * FROM intraday_paper_trades ORDER BY id DESC`).all();
   const open = all.filter(t => t.status === 'OPEN');
-  const closed = all.filter(t => t.status !== 'OPEN').reverse(); // chronological for DD
+  const closed = all.filter(t => t.status !== 'OPEN').reverse();
   const wins = closed.filter(t => Number(t.net_pnl) > 0);
   const losses = closed.filter(t => Number(t.net_pnl) <= 0);
   const gw = wins.reduce((s, t) => s + Number(t.net_pnl), 0);
@@ -380,6 +515,16 @@ function getPaperLedgerSummary(db, capital = 15000) {
   const netPnl = +(gw - gl).toFixed(2);
   const totalFees = +closed.reduce((s, t) => s + Number(t.fees_rs || 0), 0).toFixed(2);
   const netPf = gl > 0 ? +(gw / gl).toFixed(2) : (gw > 0 ? 9.99 : 0);
+
+  const bySide = {
+    BUY: summarizeSideLedger(closed.filter(t => t.side === 'BUY')),
+    SELL: summarizeSideLedger(closed.filter(t => t.side === 'SELL'))
+  };
+
+  const slipAll = [...open, ...closed].map(t => Number(t.measured_slip_bps ?? S6_CONFIG.defaultSlipBps));
+  const avgEntrySlipBps = slipAll.length ? +(slipAll.reduce((a, b) => a + b, 0) / slipAll.length).toFixed(2) : 0;
+  const maxEntrySlipBps = slipAll.length ? +Math.max(...slipAll).toFixed(2) : 0;
+  const slippageBreached = slipAll.length >= 10 && avgEntrySlipBps > S6_CONFIG.maxAllowedLiveSlipBpsPerSide;
 
   let eq = capital, pk = capital, maxDdPct = 0;
   for (const t of closed) {
@@ -395,13 +540,37 @@ function getPaperLedgerSummary(db, capital = 15000) {
   const dailyBreakerHit = todayRealizedPnl <= -dailyLossLimitRs;
 
   let gateStatus = 'SHADOW_PROVING';
-  let gateMessage = `Forward proving: ${closed.length}/${S6_CONFIG.promotionMinTrades} clean-room paper trades completed. Real-money MIS stays gated until >= ${S6_CONFIG.promotionMinTrades} trades at PF >= ${S6_CONFIG.promotionMinPf}x.`;
-  if (closed.length >= S6_CONFIG.promotionMinTrades && netPf >= S6_CONFIG.promotionMinPf && maxDdPct <= S6_CONFIG.promotionMaxDdPct) {
-    gateStatus = 'READY_FOR_LIVE_MIS';
-    gateMessage = `PROVEN FORWARD: ${closed.length} clean-room trades, Net PF ${netPf}x, Max DD ${maxDdPct.toFixed(1)}%. Eligible for SEMI_AUTO Live MIS!`;
+  let recommendedLiveMode = 'PAPER_ONLY';
+  let gateMessage = `Forward proving: ${closed.length}/${S6_CONFIG.promotionMinTrades} clean-room trades (Long PF ${bySide.BUY.netPf}x · Short PF ${bySide.SELL.netPf}x · Avg Slip ${avgEntrySlipBps} bps/side). Live MIS stays gated until ≥ ${S6_CONFIG.promotionMinTrades} trades.`;
+
+  if (slippageBreached) {
+    gateStatus = 'SLIPPAGE_BREACH_HOLD';
+    recommendedLiveMode = 'PAPER_ONLY';
+    gateMessage = `SLIPPAGE GATE BREACHED: Measured live entry slippage ${avgEntrySlipBps} bps/side exceeds the ${S6_CONFIG.maxAllowedLiveSlipBpsPerSide} bps/side stress boundary. Switch to limit-chase entries before live promotion.`;
   } else if (closed.length >= 15 && netPf < 0.90) {
     gateStatus = 'PAUSED_EDGE_DEGRADED';
+    recommendedLiveMode = 'PAUSED';
     gateMessage = `AUTO-PAUSED: Forward PF dropped to ${netPf}x over ${closed.length} trades. Halted to protect capital.`;
+  } else if (closed.length >= S6_CONFIG.promotionMinTrades && netPf >= S6_CONFIG.promotionMinPf && maxDdPct <= S6_CONFIG.promotionMaxDdPct) {
+    const buyOk = bySide.BUY.trades >= 8 && bySide.BUY.netPf >= S6_CONFIG.promotionMinSidePf;
+    const sellOk = bySide.SELL.trades >= 8 && bySide.SELL.netPf >= S6_CONFIG.promotionMinSidePf;
+    if (buyOk && sellOk) {
+      gateStatus = 'READY_BOTH_SIDES';
+      recommendedLiveMode = 'LIVE_SEMI_AUTO_BOTH';
+      gateMessage = `PROVEN FORWARD (BOTH SIDES): ${closed.length} trades · Blended PF ${netPf}x (BUY ${bySide.BUY.netPf}x, SELL ${bySide.SELL.netPf}x) · Avg Slip ${avgEntrySlipBps} bps. Eligible for Live MIS SEMI_AUTO!`;
+    } else if (bySide.SELL.trades >= 10 && bySide.SELL.netPf >= S6_CONFIG.promotionMinShortHedgePf && bySide.BUY.netPf < 1.0) {
+      gateStatus = 'READY_SHORT_ONLY_HEDGE';
+      recommendedLiveMode = 'LIVE_SEMI_AUTO_SHORT_ONLY';
+      gateMessage = `PROVEN SHORT-ONLY HEDGE: SELL PF ${bySide.SELL.netPf}x (+₹${bySide.SELL.netPnl}) while BUY lags (${bySide.BUY.netPf}x). Promote S6 strictly as a Short-Only Intraday Hedge paired with SPLIT_AUTO Core ETFs!`;
+    } else if (bySide.BUY.trades >= 10 && bySide.BUY.netPf >= S6_CONFIG.promotionMinShortHedgePf && bySide.SELL.netPf < 1.0) {
+      gateStatus = 'READY_LONG_ONLY';
+      recommendedLiveMode = 'LIVE_SEMI_AUTO_LONG_ONLY';
+      gateMessage = `PROVEN LONG-ONLY: BUY PF ${bySide.BUY.netPf}x (+₹${bySide.BUY.netPnl}) while SELL lags (${bySide.SELL.netPf}x). Promote Long-Only MIS!`;
+    } else {
+      gateStatus = 'READY_FOR_LIVE_MIS';
+      recommendedLiveMode = 'LIVE_SEMI_AUTO';
+      gateMessage = `PROVEN FORWARD: ${closed.length} trades · Net PF ${netPf}x · Max DD ${maxDdPct.toFixed(1)}% · Avg Slip ${avgEntrySlipBps} bps.`;
+    }
   }
 
   return {
@@ -414,12 +583,21 @@ function getPaperLedgerSummary(db, capital = 15000) {
     netPnl,
     totalFees,
     maxDdPct: +maxDdPct.toFixed(2),
+    bySide,
+    slippageAudit: {
+      samples: slipAll.length,
+      avgEntrySlipBps,
+      maxEntrySlipBps,
+      stressLimitBpsPerSide: S6_CONFIG.maxAllowedLiveSlipBpsPerSide,
+      withinStressBudget: !slippageBreached
+    },
     todayCount: todayTrades.length,
     todayRealizedPnl,
     dailyLossLimitRs,
     dailyBreakerHit,
     promotionGate: {
       status: gateStatus,
+      recommendedLiveMode,
       tradesDone: closed.length,
       tradesRequired: S6_CONFIG.promotionMinTrades,
       progressPct: Math.min(100, Math.round((closed.length / S6_CONFIG.promotionMinTrades) * 100)),
@@ -433,9 +611,13 @@ function getPaperLedgerSummary(db, capital = 15000) {
 }
 
 /**
- * Executes a paper S6 trade into `intraday_paper_trades` with strict duplicate, max-2/day, & daily-loss guards.
+ * Executes a paper S6 trade into `intraday_paper_trades` with exact signal-vs-fill slippage telemetry.
  */
-function executeIntradayPaperTrade(db, { symbol, side, entryPrice, stopLoss, orHigh, orLow, rvol, niftyTape, capital = 15000, source = 'MANUAL_PAPER' }) {
+function executeIntradayPaperTrade(db, {
+  symbol, side, entryPrice, signalPrice = null, stopLoss, orHigh, orLow, rvol, niftyTape,
+  prevRangeRatio = 1.0, daily20DmaAligned = true, nifty20DmaAligned = true, orRangePct = 1.0,
+  breakoutBar = 1, mlWinProb = 50, capital = 15000, source = 'MANUAL_PAPER'
+}) {
   ensureIntradaySchema(db);
   const nowIst = getNowIst();
   const ledger = getPaperLedgerSummary(db, capital);
@@ -456,25 +638,36 @@ function executeIntradayPaperTrade(db, { symbol, side, entryPrice, stopLoss, orH
     return { ok: false, error: `Position sizing blocked: ${plan.reason}` };
   }
 
+  const refSignalPx = Number(signalPrice) > 0 ? Number(signalPrice) : plan.entryPrice;
   const slip = S6_CONFIG.defaultSlipBps / 10000;
-  const fillEntry = +(side === 'BUY' ? plan.entryPrice * (1 + slip) : plan.entryPrice * (1 - slip)).toFixed(2);
+  // If live tick differs from 15m signal close, measure exact real tick slippage (floored at 4 bps model floor!)
+  const rawFill = +(side === 'BUY' ? plan.entryPrice * (1 + slip) : plan.entryPrice * (1 - slip)).toFixed(2);
+  const adverseBps = side === 'BUY'
+    ? ((rawFill - refSignalPx) / refSignalPx) * 10000
+    : ((refSignalPx - rawFill) / refSignalPx) * 10000;
+  const measuredSlipBps = +Math.max(S6_CONFIG.defaultSlipBps, Math.abs(adverseBps)).toFixed(2);
+
   const res = db.prepare(`
     INSERT INTO intraday_paper_trades (
       created_at, date_ist, symbol, strategy_id, side, qty, entry_price, stop_loss,
-      or_high, or_low, rvol, nifty_tape, notional_rs, risk_rs, est_fees_rs, status, source
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+      or_high, or_low, rvol, nifty_tape, notional_rs, risk_rs, est_fees_rs, status, source,
+      signal_price, measured_slip_bps, prev_range_ratio, daily_20dma_aligned, nifty_20dma_aligned,
+      or_range_pct, breakout_bar, ml_win_prob
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     new Date().toISOString(), nowIst.date, symbol, S6_CONFIG.strategyId, side, plan.qty,
-    fillEntry, plan.stopLoss, Number(orHigh || plan.entryPrice), Number(orLow || plan.stopLoss),
+    rawFill, plan.stopLoss, Number(orHigh || plan.entryPrice), Number(orLow || plan.stopLoss),
     Number(rvol || 0), String(niftyTape || 'UNKNOWN'), plan.notionalRs, plan.exactRiskRs,
-    plan.statutoryFeesRs, source
+    plan.statutoryFeesRs, source, +refSignalPx.toFixed(2), measuredSlipBps,
+    Number(prevRangeRatio ?? 1.0), daily20DmaAligned ? 1 : 0, nifty20DmaAligned ? 1 : 0,
+    Number(orRangePct || 1.0), Number(breakoutBar || 1), Number(mlWinProb || 50)
   );
 
-  return { ok: true, id: Number(res.lastInsertRowid), fillEntry, plan };
+  return { ok: true, id: Number(res.lastInsertRowid), fillEntry: rawFill, signalPrice: +refSignalPx.toFixed(2), measuredSlipBps, plan };
 }
 
 /**
- * Closes an open paper intraday trade with exact Zerodha 0.025% MIS STT & 4 bps exit slippage.
+ * Closes an open paper intraday trade with exact Zerodha 0.025% MIS STT & feeds outcome into ML training ledger.
  */
 function closeIntradayPaperTrade(db, tradeId, exitPrice, exitReason = 'MANUAL_CLOSE') {
   ensureIntradaySchema(db);
@@ -496,10 +689,33 @@ function closeIntradayPaperTrade(db, tradeId, exitPrice, exitReason = 'MANUAL_CL
 
   db.prepare(`
     UPDATE intraday_paper_trades
-    SET status = 'CLOSED', exit_price = ?, exit_time = ?, exit_reason = ?,
-        gross_pnl = ?, fees_rs = ?, net_pnl = ?, r_multiple = ?
+    SET status = 'CLOSED', exit_price = ?, exit_signal_price = ?, exit_slip_bps = ?,
+        exit_time = ?, exit_reason = ?, gross_pnl = ?, fees_rs = ?, net_pnl = ?, r_multiple = ?
     WHERE id = ?
-  `).run(fillExit, new Date().toISOString(), exitReason, gross, fees, net, rMult, tr.id);
+  `).run(fillExit, +rawExit.toFixed(2), S6_CONFIG.defaultSlipBps, new Date().toISOString(), exitReason, gross, fees, net, rMult, tr.id);
+
+  // Feed real live forward result directly into `intraday_training_samples` for Walk-Forward ML retraining!
+  try {
+    intradayMl.recordLiveForwardSample(db, {
+      dateIst: tr.date_ist,
+      symbol: tr.symbol,
+      side: tr.side,
+      rvol: tr.rvol,
+      orRangePct: tr.or_range_pct || 1.0,
+      prevRangeRatio: tr.prev_range_ratio ?? 1.0,
+      daily20DmaAligned: Boolean(tr.daily_20dma_aligned),
+      nifty20DmaAligned: Boolean(tr.nifty_20dma_aligned),
+      breakoutBar: tr.breakout_bar || 1,
+      signalPrice: tr.signal_price || tr.entry_price,
+      fillPrice: tr.entry_price,
+      measuredSlipBps: tr.measured_slip_bps || S6_CONFIG.defaultSlipBps,
+      stopLoss: tr.stop_loss,
+      exitPrice: fillExit,
+      exitReason,
+      netPnl: net,
+      rMultiple: rMult
+    });
+  } catch (_) {}
 
   return { ok: true, id: tr.id, symbol: tr.symbol, side: tr.side, fillExit, grossPnl: gross, feesRs: fees, netPnl: net, rMultiple: rMult, exitReason };
 }
@@ -507,15 +723,14 @@ function closeIntradayPaperTrade(db, tradeId, exitPrice, exitReason = 'MANUAL_CL
 /**
  * Manages open `intraday_paper_trades` every cycle:
  *   1. Enforces stop-loss immediately if LTP breaches OR stop.
- *   2. Enforces HARD 15:15 IST auto-square-off on all open intraday positions!
- *   3. During S6 Breakout Window (09:30–10:15 IST), auto-enters top verified S6 shadow paper trades!
+ *   2. Enforces HARD 15:08 IST CAS-safe auto-square-off (4m before Zerodha's 15:12 IST RMS sweep!).
+ *   3. During S6 Breakout Window (09:30–10:15 IST), auto-enters top verified S6 v2 shadow paper trades!
  */
-function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnter = true } = {}) {
+function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnter = true, nowDate = new Date() } = {}) {
   ensureIntradaySchema(db);
-  const nowIst = getNowIst();
+  const nowIst = getNowIst(nowDate);
   const actions = [];
 
-  // 1. Manage existing open paper intraday positions (SL + hard 15:15 IST auto-square-off)
   const openTrades = db.prepare(`SELECT * FROM intraday_paper_trades WHERE status = 'OPEN'`).all();
   for (const tr of openTrades) {
     const q = Number(liveQuotes[tr.symbol]?.ltp || liveQuotes[tr.symbol] || 0);
@@ -528,15 +743,13 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
       const res = closeIntradayPaperTrade(db, tr.id, tr.stop_loss, 'SL_HIT');
       if (res.ok) actions.push({ type: 'SL_EXIT', ...res });
     } else if (isStaleDay || isSquareOffTime) {
-      const res = closeIntradayPaperTrade(db, tr.id, ltp, isStaleDay ? 'STALE_DAY_SQOFF' : 'EOD_1515_SQOFF');
-      if (res.ok) actions.push({ type: 'EOD_SQOFF', ...res });
+      const res = closeIntradayPaperTrade(db, tr.id, ltp, isStaleDay ? 'STALE_DAY_SQOFF' : 'EOD_1508_CAS_SQOFF');
+      if (res.ok) actions.push({ type: 'EOD_CAS_SQOFF', ...res });
     }
   }
 
-  // 2. Scan S6 universe
   const scan = scanIntradayS6(db, { capital, liveQuotes });
 
-  // 3. Auto-enter clean-room shadow paper trades ONLY during live 09:30–10:15 IST window
   if (autoEnter && scan.isLiveSessionToday && nowIst.phase === 'S6_BREAKOUT_WINDOW') {
     const ledger = getPaperLedgerSummary(db, capital);
     if (!ledger.dailyBreakerHit && ledger.promotionGate.status !== 'PAUSED_EDGE_DEGRADED') {
@@ -545,13 +758,20 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
           symbol: sig.symbol,
           side: sig.trigger.side,
           entryPrice: sig.ltp,
+          signalPrice: sig.trigger.triggerClose,
           stopLoss: sig.trigger.stopLoss,
           orHigh: sig.orHigh,
           orLow: sig.orLow,
           rvol: sig.rvol,
           niftyTape: scan.benchmark.tape,
+          prevRangeRatio: sig.prevRangeRatio,
+          daily20DmaAligned: sig.trigger.side === 'BUY' ? sig.above20Dma : !sig.above20Dma,
+          nifty20DmaAligned: sig.trigger.side === 'BUY' ? scan.benchmark.above20Dma : !scan.benchmark.above20Dma,
+          orRangePct: sig.orRangePct,
+          breakoutBar: sig.trigger.barIdx,
+          mlWinProb: sig.mlScore?.probPct || 50,
           capital,
-          source: 'AUTO_SHADOW_S6'
+          source: 'AUTO_SHADOW_S6_V2'
         });
         if (res.ok) actions.push({ type: 'AUTO_SHADOW_ENTRY', symbol: sig.symbol, side: sig.trigger.side, ...res });
       }
@@ -563,6 +783,7 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
 
 /**
  * Refresh fresh clean 15m Yahoo candles for all 30 NSE stocks + NIFTYBEES during market hours.
+ * Permanently accumulates into local SQLite `candles` (growing past Yahoo's 60-day rolling limit!).
  */
 let _last15mRefreshMs = 0;
 async function refreshLive15mArchive(db, { force = false } = {}) {
@@ -622,11 +843,20 @@ function getFullIntradayDesk(db, { capital = 15000, liveQuotes = {} } = {}) {
   const scan = scanIntradayS6(db, { capital, liveQuotes });
   const ledger = getPaperLedgerSummary(db, capital);
   const { s6Proof, researchLab } = loadCachedProof();
+  const mlModel = intradayMl.loadIntradayMlModel(false);
   return {
     ok: true,
     config: S6_CONFIG,
     scan,
     ledger,
+    mlModel: mlModel ? {
+      status: mlModel.status,
+      trainedAt: mlModel.trainedAt,
+      dataset: mlModel.dataset,
+      validation: mlModel.validation,
+      featureWeights: mlModel.featureWeights,
+      gateRequirements: mlModel.gateRequirements
+    } : null,
     proof: s6Proof ? {
       strategyId: s6Proof.strategyId,
       name: s6Proof.name,
@@ -638,6 +868,7 @@ function getFullIntradayDesk(db, { capital = 15000, liveQuotes = {} } = {}) {
         profitableBothTrainAndOos: s6Proof.plateauSummary?.profitableBothTrainAndOos
       },
       slippageLadder: s6Proof.slippageLadder,
+      bySide: s6Proof.bySide,
       monteCarlo5000: s6Proof.monteCarlo5000,
       outlierDrops: s6Proof.outlierDrops?.slice(0, 3)
     } : null,
@@ -655,6 +886,7 @@ module.exports = {
   S6_CONFIG,
   getNowIst,
   ensureIntradaySchema,
+  loadStrictT1DailyContext,
   calculateMisTradePlan,
   scanIntradayS6,
   getPaperLedgerSummary,

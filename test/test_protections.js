@@ -1957,5 +1957,105 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(led39.promotionGate.status, 'SHADOW_PROVING', 'Promotion gate must remain SHADOW_PROVING until >= 40 forward trades');
   assert.strictEqual(led39.closedCount, 1);
 
-  console.log('✓ Test 39 Passed: Institutional S6 Intraday Engine (0.025% MIS STT, Clean 15m Hygiene, RVOL ORB + Nifty VWAP Tape, Max-2/Day Guard & Shadow Gate) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 39 Passed: Institutional S6 Intraday Engine (0.025% MIS STT, Clean 15m Hygiene, RVOL ORB + Nifty VWAP Tape, Max-2/Day Guard & Shadow Gate) verified.');
+
+  // =========================================================================
+  // Test 40: S6 v2 CAS-Safe 15:08 IST Square-Off, Volatility Fuel <=1.25x,
+  //          Split Long/Short Promotion Gate, Slippage Breach Hold & Self-Training ML
+  // =========================================================================
+  const intradayMlMod = require('../shared/intraday_ml');
+
+  // 40a. CAS-Safe 15:08 IST square-off MUST fire BEFORE Zerodha's 15:12 IST CAS sweep!
+  const ist1509 = new Date('2026-12-02T09:39:00Z'); // 15:09 IST (Wednesday)
+  assert.strictEqual(intradayMod.S6_CONFIG.squareOffMinsIst, 15 * 60 + 8, 'S6 square-off must be 15:08 IST (4m ahead of 15:12 CAS)');
+  assert.strictEqual(intradayMod.getNowIst(ist1509).phase, 'CAS_SAFE_SQUARE_OFF_1508');
+  assert.strictEqual(autoPilot.getMarketSessionWindow(ist1509).isNseEodSquareOff, true, 'autoPilot isNseEodSquareOff must fire at 15:08–15:11 IST BEFORE 15:12 CAS sweep');
+
+  // 40b. S6 v2 Fuel Gate (prevRangeRatio > 1.25x blocked) & Asymmetric Long 20-DMA Guard
+  const s6v2Db = new DatabaseSync(':memory:');
+  s6v2Db.exec(`
+    CREATE TABLE candles (symbol TEXT, interval TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, interval, time));
+    CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, date));
+  `);
+  intradayMod.ensureIntradaySchema(s6v2Db);
+  const insD40 = s6v2Db.prepare(`INSERT INTO daily_candles VALUES (?, ?, ?, ?, ?, ?, 100000)`);
+  const insC40 = s6v2Db.prepare(`INSERT INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);
+  // Seed 22 prior days of daily candles: SBIN uptrend with HUGE exhausted T-1 range (2.5x ATR!), NIFTYBEES in uptrend (>20-DMA)
+  for (let i = 0; i < 22; i++) {
+    const dt = new Date(Date.UTC(2026, 9, 20 + i)).toISOString().slice(0, 10);
+    const rng = i === 21 ? 50 : 10; // Day 21 exhausted range = 50 vs ATR ~12 (~4x ATR > 1.25x!)
+    insD40.run('SBIN', dt, 1000 + i, 1000 + i + rng / 2, 1000 + i - rng / 2, 1000 + i);
+    insD40.run('NIFTYBEES', dt, 270 + i * 0.5, 272 + i * 0.5, 269 + i * 0.5, 271 + i * 0.5);
+  }
+  const dayBase40 = Date.UTC(2026, 10, 2, 3, 45, 0) / 1000;
+  for (let d = 0; d < 10; d++) {
+    const t = dayBase40 + d * 86400;
+    insC40.run('SBIN', t, 1020, 1025, 1015, 1022, 100000);
+    insC40.run('NIFTYBEES', t, 280, 281, 279, 280.5, 50000);
+  }
+  const td40 = dayBase40 + 10 * 86400; // 2026-11-12
+  insC40.run('SBIN', td40, 1020, 1031, 1019, 1030, 250000);
+  insC40.run('SBIN', td40 + 900, 1030, 1036, 1029, 1035, 180000);
+  insC40.run('NIFTYBEES', td40, 280, 281, 279.5, 280.8, 60000);
+  insC40.run('NIFTYBEES', td40 + 900, 280.8, 282, 280.5, 281.8, 60000);
+
+  const scanExh = intradayMod.scanIntradayS6(s6v2Db, { capital: 15000 });
+  assert.strictEqual(scanExh.topSignals.length, 0, 'Exhausted T-1 range (>1.25x ATR) MUST be blocked by S6 v2 Fuel Gate');
+  assert.ok(scanExh.stocksInPlayBoard[0].status.startsWith('EXHAUSTED_FUEL_'), `Expected EXHAUSTED_FUEL status, got ${scanExh.stocksInPlayBoard[0].status}`);
+
+  // 40c. Split Long vs Short Promotion Gate (`READY_SHORT_ONLY_HEDGE`) & Slippage Breach Gate (`SLIPPAGE_BREACH_HOLD`)
+  const insT40 = s6v2Db.prepare(`
+    INSERT INTO intraday_paper_trades (
+      created_at, date_ist, symbol, strategy_id, side, qty, entry_price, stop_loss,
+      or_high, or_low, rvol, nifty_tape, notional_rs, risk_rs, est_fees_rs, status,
+      exit_price, exit_time, exit_reason, gross_pnl, fees_rs, net_pnl, r_multiple,
+      signal_price, measured_slip_bps
+    ) VALUES (?, ?, ?, 'S6_V2', ?, 20, 1000, 990, 1005, 990, 2.2, 'BEARISH_BELOW_VWAP', 20000, 200, 22, 'CLOSED', 980, ?, 'EOD_1508_CAS_SQOFF', ?, 22, ?, 1.0, 1000, ?)
+  `);
+  // Insert 20 winning/strong SELLs (PF > 4x) and 20 weak BUYs (PF < 0.7x) -> Total 40 trades, blended PF > 1.5x -> MUST recommend READY_SHORT_ONLY_HEDGE!
+  for (let k = 0; k < 20; k++) {
+    const dt = `2026-10-${String(1 + (k % 25)).padStart(2, '0')}`;
+    const sNet = k < 16 ? 260 : -150;
+    insT40.run('2026-10-15T05:00:00Z', dt, 'SBIN', 'SELL', '2026-10-15T09:38:00Z', sNet + 22, sNet, 4.5);
+    const bNet = k < 7 ? 150 : -140;
+    insT40.run('2026-10-15T05:00:00Z', dt, 'ITC', 'BUY', '2026-10-15T09:38:00Z', bNet + 22, bNet, 4.5);
+  }
+  const ledShortHedge = intradayMod.getPaperLedgerSummary(s6v2Db, 15000);
+  assert.strictEqual(ledShortHedge.promotionGate.status, 'READY_SHORT_ONLY_HEDGE', 'When SELL PF >= 1.30x & BUY PF < 1.0x over 40 trades, gate MUST recommend READY_SHORT_ONLY_HEDGE');
+  assert.strictEqual(ledShortHedge.promotionGate.recommendedLiveMode, 'LIVE_SEMI_AUTO_SHORT_ONLY');
+
+  // Now simulate severe live fill slippage (> 8.0 bps/side stress boundary!) -> MUST trigger SLIPPAGE_BREACH_HOLD!
+  s6v2Db.exec(`UPDATE intraday_paper_trades SET measured_slip_bps = 11.5`);
+  const ledSlipHold = intradayMod.getPaperLedgerSummary(s6v2Db, 15000);
+  assert.strictEqual(ledSlipHold.promotionGate.status, 'SLIPPAGE_BREACH_HOLD', 'Avg live entry slippage > 8.0 bps/side MUST block live promotion');
+  assert.strictEqual(ledSlipHold.slippageAudit.withinStressBudget, false);
+
+  // 40d. Continuous Self-Training ML Pipeline (`recordLiveForwardSample` & Walk-Forward Trainer Firewall)
+  for (let k = 0; k < 45; k++) {
+    intradayMlMod.recordLiveForwardSample(s6v2Db, {
+      dateIst: `2026-11-${String(1 + (k % 28)).padStart(2, '0')}`,
+      symbol: `SYM${k % 10}`,
+      side: k % 2 === 0 ? 'SELL' : 'BUY',
+      rvol: k % 2 === 0 ? 2.5 : 1.5,
+      orRangePct: 1.1,
+      prevRangeRatio: k % 2 === 0 ? 0.8 : 1.6,
+      daily20DmaAligned: true,
+      nifty20DmaAligned: k % 2 === 0,
+      breakoutBar: 1,
+      signalPrice: 1000,
+      fillPrice: 1000.4,
+      measuredSlipBps: 4.0,
+      stopLoss: k % 2 === 0 ? 1012 : 988,
+      exitPrice: k % 2 === 0 ? 982 : 990,
+      exitReason: 'EOD_1508_CAS_SQOFF',
+      netPnl: k % 2 === 0 ? 280 : -220,
+      rMultiple: k % 2 === 0 ? 1.2 : -1.0
+    });
+  }
+  const mlTrain40 = intradayMlMod.trainWalkForwardIntradayModel(s6v2Db, { saveToDisk: false });
+  assert.strictEqual(mlTrain40.ok, true);
+  assert.strictEqual(mlTrain40.status, 'SHADOW_COLLECTING', 'ML with < 200 samples MUST remain strictly in SHADOW_COLLECTING firewall');
+  assert.ok(mlTrain40.validation.oosAuc > 0.70, `Separable synthetic dataset must yield high walk-forward OOS AUC (got ${mlTrain40.validation.oosAuc})`);
+
+  console.log('✓ Test 40 Passed: S6 v2 CAS-Safe 15:08 IST Square-Off, Volatility Fuel Gate, Split Long/Short Gate, Slippage Breach Hold & Self-Training Intraday ML verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

@@ -176,7 +176,9 @@ function getMarketSessionWindow(nowDate = new Date()) {
   const isMcxHours = isWeekday && mins >= (9 * 60 + 15) && mins <= (23 * 60 + 15);
   const isNseHours = isNseDay && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 15);
   const isMcxEodSquareOff = isWeekday && mins >= (23 * 60 + 20) && mins <= (23 * 60 + 35);
-  const isNseEodSquareOff = isNseDay && mins >= (15 * 60 + 20) && mins <= (15 * 60 + 35);
+  // NSE Closing Auction Session (CAS) for derivatives/Nifty-50 stocks moved Zerodha MIS RMS square-off to 15:12 IST!
+  // Fire our hard auto-square-off at 15:08 IST (4 minutes early) to guarantee zero ₹50+18% GST (₹59) RMS penalties.
+  const isNseEodSquareOff = isNseDay && mins >= (15 * 60 + 8) && mins <= (15 * 60 + 35);
 
   let nseSessionPhase = 'CLOSED';
   if (isNseDay) {

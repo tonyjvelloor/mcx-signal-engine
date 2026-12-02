@@ -1,0 +1,111 @@
+{
+  "trainedAt": "2026-12-02T13:41:49.965Z",
+  "modelType": "RIDGE_LOGIT_L2_WALK_FORWARD",
+  "l2Lambda": 8,
+  "featureNames": [
+    "rvol_capped",
+    "or_range_pct",
+    "prev_range_ratio",
+    "daily_20dma_aligned",
+    "nifty_20dma_aligned",
+    "is_short",
+    "breakout_bar"
+  ],
+  "status": "SHADOW_COLLECTING",
+  "gateRequirements": {
+    "minSamplesToActivate": 200,
+    "minOosAucToActivate": 0.6,
+    "defaultProbThreshold": 0.55,
+    "l2Lambda": 8
+  },
+  "dataset": {
+    "totalSamples": 115,
+    "forwardShadowSamples": 0,
+    "historicalArchiveSamples": 115,
+    "trainSamples": 69,
+    "oosSamples": 46,
+    "firstDate": "2026-09-16",
+    "splitDate": "2026-11-02",
+    "lastDate": "2026-12-01"
+  },
+  "validation": {
+    "trainAuc": 0.751,
+    "oosAuc": 0.522,
+    "oosBrier": 0.2496,
+    "oosPfAll": 1.84,
+    "oosPfFiltered": 1.85,
+    "oosFilteredCount": 32,
+    "meetsSampleGate": false,
+    "meetsAucGate": false,
+    "meetsPfLift": true
+  },
+  "featureWeights": {
+    "rvol_capped": 0.1057,
+    "or_range_pct": -0.2043,
+    "prev_range_ratio": -0.3626,
+    "daily_20dma_aligned": -0.1079,
+    "nifty_20dma_aligned": 0.2874,
+    "is_short": 0.1786,
+    "breakout_bar": 0.2249
+  },
+  "oosParams": {
+    "weights": [
+      0.1057,
+      -0.2043,
+      -0.3626,
+      -0.1079,
+      0.2874,
+      0.1786,
+      0.2249
+    ],
+    "bias": 0.3542,
+    "mean": [
+      2.3565,
+      1.2838,
+      1.1342,
+      0.4783,
+      0.5072,
+      0.3333,
+      1.5507
+    ],
+    "std": [
+      1.1447,
+      0.5397,
+      0.3895,
+      0.5032,
+      0.5036,
+      0.4749,
+      0.631
+    ]
+  },
+  "productionParams": {
+    "weights": [
+      0.1066,
+      -0.2523,
+      -0.2385,
+      -0.0772,
+      0.1607,
+      0.282,
+      0.162
+    ],
+    "bias": 0.358,
+    "mean": [
+      2.4783,
+      1.3333,
+      1.1254,
+      0.5565,
+      0.6087,
+      0.2957,
+      1.5739
+    ],
+    "std": [
+      1.2593,
+      0.5349,
+      0.4142,
+      0.499,
+      0.4902,
+      0.4583,
+      0.6361
+    ]
+  }
+}
