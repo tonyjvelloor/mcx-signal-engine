@@ -37,9 +37,42 @@ const signalAuditor = require('./shared/signal_auditor');
 const tradeIntelligence = require('./shared/trade_intelligence');
 const modelProofSuite = require('./scripts/model_proof_suite');
 const liveExecutor = require('./shared/live_executor');
+const zerodhaSync = require('./shared/zerodha_sync');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
+let lastZerodhaSyncResult = null;
+let zerodhaSyncBusy = false;
+
+async function triggerZerodhaAccountSync() {
+  if (!db || zerodhaSyncBusy) return lastZerodhaSyncResult;
+  if (!kite.loadSession()) return { ok: false, connected: false };
+  zerodhaSyncBusy = true;
+  try {
+    const cfg = liveExecutor.getLiveConfig(db);
+    const res = await zerodhaSync.syncZerodhaAccount(db, {
+      kiteClient: kite,
+      satelliteReserveRs: cfg.satelliteReserveRs
+    });
+    lastZerodhaSyncResult = res;
+    if (res.ok && (res.reconciledOrders?.length > 0 || res.syncedTradesCount > 0)) {
+      for (const ro of (res.reconciledOrders || [])) {
+        logAutoPilotEvent('ZERODHA_FILL_SYNC', `🔄 Zerodha Order #${ro.orderId} (${ro.symbol}) -> ${ro.status}${ro.avgFill ? ` @ ₹${ro.avgFill} (${ro.slipBps} bps slip)` : ''}${ro.statusMsg ? ` · ${ro.statusMsg}` : ''}`, ro);
+      }
+    }
+    return res;
+  } catch (e) {
+    return { ok: false, connected: false, error: e.message };
+  } finally {
+    zerodhaSyncBusy = false;
+  }
+}
+
+function onKiteSessionAuthenticated() {
+  // Immediately wake KiteTicker WebSocket + run real Zerodha margin/holdings/GTT/trades sync!
+  try { ticker.start(); } catch (_) {}
+  triggerZerodhaAccountSync().catch(() => {});
+}
 
 async function fetchAllWeatherLiveQuotes(extraSyms = []) {
   const syms = [...new Set(['NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', ...extraSyms.map(s => String(s || '').toUpperCase())].filter(Boolean))];
@@ -1503,6 +1536,112 @@ const handleHttpRequest = async (req, res) => {
       }
     }
 
+    // 1d2f-zerodha. Continuous Real Zerodha Account Mirror, Fill Reconciliation, Tax & CSV Import APIs
+    if (pathname === '/api/zerodha/account' && req.method === 'GET') {
+      try {
+        const cfg = liveExecutor.getLiveConfig(db);
+        const session = kite.loadSession();
+        // Refresh live if connected and last sync is older than 15s (or never ran)
+        const lastMs = lastZerodhaSyncResult?.syncedAt ? new Date(lastZerodhaSyncResult.syncedAt).getTime() : 0;
+        if (session && (Date.now() - lastMs > 15000)) {
+          await triggerZerodhaAccountSync();
+        }
+        const persisted = zerodhaSync.getPersistedZerodhaSummary(db, { satelliteReserveRs: cfg.satelliteReserveRs });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true,
+          connected: Boolean(session && lastZerodhaSyncResult?.connected !== false),
+          user: session ? (session.user_name || session.user_id) : (persisted.latestSnapshot?.user_name || null),
+          lastSyncedAt: lastZerodhaSyncResult?.syncedAt || persisted.latestSnapshot?.updated_at || null,
+          ...persisted
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/zerodha/sync' && req.method === 'POST') {
+      try {
+        const resSync = await triggerZerodhaAccountSync();
+        res.writeHead(resSync?.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(resSync || { ok: false, error: 'Sync unavailable' }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/zerodha/import-csv' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => {
+        if (body.length < 2 * 1024 * 1024) body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const csvText = payload.csv || payload.content || '';
+          const imp = zerodhaSync.importConsoleTradebookCsv(db, csvText);
+          res.writeHead(imp.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(imp));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/zerodha/protect-gtt' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          if (killSwitchState.active) {
+            res.writeHead(423, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Kill Switch active — GTT placement halted.' }));
+          }
+          const payload = JSON.parse(body || '{}');
+          const sym = String(payload.symbol || '').toUpperCase();
+          const holding = db.prepare(`SELECT * FROM zerodha_holdings_mirror WHERE symbol = ?`).get(sym);
+          if (!holding || (holding.qty + holding.t1_qty) <= 0) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: `No synced Zerodha holding found for ${sym}. Sync account first.` }));
+          }
+          const totalQty = holding.qty + holding.t1_qty;
+          const ltp = Number(holding.ltp || holding.avg_price);
+          const tick = kite.getTickSize(sym, holding.exchange || 'NSE');
+          const sl = Number(payload.stopLoss) > 0
+            ? kite.roundToTick(Number(payload.stopLoss), tick)
+            : kite.roundToTick(ltp * 0.92, tick);
+          const tgt = Number(payload.target) > 0
+            ? kite.roundToTick(Number(payload.target), tick)
+            : kite.roundToTick(ltp * 1.18, tick);
+          const liveCfg = liveExecutor.getLiveConfig(db);
+          const isReal = process.env.ENABLE_LIVE_ORDERS === 'true' && liveCfg.mode !== 'PAPER' && Boolean(kite.loadSession());
+          const gRes = await kite.placeGTT({
+            exchange: holding.exchange || 'NSE',
+            tradingsymbol: sym,
+            side: 'SELL',
+            quantity: totalQty,
+            product: 'CNC',
+            entry: ltp,
+            last_price: ltp,
+            stoploss: sl,
+            target: tgt
+          }, isReal);
+          const trigId = String(gRes?.data?.trigger_id || gRes?.trigger_id || '');
+          if (isReal) await triggerZerodhaAccountSync();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, live: isReal, symbol: sym, qty: totalQty, stopLoss: sl, target: tgt, triggerId: trigId }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
     // 1d2g. Automated Daily SQLite Safe Backup (VACUUM INTO · 14-day retention)
     if (pathname === '/api/backup/status' && req.method === 'GET') {
       try {
@@ -2044,6 +2183,7 @@ const handleHttpRequest = async (req, res) => {
         const sess = await kite.generateSession(query.request_token);
         lastKiteCallbackDebug = { at: new Date().toISOString(), ok: true, user: sess.user_name || sess.user_id };
         console.log(`✅ Kite session successfully authenticated via request_token (${sess.user_name || sess.user_id})`);
+        onKiteSessionAuthenticated();
         if (req.headers.accept && req.headers.accept.includes('application/json')) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ success: true, message: 'Kite connected successfully' }));
@@ -2091,6 +2231,7 @@ const handleHttpRequest = async (req, res) => {
           }
           const sess = await kite.generateSession(raw);
           console.log(`✅ Kite session authenticated via manual token paste (${sess.user_name || sess.user_id})`);
+          onKiteSessionAuthenticated();
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ ok: true, user: sess.user_name || sess.user_id, userId: sess.user_id }));
         } catch (err) {
@@ -2111,6 +2252,7 @@ const handleHttpRequest = async (req, res) => {
       }
       try {
         await kite.generateSession(requestToken);
+        onKiteSessionAuthenticated();
         res.writeHead(302, { 'Location': 'http://127.0.0.1:8000/mcx-beginner.html?kite_connected=true' });
         return res.end();
       } catch (err) {
@@ -3597,6 +3739,10 @@ async function evaluateGttBreakevenGuards() {
   } catch (_) {}
 }
 setInterval(evaluateGttBreakevenGuards, 10000);
+// Continuous 30-second real Zerodha account sync (Margins, Demat Holdings, T+1, GTTs, /trades & Fill Slippage)
+setInterval(() => {
+  triggerZerodhaAccountSync().catch(() => {});
+}, 30000);
 
 // ─────────────────────────────────────────────────────────────
 // AUTONOMOUS PAPER-TRADING PILOT ENGINE (₹15,000 BUDGET · BEST STOCKS & COMMODITIES)

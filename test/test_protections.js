@@ -1323,5 +1323,71 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(eodGraded.graded.length, 1, 'Post-15:30 IST NSE intraday shadow must auto-grade at closing print');
   assert.strictEqual(eodGraded.graded[0].exitReason, 'SHADOW_EOD_CLOSE');
 
-  console.log('✓ Test 30 Passed: Live Zerodha Executor (Sorted GTT, Tick Rounding, Bucket Guard, Demat Anti-Dup, Idempotency) & Post-15:30 EOD Shadow Grading verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 30 Passed: Live Zerodha Executor (Sorted GTT, Tick Rounding, Bucket Guard, Demat Anti-Dup, Idempotency) & Post-15:30 EOD Shadow Grading verified.');
+
+  // =========================================================================
+  // Test 31: Continuous Real Zerodha Sync, Fill Slippage Reconciliation, Alerts & Console CSV Import
+  // =========================================================================
+  const zSync = require('../shared/zerodha_sync');
+  const zDb = new DatabaseSync(':memory:');
+  liveExec.ensureLiveExecutorSchema(zDb);
+  zSync.ensureZerodhaSyncSchema(zDb);
+  // Seed 1 submitted live order to test broker fill & slippage reconciliation
+  zDb.prepare(`
+    INSERT INTO live_orders (date_ist, idempotency_key, symbol, exchange, product, side, bucket, qty, ltp, limit_price, stop_loss, target, notional_rs, order_id, gtt_trigger_id, mode, simulated, status)
+    VALUES ('2026-12-02', '2026-12-02:NIFTYBEES:BUY:ALL_WEATHER_NIFTY', 'NIFTYBEES', 'NSE', 'CNC', 'BUY', 'ALL_WEATHER_NIFTY', 20, 296.00, 296.44, 270.00, 350.00, 5928.8, 'ZORD999', 'ZGTT1', 'SEMI_AUTO', 0, 'SUBMITTED_LIVE')
+  `).run();
+
+  const mockKiteSync = {
+    ...kite,
+    loadSession: () => ({ access_token: 'tok', user_name: 'Tony V', user_id: 'TV1234', created_at: new Date().toISOString() }),
+    getMargins: async () => ({ data: { equity: { available: { live_balance: 8500, collateral: 0 }, utilised: { debits: 0 }, net: 8500 }, commodity: { available: { live_balance: 0 } } } }),
+    getHoldings: async () => ({
+      data: [
+        { tradingsymbol: 'NIFTYBEES', exchange: 'NSE', isin: 'INF204KB14I2', quantity: 20, t1_quantity: 0, average_price: 290, last_price: 296.5, pnl: 130 },
+        { tradingsymbol: 'TATACONSUM', exchange: 'NSE', isin: 'INE192A01025', quantity: 0, t1_quantity: 3, average_price: 1110, last_price: 1140, pnl: 90 }
+      ]
+    }),
+    getPositions: async () => ({ data: { net: [] } }),
+    getOrders: async () => ({
+      data: [
+        { order_id: 'ZORD999', tradingsymbol: 'NIFTYBEES', status: 'COMPLETE', average_price: 296.30, filled_quantity: 20, status_message: '' },
+        { order_id: 'ZORD998', tradingsymbol: 'HCLTECH', status: 'REJECTED', average_price: 0, filled_quantity: 0, status_message: 'CDSL TPIN authorisation required' }
+      ]
+    }),
+    getTrades: async () => ({
+      data: [
+        { trade_id: 'T1001', order_id: 'ZORD999', tradingsymbol: 'NIFTYBEES', exchange: 'NSE', transaction_type: 'BUY', product: 'CNC', quantity: 20, average_price: 296.30, fill_timestamp: '2026-12-02 09:21:04' }
+      ]
+    }),
+    getGTTs: async () => ({
+      data: [
+        { id: 777, status: 'active', condition: { tradingsymbol: 'NIFTYBEES', trigger_values: [270, 350] } }
+      ]
+    })
+  };
+
+  const syncRes = await zSync.syncZerodhaAccount(zDb, { kiteClient: mockKiteSync, satelliteReserveRs: 3750, nowDate: new Date('2026-12-02T04:00:00Z') });
+  assert.strictEqual(syncRes.ok, true);
+  assert.strictEqual(syncRes.portfolio.holdingsCount, 2);
+  assert.strictEqual(syncRes.portfolio.unprotectedCount, 1, 'TATACONSUM without GTT must be flagged unprotected');
+  assert.strictEqual(syncRes.reconciledOrders.length, 1, 'ZORD999 must reconcile to COMPLETE');
+  assert.strictEqual(syncRes.reconciledOrders[0].avgFill, 296.3);
+  assert.ok(syncRes.reconciledOrders[0].slipBps > 0 && syncRes.reconciledOrders[0].slipBps < 15, 'Real slippage bps must be accurately computed (~10.1 bps)');
+  assert.ok(syncRes.intelligence.alerts.some(a => a.code === 'UNPROTECTED_GTT'), 'Must alert on unprotected TATACONSUM');
+  assert.ok(syncRes.intelligence.alerts.some(a => a.code === 'IDLE_CASH_DRAG'), 'Must alert on ₹4,750 idle cash above reserve');
+  assert.ok(syncRes.intelligence.alerts.some(a => a.code === 'T1_SETTLEMENT'), 'Must alert on T+1 unsettled TATACONSUM');
+  assert.ok(syncRes.intelligence.alerts.some(a => a.code === 'CDSL_TPIN_REQUIRED'), 'Must detect CDSL TPIN rejection');
+  assert.strictEqual(syncRes.intelligence.estTaxIfSoldShortTermRs, 44, 'STCG 20% on ₹220 unrealized gain must equal ₹44');
+
+  // Test Zerodha Console CSV importer + duplicate deduplication
+  const sampleCsv = `symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time\nNIFTYBEES,INF204KB14I2,2026-11-15,NSE,EQ,EQ,buy,false,10,285.50,CSV001,ORD001,2026-11-15T09:30:00\nGOLDBEES,INF204KB17I5,2026-11-18,NSE,EQ,EQ,sell,false,5,112.00,CSV002,ORD002,2026-11-18T10:15:00`;
+  const imp1 = zSync.importConsoleTradebookCsv(zDb, sampleCsv);
+  assert.strictEqual(imp1.ok, true);
+  assert.strictEqual(imp1.inserted, 2);
+  const imp2 = zSync.importConsoleTradebookCsv(zDb, sampleCsv);
+  assert.strictEqual(imp2.inserted, 0, 'Re-importing identical Console CSV must skip duplicates cleanly');
+  assert.strictEqual(imp2.skipped, 2);
+
+  console.log('✓ Test 31 Passed: Continuous Zerodha Sync, Fill Slippage Reconciliation, Unprotected GTT/TPIN/Cash-Drag Alerts, Tax Est & Console CSV Import verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

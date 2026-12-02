@@ -269,6 +269,55 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ REAL ZERODHA ACCOUNT MIRROR & PORTFOLIO INTELLIGENCE (30s AUTO-SYNC) ══ -->
+  <div id="zerodha-real-panel" style="display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(6,182,212,0.35)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">🏦 My Real Zerodha Account Mirror (Auto-Synced Every 30s)</div>
+          <div id="za-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Connect Zerodha Kite to mirror live cash, Demat holdings, T+1 settlements, GTTs &amp; fills</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span id="za-sync-badge" class="badge b-open">AWAITING LOGIN</span>
+          <button onclick="forceZerodhaSyncNow()" class="btn-sm" style="margin-left:0;color:var(--cya);border-color:rgba(6,182,212,0.45)">↻ Sync Now</button>
+          <label class="btn-sm" style="margin-left:0;color:var(--gold);border-color:rgba(245,197,66,0.45);cursor:pointer">📂 Import Console CSV<input type="file" accept=".csv,text/csv" onchange="uploadZerodhaConsoleCsv(this)" style="display:none"></label>
+        </div>
+      </div>
+
+      <div id="za-kpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:7px;font-family:var(--fm);font-size:10px;margin-bottom:9px"></div>
+
+      <div style="overflow-x:auto">
+        <table class="log-tbl" style="font-size:9.6px">
+          <thead>
+            <tr><th>Holding (Demat / T+1)</th><th>Qty</th><th>Avg / LTP</th><th>Value ₹</th><th>Real P&amp;L</th><th>GTT Protection</th></tr>
+          </thead>
+          <tbody id="za-holdings-body">
+            <tr><td colspan="6" style="color:var(--txd);text-align:center;padding:10px">No synced Zerodha Demat holdings yet. Connect Kite above to mirror live account.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-color:rgba(168,85,247,0.35)">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <div class="scard-title" style="margin-bottom:0">🛡️ Real-Money Health Alerts (GTT · Cash Drag · TPIN · Concentration)</div>
+          <span id="za-alerts-count" style="font-family:var(--fm);font-size:10px;color:var(--grn)">0 alerts</span>
+        </div>
+        <div id="za-alerts-list" style="display:flex;flex-direction:column;gap:5px;font-family:var(--fm);font-size:9.6px;max-height:135px;overflow-y:auto">
+          <div style="color:var(--txd)">Connect Zerodha Kite to run automated GTT protection, T+1 settlement &amp; idle-cash drag checks.</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="scard-title" style="margin-bottom:5px">📊 Portfolio Drift, Real Slippage &amp; India Tax Estimate (STCG 20% / LTCG 12.5%)</div>
+        <div id="za-intel-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.55">
+          Waiting for first Zerodha account snapshot...
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ 5-PILLAR MODEL PROOF, WALK-FORWARD OOS & 10,000-PATH MONTE CARLO LAB ══ -->
   <div id="model-proof-panel" style="display:grid;grid-template-columns:1.35fr 1fr;gap:1rem;margin-bottom:1.5rem">
     <div class="scard" style="padding:1.1rem 1.25rem">
@@ -1588,13 +1637,167 @@ async function submitManualKiteToken() {
   }
 })();
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); }, 8000);
+async function loadZerodhaRealAccount() {
+  try {
+    const r = await fetch('/api/zerodha/account');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.ok) return;
+
+    const badge = document.getElementById('za-sync-badge');
+    if (badge) {
+      if (d.connected) {
+        badge.textContent = 'LIVE SYNCED';
+        badge.className = 'badge b-t1';
+      } else if (d.hasSnapshot) {
+        badge.textContent = `CACHED (${d.latestSnapshot?.date_ist || 'OLD'})`;
+        badge.className = 'badge b-open';
+      } else {
+        badge.textContent = 'AWAITING LOGIN';
+        badge.className = 'badge b-open';
+      }
+    }
+
+    const snap = d.latestSnapshot || {};
+    const sub = document.getElementById('za-sub');
+    if (sub) {
+      sub.textContent = d.connected
+        ? `Live Zerodha (${d.user}) · Last synced ${d.lastSyncedAt ? new Date(d.lastSyncedAt).toLocaleTimeString('en-IN') : 'now'} · Real Trades Archived: ${d.totalRealTradesCount || 0}`
+        : (d.hasSnapshot
+            ? `Showing last synced Zerodha snapshot (${snap.date_ist}) · Connect Kite after 06:00 IST for live 30s sync`
+            : 'Connect Zerodha Kite above to continuously mirror live cash, Demat holdings, T+1 & fills every 30s');
+    }
+
+    const kpiEl = document.getElementById('za-kpis');
+    if (kpiEl) {
+      const pnl = Number(snap.holdings_pnl || 0);
+      const dd = Number(d.intelligence?.realDrawdownPct || 0);
+      kpiEl.innerHTML = `
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Real Total Equity</div>
+          <div style="font-size:12px;font-weight:700;color:var(--gold)">₹${Math.round(snap.total_real_equity || 0).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Live Cash Free</div>
+          <div style="font-size:12px;font-weight:700;color:var(--cya)">₹${Math.round(snap.cash_available || 0).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Demat Holdings P&amp;L</div>
+          <div style="font-size:12px;font-weight:700;color:${pnl >= 0 ? 'var(--grn)' : 'var(--red)'}">${pnl >= 0 ? '+' : ''}₹${Math.round(pnl).toLocaleString('en-IN')}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Real Peak DD / GTTs</div>
+          <div style="font-size:12px;font-weight:700;color:${dd > 10 ? 'var(--red)' : 'var(--tx)'}">${dd}% · ${snap.active_gtt_count || 0} GTT</div>
+        </div>
+      `;
+    }
+
+    const hBody = document.getElementById('za-holdings-body');
+    const holdings = d.holdings || [];
+    if (hBody) {
+      if (holdings.length > 0) {
+        hBody.innerHTML = holdings.map(h => {
+          const isCash = ['LIQUIDBEES', 'LIQUIDCASE', 'LIQUIDETF'].includes(h.symbol);
+          const gttHtml = h.has_active_gtt
+            ? `<span class="badge b-t1">🛡 SL ₹${h.gtt_sl}</span>`
+            : (isCash
+                ? `<span style="color:var(--txd);font-size:9px">Cash ETF</span>`
+                : `<button onclick="protectHoldingGtt('${h.symbol}', ${h.ltp})" class="btn-sm" style="margin-left:0;color:var(--amb);border-color:rgba(245,158,11,0.5)">🛡 Protect GTT</button>`);
+          const t1Badge = h.t1_qty > 0 ? `<span style="color:var(--amb);font-size:8.5px"> (+${h.t1_qty} T+1)</span>` : '';
+          return `
+            <tr>
+              <td><strong style="color:var(--tx)">${h.symbol}</strong>${t1Badge}</td>
+              <td>${h.qty + h.t1_qty}</td>
+              <td>₹${Number(h.avg_price).toFixed(2)} / <strong>₹${Number(h.ltp).toFixed(2)}</strong></td>
+              <td>₹${Math.round(h.current_rs).toLocaleString('en-IN')}</td>
+              <td style="color:${h.pnl_rs >= 0 ? 'var(--grn)' : 'var(--red)'};font-weight:700">${h.pnl_rs >= 0 ? '+' : ''}₹${Math.round(h.pnl_rs)} (${h.pnl_pct}%)</td>
+              <td>${gttHtml}</td>
+            </tr>
+          `;
+        }).join('');
+      } else {
+        hBody.innerHTML = `<tr><td colspan="6" style="color:var(--txd);text-align:center;padding:10px">${d.connected ? 'Connected to Zerodha — 0 CNC Demat holdings right now (100% cash).' : 'Connect Zerodha Kite above to mirror your live Demat holdings.'}</td></tr>`;
+      }
+    }
+
+    const intel = d.intelligence || {};
+    const alerts = intel.alerts || [];
+    const cntEl = document.getElementById('za-alerts-count');
+    if (cntEl) {
+      cntEl.textContent = `${alerts.length} alert(s)`;
+      cntEl.style.color = alerts.some(a => a.severity === 'HIGH') ? 'var(--red)' : (alerts.length ? 'var(--amb)' : 'var(--grn)');
+    }
+    const alEl = document.getElementById('za-alerts-list');
+    if (alEl) {
+      alEl.innerHTML = alerts.length > 0
+        ? alerts.map(a => `
+            <div style="padding:4px 7px;background:var(--bg3);border-left:2px solid ${a.severity === 'HIGH' ? 'var(--red)' : (a.severity === 'WARN' ? 'var(--amb)' : 'var(--cya)')};border-radius:4px;color:var(--tx)">
+              <strong>[${a.code}]</strong> ${a.message}
+            </div>
+          `).join('')
+        : `<div style="color:var(--grn)">✔ All real Zerodha holdings &amp; cash hygiene checks are clean.</div>`;
+    }
+
+    const box = document.getElementById('za-intel-box');
+    if (box) {
+      const alloc = intel.allocationPct || {};
+      box.innerHTML = `
+        <div>• <strong>Actual Mix:</strong> NIFTYBEES <strong style="color:var(--gold)">${alloc.niftyBees || 0}%</strong> · GOLDBEES <strong>${alloc.goldBees || 0}%</strong> · Cash/Liquid <strong style="color:var(--cya)">${alloc.liquidAndCash || 0}%</strong> · Stocks <strong>${alloc.singleStocks || 0}%</strong></div>
+        <div>• <strong>Real Execution Slippage:</strong> ${intel.filledLiveCount || 0} filled live order(s) · Avg <strong>${intel.avgSlippageBps || 0} bps</strong> · Equity Curve Days: <strong>${intel.snapshotsCount || 0}</strong></div>
+        <div>• <strong>India Tax Est. (on open gains):</strong> STCG (20%): <strong style="color:var(--amb)">₹${intel.estTaxIfSoldShortTermRs || 0}</strong> · LTCG (12.5%, &gt;₹1.25L exempt): <strong style="color:var(--grn)">₹${intel.estTaxIfSoldLongTermRs || 0}</strong></div>
+      `;
+    }
+  } catch (_) {}
+}
+
+async function forceZerodhaSyncNow() {
+  const r = await fetch('/api/zerodha/sync', { method: 'POST' });
+  const d = await r.json();
+  if (d.ok) showLiveMsg(`✅ Synced Zerodha (${d.user}): Cash ₹${Math.round(d.margins?.cashAvailable || 0).toLocaleString('en-IN')}, ${d.portfolio?.holdingsCount || 0} holding(s).`);
+  else showLiveMsg(`Sync Notice: ${d.error || 'Connect Kite first.'}`, true);
+  loadZerodhaRealAccount();
+  loadLiveTradingDesk();
+}
+
+async function protectHoldingGtt(sym, ltp) {
+  const sl = +(ltp * 0.92).toFixed(2);
+  const tgt = +(ltp * 1.18).toFixed(2);
+  if (!confirm(`Attach protective Zerodha CNC GTT OCO on ${sym}?\nStop-Loss: ₹${sl} (-8%)\nTarget: ₹${tgt} (+18%)`)) return;
+  const r = await fetch('/api/zerodha/protect-gtt', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol: sym, stopLoss: sl, target: tgt })
+  });
+  const d = await r.json();
+  if (d.ok) showLiveMsg(`🛡 ${d.live ? 'LIVE' : 'SIM'} GTT OCO armed on ${d.symbol} (SL ₹${d.stopLoss} / Tgt ₹${d.target}, ID ${d.triggerId})`);
+  else showLiveMsg(`GTT Error: ${d.error}`, true);
+  loadZerodhaRealAccount();
+}
+
+async function uploadZerodhaConsoleCsv(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  try {
+    const csv = await file.text();
+    const r = await fetch('/api/zerodha/import-csv', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv })
+    });
+    const d = await r.json();
+    if (d.ok) showLiveMsg(`📂 Imported ${d.inserted} real Zerodha Console trade(s) (${d.skipped} duplicates skipped).`);
+    else showLiveMsg(`CSV Import Error: ${d.error}`, true);
+    loadZerodhaRealAccount();
+  } catch (e) { showLiveMsg(`CSV Import Error: ${e.message}`, true); }
+  inputEl.value = '';
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
 loadTradeIntelligence();
 loadModelProofLab();
 loadLiveTradingDesk();
+loadZerodhaRealAccount();
 </script>
 </body>
 </html>

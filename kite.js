@@ -269,6 +269,12 @@ async function getOrders() {
   return kiteRequest('/orders', 'GET', null, session.access_token);
 }
 
+async function getTrades() {
+  const session = loadSession();
+  if (!session) throw new Error('No active Kite session. Please authenticate first.');
+  return kiteRequest('/trades', 'GET', null, session.access_token);
+}
+
 async function cancelOrder(orderId, variety = 'regular', isLiveAllowed = false) {
   if (!isLiveAllowed) {
     return { status: 'success', simulated: true, order_id: orderId, message: 'Simulated order cancelled.' };
@@ -508,6 +514,7 @@ module.exports = {
   getPositions,
   getHoldings,
   getOrders,
+  getTrades,
   cancelOrder,
   getGTTs,
   deleteGTT,
