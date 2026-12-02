@@ -223,8 +223,10 @@ function trainDailyTailRiskModels(db) {
   const nCloses = nRows.map(r => Number(r.close));
   const gCloses = gRows.map(r => Number(r.close));
 
-  // Precompute Nifty-50 daily market breadth (% > 50-DMA)
-  const eqSyms = db.prepare(`SELECT DISTINCT symbol FROM daily_candles WHERE symbol NOT LIKE '%BEES%'`).all().map(r => r.symbol);
+  // Precompute Nifty-50 daily market breadth (% > 50-DMA), excluding ETFs & macro symbols
+  const eqSyms = db.prepare(`SELECT DISTINCT symbol FROM daily_candles WHERE symbol NOT LIKE '%BEES%'`).all()
+    .map(r => r.symbol)
+    .filter(s => !mlBrain.NON_EQUITY_SYMS.has(s));
   const breadthMap = new Map();
   for (const sym of eqSyms) {
     const rows = db.prepare(`SELECT date, close FROM daily_candles WHERE symbol = ? ORDER BY date ASC`).all(sym);
@@ -247,15 +249,29 @@ function trainDailyTailRiskModels(db) {
     return (b && b.tot > 0) ? (b.abv / b.tot) * 100 : 50;
   };
 
+  const macroMaps = mlBrain.loadMacroSeriesByDate(db);
   const commonDates = nRows.map(r => r.date).filter(d => gByDate.has(d) && d >= '2020-09-29');
 
-  const buildRiskDataset = (sym, closes, byDate, volThreshold = 14.5, ddThreshold = 0.04) => {
+  const buildRiskDataset = (sym, closes, byDate, volThreshold = 14.5, ddThreshold = 0.04, includeCrossAsset = false) => {
     const rows = [];
     for (let di = 0; di < commonDates.length - 20; di++) {
       const d = commonDates[di];
+      const dPrev10 = commonDates[Math.max(0, di - 10)];
       const b = byDate.get(d);
       if (!b || b.idx < 200 || b.idx + 20 >= closes.length) continue;
-      const feats = mlBrain.extractTailRiskFeatures({ closes, idx: b.idx, breadthPct: getBreadthPct(d) });
+      const macroCtx = includeCrossAsset ? {
+        vix: mlBrain.lookupMacroOnOrBefore(macroMaps.INDIAVIX, d),
+        fx: mlBrain.lookupMacroOnOrBefore(macroMaps.USDINR, d),
+        us10y: mlBrain.lookupMacroOnOrBefore(macroMaps.US10Y, d)
+      } : null;
+      const feats = mlBrain.extractTailRiskFeatures({
+        closes,
+        idx: b.idx,
+        breadthPct: getBreadthPct(d),
+        breadthPrev10: getBreadthPct(dPrev10),
+        macroCtx,
+        includeCrossAsset
+      });
       if (!feats) continue;
 
       // Forward 20-day peak-to-trough max drawdown & forward 20d realized vol
@@ -278,8 +294,8 @@ function trainDailyTailRiskModels(db) {
   const splitDate = '2024-01-01';
 
   // Purged Expanding Walk-Forward: refits every 63 trading days strictly on past rows (with 20-day purge gap!)
-  const runExpandingWalkForward = (sym, closes, byDate, volThreshold) => {
-    const data = buildRiskDataset(sym, closes, byDate, volThreshold, 0.04);
+  const runExpandingWalkForward = (sym, closes, byDate, volThreshold, includeCrossAsset = false, l2Lambda = 0.20) => {
+    const data = buildRiskDataset(sym, closes, byDate, volThreshold, 0.04, includeCrossAsset);
     const featureNames = Object.keys(data[0].feats);
     const oosRows = data.filter(r => r.date >= splitDate);
     const oosProbs = [];
@@ -301,7 +317,7 @@ function trainDailyTailRiskModels(db) {
 
       const fit = mlBrain.trainRidgeLogistic({
         featureNames, XTrain, yTrain, XTest: XChunk, yTest: yChunk,
-        l2Lambda: 0.20, epochs: 400, balanced: true
+        l2Lambda, epochs: 400, balanced: true
       });
       // Compute strictly-past 85th percentile probability cutoff on purgedTrain (ZERO look-ahead!)
       const trainProbsSorted = XTrain.map(x => mlBrain.predictWithModel(fit, x).prob).sort((a, b) => a - b);
@@ -320,7 +336,7 @@ function trainDailyTailRiskModels(db) {
     const XAll = data.map(r => featureNames.map(k => r.feats[k]));
     const yAll = data.map(r => r.y);
     latestModel = mlBrain.trainRidgeLogistic({
-      featureNames, XTrain: XAll, yTrain: yAll, l2Lambda: 0.20, epochs: 450, balanced: true
+      featureNames, XTrain: XAll, yTrain: yAll, l2Lambda, epochs: 450, balanced: true
     });
     delete latestModel._testProbs;
     const allProbsSorted = XAll.map(x => mlBrain.predictWithModel(latestModel, x).prob).sort((a, b) => a - b);
@@ -345,8 +361,8 @@ function trainDailyTailRiskModels(db) {
     return { model: latestModel, oosProbByDate, oosAlertThreshByDate, trainRange: `${data[0].date} → ${data[data.length - 1].date}`, oosRange: `${oosRows[0].date} → ${oosRows[oosRows.length - 1].date}` };
   };
 
-  const niftyHead = runExpandingWalkForward('NIFTYBEES', nCloses, nByDate, 14.5);
-  const goldHead = runExpandingWalkForward('GOLDBEES', gCloses, gByDate, 16.5);
+  const niftyHead = runExpandingWalkForward('NIFTYBEES', nCloses, nByDate, 14.5, true, 0.80);
+  const goldHead = runExpandingWalkForward('GOLDBEES', gCloses, gByDate, 16.5, false, 0.20);
 
   // Blind Out-Of-Sample Portfolio Proof (2024-01-01 → 2026-12-01, 718 trading days)
   const oosDates = commonDates.filter(d => d >= splitDate);

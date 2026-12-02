@@ -420,7 +420,7 @@ function scoreStockFundamentals(db, symbol) {
   let maxDd1Y = null;
   if (db) {
     try {
-      const bars = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 252`).all().reverse();
+      const bars = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 252`).all(sym).reverse();
       if (bars.length >= 200) {
         const closes = bars.map(b => Number(b.close));
         const last = closes[closes.length - 1];
@@ -505,6 +505,76 @@ function loadCachedFundamentalBacktest() {
   return null;
 }
 
+const SECTOR_INDEX_TO_ETF = {
+  'Nifty Bank': 'BANKBEES',
+  'Nifty IT': 'ITBEES',
+  'Nifty Pharma': 'PHARMABEES',
+  'Nifty Auto': 'AUTOBEES'
+};
+
+/**
+ * Continuous Valuation-Aware Sector Rotation Overlay (Upgrade #4):
+ * When Nifty 50 P/E enters frothy territory (>=75th pct), identifies liquid NSE sector ETFs
+ * (BANKBEES, ITBEES, PHARMABEES, AUTOBEES) that are BOTH undervalued (<45th P/E pct) AND
+ * structurally uptrending (> 100-DMA in daily_candles — never buying falling knives!).
+ */
+function getFrothySectorRotationTarget(db, niftyVal, sectorValuations = []) {
+  const niftyPct = Number(niftyVal?.pe_pct ?? 50);
+  const isNiftyFrothy = niftyPct >= 75 || niftyVal?.valuation_regime === 'FROTHY' || niftyVal?.valuation_regime === 'EUPHORIA';
+  const candidates = [];
+
+  for (const sv of sectorValuations) {
+    const etf = SECTOR_INDEX_TO_ETF[sv.index_name];
+    if (!etf) continue;
+    let price = null, sma100 = null, above100 = false;
+    if (db) {
+      try {
+        const rows = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 105`).all(etf).reverse();
+        if (rows.length >= 100) {
+          const cs = rows.map(r => Number(r.close));
+          price = +cs[cs.length - 1].toFixed(2);
+          sma100 = +(cs.slice(-100).reduce((a, b) => a + b, 0) / 100).toFixed(2);
+          above100 = price > sma100;
+        }
+      } catch (_) {}
+    }
+    const pePct = Number(sv.pe_pct ?? 50);
+    const pbPct = Number(sv.pb_pct ?? 50);
+    const avgPct = +((pePct + pbPct) / 2).toFixed(1);
+    const undervalued = pePct <= 45 || avgPct <= 42;
+    candidates.push({
+      indexName: sv.index_name,
+      etfSymbol: etf,
+      pe: sv.pe,
+      pePct,
+      pbPct,
+      avgPct,
+      price,
+      sma100,
+      above100,
+      eligible: undervalued && above100
+    });
+  }
+
+  candidates.sort((a, b) => (b.eligible ? 1 : 0) - (a.eligible ? 1 : 0) || a.avgPct - b.avgPct);
+  const topEligible = candidates.filter(c => c.eligible);
+  const rotationActive = isNiftyFrothy && topEligible.length > 0;
+
+  return {
+    niftyPePct: niftyPct,
+    isNiftyFrothy,
+    rotationActive,
+    recommendedSlicePct: rotationActive ? 12 : 0,
+    recommendedEtf: rotationActive ? topEligible[0].etfSymbol : null,
+    directive: rotationActive
+      ? `ROTATE 12% FROM FROTHY NIFTY (${niftyPct}th pct) → ${topEligible[0].etfSymbol} (${topEligible[0].indexName} P/E ${topEligible[0].pe}, ${topEligible[0].pePct}th pct, >100-DMA ₹${topEligible[0].sma100})`
+      : (isNiftyFrothy
+          ? `Nifty frothy (${niftyPct}th pct), but no undervalued sector ETF (<45th pct) is currently >100-DMA — hold defensive LIQUIDBEES/GOLDBEES.`
+          : `Nifty is ${niftyVal?.valuation_regime || 'FAIR_VALUE'} (${niftyPct}th pct) — stay in core NIFTYBEES. Watchlist value leader: ${candidates[0]?.etfSymbol || '—'} (${candidates[0]?.pePct ?? '—'}th pct).`),
+    candidates
+  };
+}
+
 /**
  * Returns the complete cached Fundamentals & Macro Report from SQLite (instant read).
  */
@@ -536,6 +606,7 @@ function getFundamentalsReport(db) {
   const overheatedSectors = sectorValuations.filter(v => Number(v.pe_pct) >= 80);
 
   const valuationAllocation = computeValuationAllocationRecommendation(niftyVal, fiiSummary);
+  const sectorRotationOverlay = getFrothySectorRotationTarget(db, niftyVal, sectorValuations);
   const backtestProof = loadCachedFundamentalBacktest();
 
   // Score top liquid washout/swing candidates so UI & Claude always see live Q-Scores
@@ -553,6 +624,7 @@ function getFundamentalsReport(db) {
     fiiHistory: fiiRows.slice(0, 10),
     macro,
     valuationAllocation,
+    sectorRotationOverlay,
     qualityBoard,
     backtestProof
   };
@@ -568,6 +640,7 @@ module.exports = {
   refreshFundamentalsSnapshot,
   scoreStockFundamentals,
   computeValuationAllocationRecommendation,
+  getFrothySectorRotationTarget,
   loadCachedFundamentalBacktest,
   getFundamentalsReport
 };

@@ -437,6 +437,64 @@ function reconcileLiveOrdersWithBroker(db, brokerOrders = []) {
  *  - Actual realized execution slippage (avg bps across filled live orders)
  *  - Indian STCG (20%) / LTCG (12.5%) tax-impact estimate on current unrealized gains
  */
+const ZERODHA_PLEDGE_HAIRCUTS = {
+  LIQUIDBEES: 0.08,
+  LIQUIDCASE: 0.08,
+  LIQUIDETF: 0.08,
+  NIFTYBEES: 0.10,
+  GOLDBEES: 0.10,
+  SILVERBEES: 0.12,
+  JUNIORBEES: 0.12,
+  BANKBEES: 0.12,
+  ITBEES: 0.14,
+  PHARMABEES: 0.14,
+  AUTOBEES: 0.14
+};
+
+/**
+ * Computes live Zerodha ETF Collateral Pledging capacity (Tier 3 >= ₹3,00,000 unlock)
+ * respecting official Zerodha haircuts & SEBI's mandatory 50:50 Cash-to-Collateral F&O margin rule.
+ */
+function computePledgeableCollateral(holdings = [], cashAvailable = 0) {
+  let grossHoldingsRs = 0;
+  let pledgeableAfterHaircutRs = 0;
+  const breakdown = [];
+
+  for (const h of holdings) {
+    const sym = String(h.symbol || '').toUpperCase();
+    const val = Number(h.current_rs || 0);
+    if (val <= 0) continue;
+    grossHoldingsRs += val;
+    const isCashEq = CASH_EQUIVALENT_SYMS.has(sym);
+    const haircut = ZERODHA_PLEDGE_HAIRCUTS[sym] ?? 0.18;
+    const netCollat = +(val * (1 - haircut)).toFixed(2);
+    pledgeableAfterHaircutRs += netCollat;
+    breakdown.push({ symbol: sym, currentRs: +val.toFixed(2), haircutPct: Math.round(haircut * 100), collateralRs: netCollat, isCashEquivalent: isCashEq });
+  }
+
+  const totalEquityRs = +(grossHoldingsRs + Number(cashAvailable || 0)).toFixed(2);
+  // SEBI 50:50 Rule: Non-cash collateral can only match free cash/cash-equivalent ETFs for overnight F&O margin!
+  const cashEqCollat = breakdown.filter(b => b.isCashEquivalent).reduce((s, b) => s + b.collateralRs, 0);
+  const nonCashCollat = Math.max(0, pledgeableAfterHaircutRs - cashEqCollat);
+  const cashSide = Number(cashAvailable || 0) + cashEqCollat;
+  const sebiUsableSpreadMarginRs = +(cashSide + Math.min(cashSide, nonCashCollat)).toFixed(2);
+  const tier3Unlocked = totalEquityRs >= 300000;
+
+  return {
+    totalEquityRs,
+    grossHoldingsRs: +grossHoldingsRs.toFixed(2),
+    pledgeableAfterHaircutRs: +pledgeableAfterHaircutRs.toFixed(2),
+    cashSideMarginRs: +cashSide.toFixed(2),
+    sebiUsableSpreadMarginRs,
+    tier3Unlocked,
+    minCapitalToUnlockRs: 300000,
+    estAnnualSpreadYieldRs: tier3Unlocked ? Math.round(sebiUsableSpreadMarginRs * 0.06) : 0,
+    note: tier3Unlocked
+      ? `TIER 3 UNLOCKED: ₹${Math.round(sebiUsableSpreadMarginRs).toLocaleString('en-IN')} SEBI 50:50 usable spread margin (+₹${Math.round(sebiUsableSpreadMarginRs * 0.06).toLocaleString('en-IN')}/yr est. defined-risk yield).`
+      : `Locked until ₹3,00,000 equity (currently ₹${Math.round(totalEquityRs).toLocaleString('en-IN')}). Ready to compute exact haircuts automatically as you scale.`
+  };
+}
+
 function computeAccountIntelligence(db, {
   cashAvailable = 0,
   holdings = [],
@@ -550,6 +608,7 @@ function computeAccountIntelligence(db, {
     singleStocks: +((stockVal / denom) * 100).toFixed(1)
   };
 
+  const collateralSummary = computePledgeableCollateral(holdings, cashAvailable);
   return {
     allocationPct,
     unprotectedSymbols,
@@ -562,6 +621,7 @@ function computeAccountIntelligence(db, {
     snapshotsCount,
     estTaxIfSoldShortTermRs: +(unrealizedGainOnly * 0.20).toFixed(2), // India STCG 20%
     estTaxIfSoldLongTermRs: +(unrealizedGainOnly * 0.125).toFixed(2), // India LTCG 12.5% (above ₹1.25L/yr exempt)
+    collateralSummary,
     alerts
   };
 }
@@ -692,6 +752,7 @@ module.exports = {
   syncZerodhaAccount,
   reconcileLiveOrdersWithBroker,
   computeAccountIntelligence,
+  computePledgeableCollateral,
   getPersistedZerodhaSummary,
   importConsoleTradebookCsv
 };

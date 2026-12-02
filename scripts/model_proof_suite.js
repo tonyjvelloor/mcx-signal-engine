@@ -740,6 +740,11 @@ function runModelProofSuite({
       const { runFilterAttributionStudy } = require('./filter_attribution_study');
       filterAttribution = runFilterAttributionStudy({ db, saveToFile: true });
     } catch (_) {}
+    let mcxTrendSleeve = null;
+    try {
+      const mcxFile = path.join(__dirname, '..', 'mcx_sleeve_backtest.json');
+      if (fs.existsSync(mcxFile)) mcxTrendSleeve = JSON.parse(fs.readFileSync(mcxFile, 'utf8'));
+    } catch (_) {}
 
     const proofGates = [
       {
@@ -824,6 +829,7 @@ function runModelProofSuite({
       statisticalMetrics: stats,
       cleanRoomForward: cleanRoom,
       filterAttribution,
+      mcxTrendSleeve,
       proofGates
     };
 

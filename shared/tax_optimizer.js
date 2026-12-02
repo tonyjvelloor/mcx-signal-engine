@@ -312,9 +312,9 @@ function getCapitalVelocityRoadmap(totalEquityRs = 15000) {
       tier: 'TIER 2 (₹75K – ₹3 Lakh)',
       minCapitalRs: 75000,
       unlocked: eq >= 75000,
-      strategy: '+ 25% G1 Alpha-LowVol Quality Stock Satellite (EOD Structural Stops)',
-      yieldSource: 'Adds Blind-OOS proven 1.83x PF stock leaders (2.64:1 payoff) once ₹15.34 DP fee drag drops < 0.10%/slot',
-      whyNotPledgeYet: 'Focus on zero-leverage compounding + March Tax-Loss Harvesting until core ETF collateral crosses ₹1.5L.'
+      strategy: '+ 25% G1 Alpha-LowVol Quality Stock Satellite + 20% MCX Mini Trend (at ₹1L+)',
+      yieldSource: 'G1 Stock Leaders (1.83x OOS PF) + Uncorrelated MCX Mini Trend (Corr -0.029 → 18.9% OOS CAGR, 8.77% DD, 2.16 Calmar)',
+      whyNotPledgeYet: 'Auto-scales order caps (60% Core ETF / 15% Single Stock); Collateral F&O spreads stay locked until ₹3L.'
     },
     {
       tier: 'TIER 3 (₹3 Lakh+)',

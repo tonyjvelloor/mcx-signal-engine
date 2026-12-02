@@ -21,6 +21,48 @@ const mlBrain = require('./ml_brain');
 const taxOptimizer = require('./tax_optimizer');
 
 const PROVEN_ETF_AUTO_BUCKETS = new Set(['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID']);
+
+/**
+ * Dynamic Capital-Tier Auto-Scaling (Upgrade #5):
+ *   - Removes the static ₹9,000 ceiling as net equity compounds!
+ *   - Core ETF cap: max(configured floor ₹9,000, 60% of Net Equity) so core NIFTYBEES/GOLDBEES/LIQUIDBEES never throttle
+ *   - Single-stock satellite cap: max(₹5,000, 15% of Net Equity)
+ *   - Auto-tracks Tier 1 (<₹75K ETFs) -> Tier 2 (>=₹75K G1 Alpha-LowVol Stocks + >=₹1L MCX Mini) -> Tier 3 (>=₹3L Collateral Spreads)
+ */
+function computeDynamicOrderCap(netEquityRs = 15000, cfg = {}, { isCoreEtf = true } = {}) {
+  const eq = Math.max(15000, Number(netEquityRs || 15000));
+  const baseFloor = Math.max(9000, Number(cfg.maxOrderNotionalRs || 9000));
+  if (isCoreEtf) {
+    return Math.max(baseFloor, Math.round(eq * 0.60));
+  }
+  return Math.max(5000, Math.round(eq * 0.15));
+}
+
+function evaluateCapitalTierUnlocks(netEquityRs = 15000) {
+  const eq = Math.max(0, Number(netEquityRs || 0));
+  const tier2StocksUnlocked = eq >= 75000;
+  const tier2McxUnlocked = eq >= 100000;
+  const tier3CollateralUnlocked = eq >= 300000;
+  const currentTier = tier3CollateralUnlocked
+    ? 'TIER_3_COLLATERAL_SPREADS'
+    : (tier2StocksUnlocked ? 'TIER_2_HYBRID_ALPHA_MCX' : 'TIER_1_PROVEN_ETF_CORE');
+  return {
+    netEquityRs: Math.round(eq),
+    currentTier,
+    effectiveCoreEtfCapRs: computeDynamicOrderCap(eq, {}, { isCoreEtf: true }),
+    effectiveSingleStockCapRs: computeDynamicOrderCap(eq, {}, { isCoreEtf: false }),
+    tier2StocksUnlocked,
+    tier2McxUnlocked,
+    tier3CollateralUnlocked,
+    nextUnlockHint: !tier2StocksUnlocked
+      ? `At ₹75,000 equity: auto-unlocks 25% G1 Alpha-LowVol Quality Stocks (1.83x Blind OOS PF)`
+      : (!tier2McxUnlocked
+          ? `At ₹1,00,000 equity: auto-unlocks 20% MCX Mini Trend Sleeve (2.16 OOS Calmar, -0.029 corr)`
+          : (!tier3CollateralUnlocked
+              ? `At ₹3,00,000 equity: auto-unlocks Zerodha ETF Collateral Pledging + Defined-Risk Credit Spreads (+5–8% yield)`
+              : `All 3 Institutional Capital Velocity Tiers UNLOCKED!`))
+  };
+}
 const { getKolkataTime, isNseTradingDay } = require('./nse_holidays');
 
 // Empirically proven 6.2-year ETF core ONLY (p=0.0002, 9.49% Max DD, Calmar 1.56).
@@ -442,6 +484,10 @@ function planLiveAllWeatherOrders(db, {
   const existingGoldVal = heldGold * goldLtpCur;
   const existingLiquidVal = heldLiquid * liqLtpCur;
   const totalCoreEquity = Math.max(0, (remainingCash - cfg.satelliteReserveRs) + existingNiftyVal + existingGoldVal + existingLiquidVal);
+  const netEquityForScaling = Math.max(15000, rawAvailableCash + existingNiftyVal + existingGoldVal + existingLiquidVal);
+  const dynamicCoreCapRs = computeDynamicOrderCap(netEquityForScaling, cfg, { isCoreEtf: true });
+  const dynamicStockCapRs = computeDynamicOrderCap(netEquityForScaling, cfg, { isCoreEtf: false });
+  const capitalTier = evaluateCapitalTierUnlocks(netEquityForScaling);
 
   const wantNifty = Boolean(state.niftyCoreTrend?.bullish) && allowedSet.has('ALL_WEATHER_NIFTY') && !openOrdersBySym['NIFTYBEES'];
   const wantGold = Boolean(state.goldSafeHaven?.bullish) && allowedSet.has('ALL_WEATHER_GOLD') && !openOrdersBySym['GOLDBEES'];
@@ -452,7 +498,7 @@ function planLiveAllWeatherOrders(db, {
     const targetNiftyRs = Math.round(totalCoreEquity * niftyTargetW);
     const shortfallRs = targetNiftyRs - existingNiftyVal;
     const deployCash = Math.max(0, remainingCash - cfg.satelliteReserveRs);
-    const allocRs = Math.min(cfg.maxOrderNotionalRs, deployCash, shortfallRs);
+    const allocRs = Math.min(dynamicCoreCapRs, deployCash, shortfallRs);
     const qty = Math.floor(allocRs / Math.max(1, lim));
     if (shortfallRs >= 1200 && qty >= 1) {
       const tick = kite.getTickSize('NIFTYBEES', 'NSE');
@@ -476,7 +522,7 @@ function planLiveAllWeatherOrders(db, {
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'GOLDBEES', 'NSE', 0.0015);
     const targetGoldRs = Math.round(totalCoreEquity * goldTargetW);
     const shortfallRs = targetGoldRs - existingGoldVal;
-    const goldBudget = Math.min(cfg.maxOrderNotionalRs, Math.max(0, remainingCash - cfg.satelliteReserveRs), shortfallRs);
+    const goldBudget = Math.min(dynamicCoreCapRs, Math.max(0, remainingCash - cfg.satelliteReserveRs), shortfallRs);
     const qty = Math.floor(goldBudget / Math.max(1, lim));
     if (shortfallRs >= 1200 && qty >= 1) {
       const tick = kite.getTickSize('GOLDBEES', 'NSE');
@@ -557,7 +603,7 @@ function planLiveAllWeatherOrders(db, {
   if (allowedSet.has('ALL_WEATHER_LIQUID') && !openOrdersBySym['LIQUIDBEES'] && idleDeployable >= 2000) {
     const ltp = liqLtpCur;
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'LIQUIDBEES', 'NSE', 0.0005);
-    const qty = Math.floor(Math.min(cfg.maxOrderNotionalRs, idleDeployable) / Math.max(1, lim));
+    const qty = Math.floor(Math.min(dynamicCoreCapRs, idleDeployable) / Math.max(1, lim));
     if (qty >= 1) {
       const notionalRs = +(lim * qty).toFixed(2);
       planned.push({
@@ -580,6 +626,7 @@ function planLiveAllWeatherOrders(db, {
     plannedCount: planned.length,
     orders: planned,
     deferredByLtcgBuffer,
+    capitalTier,
     state: {
       asOfDate: state.asOfDate,
       breadthPct: state.breadthPct,
@@ -833,8 +880,15 @@ async function executeLiveOrder(db, orderReq, {
   if (!cfg.allowedBuckets.includes(bucket)) {
     return { ok: false, code: 'BUCKET_BLOCKED', error: `Bucket ${bucket} is NOT approved for live money. Allowed: ${cfg.allowedBuckets.join(', ')}` };
   }
-  if (notionalRs > cfg.maxOrderNotionalRs) {
-    return { ok: false, code: 'NOTIONAL_CAP', error: `Order notional ₹${notionalRs} exceeds hard cap ₹${cfg.maxOrderNotionalRs}.` };
+  const isCoreEtfOrder = PROVEN_ETF_AUTO_BUCKETS.has(bucket);
+  let netEqForCap = 15000;
+  try {
+    const snap = db.prepare(`SELECT total_real_equity FROM zerodha_account_snapshots ORDER BY date_ist DESC LIMIT 1`).get();
+    if (Number(snap?.total_real_equity || 0) > netEqForCap) netEqForCap = Number(snap.total_real_equity);
+  } catch (_) {}
+  const effectiveNotionalCap = computeDynamicOrderCap(netEqForCap, cfg, { isCoreEtf: isCoreEtfOrder });
+  if (notionalRs > effectiveNotionalCap) {
+    return { ok: false, code: 'NOTIONAL_CAP', error: `Order notional ₹${notionalRs} exceeds dynamic cap ₹${effectiveNotionalCap} (equity ₹${Math.round(netEqForCap)}).` };
   }
   if (side === 'BUY' && stopLoss > 0 && stopLoss >= limitPrice) {
     return { ok: false, code: 'GEOMETRY_ERROR', error: `BUY stopLoss (₹${stopLoss}) must be below limitPrice (₹${limitPrice}).` };
@@ -991,6 +1045,8 @@ module.exports = {
   DEFAULT_ALLOWED_BUCKETS,
   PROVEN_ONLY_BUCKETS,
   PROVEN_ETF_AUTO_BUCKETS,
+  computeDynamicOrderCap,
+  evaluateCapitalTierUnlocks,
   ensureLiveExecutorSchema,
   getLiveConfig,
   updateLiveConfig,

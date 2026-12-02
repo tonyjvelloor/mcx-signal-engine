@@ -1745,5 +1745,54 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(exStock.ok, true);
   assert.strictEqual(exStock.live, false, 'SPLIT_AUTO must NOT auto-fire single stocks without explicitUserConfirm (stays simulated/SEMI_AUTO)');
 
-  console.log('✓ Test 36 Passed: India FIFO Tax-Lot LTCG Buffer, March TLH Correlated ETF Swap, Capital Velocity Roadmap & SPLIT_AUTO Mode verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 36 Passed: India FIFO Tax-Lot LTCG Buffer, March TLH Correlated ETF Swap, Capital Velocity Roadmap & SPLIT_AUTO Mode verified.');
+
+  // =========================================================================
+  // Test 37: Dynamic Capital-Tier Scaling, Zerodha Collateral Pledging (SEBI 50:50),
+  //          Frothy Sector Rotation Overlay & Upgraded Cross-Asset ML AUC
+  // =========================================================================
+  // 37a. Dynamic order cap scaling removes static ₹9,000 ceiling as equity compounds
+  assert.strictEqual(liveExec.computeDynamicOrderCap(15000, {}, { isCoreEtf: true }), 9000);
+  assert.strictEqual(liveExec.computeDynamicOrderCap(100000, {}, { isCoreEtf: true }), 60000, 'Core ETF cap must scale to 60% of ₹1L equity');
+  assert.strictEqual(liveExec.computeDynamicOrderCap(100000, {}, { isCoreEtf: false }), 15000, 'Single-stock cap must scale to 15% of ₹1L equity');
+  const tier1 = liveExec.evaluateCapitalTierUnlocks(15000);
+  const tier2 = liveExec.evaluateCapitalTierUnlocks(100000);
+  const tier3 = liveExec.evaluateCapitalTierUnlocks(350000);
+  assert.strictEqual(tier1.tier2StocksUnlocked, false);
+  assert.strictEqual(tier2.tier2StocksUnlocked && tier2.tier2McxUnlocked && !tier2.tier3CollateralUnlocked, true);
+  assert.strictEqual(tier3.tier3CollateralUnlocked, true);
+
+  // 37b. Zerodha ETF Collateral Pledging (official haircuts + SEBI 50:50 rule)
+  const collat = zSyncT34.computePledgeableCollateral([
+    { symbol: 'NIFTYBEES', current_rs: 200000 },
+    { symbol: 'LIQUIDBEES', current_rs: 100000 }
+  ], 50000);
+  assert.strictEqual(collat.tier3Unlocked, true, '₹3.5L total equity must unlock Tier 3 collateral spreads');
+  // NIFTYBEES 90% = 180K non-cash; LIQUIDBEES 92% = 92K cash-eq + 50K cash = 142K cash-side -> SEBI 50:50 usable = 142K + min(142K, 180K) = 284K!
+  assert.strictEqual(collat.sebiUsableSpreadMarginRs, 284000, `SEBI 50:50 usable spread margin mismatch (got ${collat.sebiUsableSpreadMarginRs})`);
+
+  // 37c. Valuation-Aware Frothy Sector Rotation Overlay picks undervalued uptrending BANKBEES when Nifty is frothy
+  const rotDb = new DatabaseSync(':memory:');
+  rotDb.exec(`CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume INT, PRIMARY KEY(symbol,date))`);
+  const insRot = rotDb.prepare(`INSERT INTO daily_candles VALUES (?, ?, ?, ?, ?, ?, 100000)`);
+  for (let d = 0; d < 110; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1 + d)).toISOString().slice(0, 10);
+    const bPx = 500 + d * 0.8; // BANKBEES clearly > 100-DMA
+    insRot.run('BANKBEES', dt, bPx, bPx + 2, bPx - 2, bPx);
+  }
+  const rot = fundMod.getFrothySectorRotationTarget(
+    rotDb,
+    { index_name: 'Nifty 50', pe: 24.5, pe_pct: 86, valuation_regime: 'FROTHY' },
+    [{ index_name: 'Nifty Bank', pe: 14.2, pe_pct: 28, pb_pct: 32 }]
+  );
+  assert.strictEqual(rot.rotationActive, true, 'Frothy Nifty + undervalued uptrending BANKBEES must activate 12% sector rotation');
+  assert.strictEqual(rot.recommendedEtf, 'BANKBEES');
+
+  // 37d. Upgraded Cross-Asset ML Brain artifact achieves >= 0.63 Blind OOS AUC on NIFTYBEES & >= 0.75 on GOLDBEES
+  const prodMl37 = mlBrainMod.loadTrainedBrainModel(true);
+  assert.ok(prodMl37.niftyRiskModel?.metrics?.oosAuc >= 0.63, `Upgraded NIFTYBEES OOS AUC must be >=0.63 (got ${prodMl37.niftyRiskModel?.metrics?.oosAuc})`);
+  assert.ok(prodMl37.niftyRiskModel?.featureNames?.includes('indiaVixRatio100d'), 'NIFTYBEES ML model must use stationary cross-asset VIX features');
+  assert.ok(prodMl37.goldRiskModel?.metrics?.oosAuc >= 0.75, `GOLDBEES OOS AUC must remain >=0.75 (got ${prodMl37.goldRiskModel?.metrics?.oosAuc})`);
+
+  console.log('✓ Test 37 Passed: Dynamic Capital-Tier Scaling, SEBI 50:50 Collateral Pledging, Frothy Sector Rotation & Upgraded Cross-Asset ML Brain verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

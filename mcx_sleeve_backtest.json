@@ -1,0 +1,141 @@
+{
+  "ok": true,
+  "generatedAt": "2026-12-02T09:39:29.735Z",
+  "syncSummary": {
+    "INDIAVIX": {
+      "ok": true,
+      "count": 1715,
+      "from": "2019-12-02",
+      "to": "2026-12-02"
+    },
+    "USDINR": {
+      "ok": true,
+      "count": 1823,
+      "from": "2019-12-02",
+      "to": "2026-12-02"
+    },
+    "US10Y": {
+      "ok": true,
+      "count": 1759,
+      "from": "2019-12-02",
+      "to": "2026-12-01"
+    },
+    "GOLD_USD": {
+      "ok": true,
+      "count": 1763,
+      "from": "2019-12-02",
+      "to": "2026-12-02"
+    },
+    "SILVER_USD": {
+      "ok": true,
+      "count": 1762,
+      "from": "2019-12-02",
+      "to": "2026-12-02"
+    },
+    "CRUDE_USD": {
+      "ok": true,
+      "count": 1761,
+      "from": "2019-12-02",
+      "to": "2026-12-02"
+    },
+    "AUTOBEES": {
+      "ok": true,
+      "count": 1196,
+      "from": "2022-01-24",
+      "to": "2026-12-02"
+    },
+    "SILVERBEES": {
+      "ok": true,
+      "count": 1190,
+      "from": "2022-02-04",
+      "to": "2026-12-02"
+    }
+  },
+  "fullRange": "2020-09-29 → 2026-12-01",
+  "oosRange": "2024-02-07 → 2026-12-01",
+  "correlationWithNifty": -0.029,
+  "winningMcxMode": "LONG_ONLY_50DMA",
+  "minCapitalForMcxFuturesRs": 100000,
+  "marginNote": "MCX Mini margins: CRUDEOILM ~₹12K–15K, SILVERM ~₹60K, GOLDM ~₹80K (0.01% CTT, ₹0 STT, ₹0 DP). Under ₹1L, use NSE CNC GOLDBEES + SILVERBEES.",
+  "standaloneMcxLongOnly": {
+    "full": {
+      "totalRetPct": 140.34,
+      "cagrPct": 15.61,
+      "maxDdPct": 24.66,
+      "calmar": 0.63,
+      "sharpe": 0.53,
+      "trades": 52,
+      "winRatePct": 42
+    },
+    "oos": {
+      "totalRetPct": 125.52,
+      "cagrPct": 34.47,
+      "maxDdPct": 17.02,
+      "calmar": 2.03,
+      "sharpe": 1.17,
+      "trades": 20,
+      "winRatePct": 45
+    }
+  },
+  "standaloneMcxLongShort": {
+    "full": {
+      "totalRetPct": 66.26,
+      "cagrPct": 8.78,
+      "maxDdPct": 34.59,
+      "calmar": 0.25,
+      "sharpe": 0.19,
+      "trades": 109,
+      "winRatePct": 29
+    },
+    "oos": {
+      "totalRetPct": 104.86,
+      "cagrPct": 29.84,
+      "maxDdPct": 17.52,
+      "calmar": 1.7,
+      "sharpe": 0.98,
+      "trades": 43,
+      "winRatePct": 33
+    }
+  },
+  "nseAllWeatherOnly": {
+    "full": {
+      "totalRetPct": 133.62,
+      "cagrPct": 15.07,
+      "maxDdPct": 9.45,
+      "calmar": 1.59,
+      "sharpe": 1,
+      "trades": 30,
+      "winRatePct": 60
+    },
+    "oos": {
+      "totalRetPct": 46,
+      "cagrPct": 14.78,
+      "maxDdPct": 9.45,
+      "calmar": 1.56,
+      "sharpe": 0.88,
+      "trades": 12,
+      "winRatePct": 58
+    }
+  },
+  "blended80Nse20Mcx": {
+    "full": {
+      "totalRetPct": 141.22,
+      "cagrPct": 15.68,
+      "maxDdPct": 8.77,
+      "calmar": 1.79,
+      "sharpe": 1.03,
+      "trades": 0,
+      "winRatePct": 0
+    },
+    "oos": {
+      "totalRetPct": 60.86,
+      "cagrPct": 18.9,
+      "maxDdPct": 8.77,
+      "calmar": 2.16,
+      "sharpe": 1.22,
+      "trades": 0,
+      "winRatePct": 0
+    }
+  },
+  "passesInstitutionalBar": true
+}

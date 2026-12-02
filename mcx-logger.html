@@ -1700,10 +1700,15 @@ async function loadModelProofLab() {
       const st = d.statisticalMetrics || {};
       const pl = d.plateauSummary || {};
       const cw = d.walkForwardCncChampions || {};
+      const mx = d.mcxTrendSleeve || null;
+      const mxLine = mx?.blended80Nse20Mcx
+        ? `<div>• <strong style="color:var(--cya)">🛢️ 80% NSE + 20% MCX Mini Sleeve (Corr ${mx.correlationWithNifty}):</strong> 6.2Y <strong>${mx.blended80Nse20Mcx.full?.cagrPct}%</strong> CAGR (DD ${mx.blended80Nse20Mcx.full?.maxDdPct}%, Calmar ${mx.blended80Nse20Mcx.full?.calmar}) · Blind OOS <strong style="color:var(--grn)">${mx.blended80Nse20Mcx.oos?.cagrPct}% CAGR · Calmar ${mx.blended80Nse20Mcx.oos?.calmar}</strong> (unlocks ₹1L+)</div>`
+        : '';
       stBox.innerHTML = `
         <div>• <strong>CAGR:</strong> ${st.cagrPct}% · <strong>Sharpe:</strong> ${st.sharpe} · <strong>Sortino:</strong> ${st.sortino} · <strong>Calmar:</strong> <strong style="color:var(--gold)">${st.calmar}</strong> · <strong>Half-Kelly:</strong> ${st.halfKellySlotPct}%</div>
         <div>• <strong>Bootstrap p(Pos):</strong> ${st.pValuePositive} (${((1 - (st.pValuePositive || 0)) * 100).toFixed(2)}% conf · t=${st.tStatAbs || 0}) · <strong>27-Cell Grid:</strong> <strong style="color:var(--grn)">${pl.profitableCells}/${pl.totalCells} (${pl.profitablePct}%) profitable</strong> (+${pl.minReturnPct}% to +${pl.maxReturnPct}%)</div>
         <div>• <strong>CNC Champions Blind 60/40 OOS:</strong> <span style="color:${cw.oosPassed ? 'var(--grn)' : 'var(--red)'}">${cw.oosBlindChampions?.trades || 0} tr · ${cw.oosBlindChampions?.winRate || 0}% WR · PF ${cw.oosBlindChampions?.profitFactor || 0}x (₹${Math.round(cw.oosBlindChampions?.netPnlRs || 0)})</span></div>
+        ${mxLine}
       `;
     }
     const abBody = document.getElementById('mp-ablation-body');
