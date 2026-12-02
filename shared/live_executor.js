@@ -16,13 +16,15 @@
 const crypto = require('crypto');
 const kite = require('../kite');
 const allWeatherEngine = require('./all_weather_engine');
+const fundamentalsEngine = require('./fundamentals_engine');
 const { getKolkataTime, isNseTradingDay } = require('./nse_holidays');
 
+// Empirically proven 6.2-year ETF core ONLY (p=0.0002, 9.49% Max DD, Calmar 1.56).
+// Unproven stock-picking (ALL_WEATHER_WASHOUT: 0.87x 6.2Y PF due to DP fees; CNC_SWING: 0.76x OOS PF; MIS: 15% WR) stays paper-only by default.
 const DEFAULT_ALLOWED_BUCKETS = [
   'ALL_WEATHER_NIFTY',
   'ALL_WEATHER_GOLD',
-  'ALL_WEATHER_LIQUID',
-  'ALL_WEATHER_WASHOUT'
+  'ALL_WEATHER_LIQUID'
 ];
 
 const PROVEN_ONLY_BUCKETS = new Set(DEFAULT_ALLOWED_BUCKETS);
@@ -384,7 +386,16 @@ function planLiveAllWeatherOrders(db, {
     });
   }
 
-  // ── B. PLAN PROVEN CORE ENTRIES (60% NIFTYBEES > 100-DMA + 40% GOLDBEES > 50-DMA) ──
+  // ── B. PLAN PROVEN CORE ENTRIES (Valuation-Tilted All-Weather v3: 9.49% DD, Calmar 1.56 across 6.2Y!) ──
+  // Uses official NSE Nifty 50 P/E & P/B Regime (DEEP_VALUE 70/30 · FAIR_VALUE 60/40 · STRETCHED 45/45/10 · EUPHORIA 35/45/20)
+  let valAlloc = { regime: 'FAIR_VALUE', niftyWeightPct: 60, goldWeightPct: 40, cashBufferPct: 0, rationale: '60/40 baseline' };
+  try {
+    const fRep = fundamentalsEngine.getFundamentalsReport(db);
+    if (fRep?.valuationAllocation) valAlloc = fRep.valuationAllocation;
+  } catch (_) {}
+  const niftyTargetW = Math.max(0.30, Math.min(0.75, (valAlloc.niftyWeightPct || 60) / 100));
+  const goldTargetW = Math.max(0.25, Math.min(0.50, (valAlloc.goldWeightPct || 40) / 100));
+
   const corePool = Math.max(0, remainingCash - cfg.satelliteReserveRs);
   const wantNifty = Boolean(state.niftyCoreTrend?.bullish) && allowedSet.has('ALL_WEATHER_NIFTY') && heldNifty === 0 && !openOrdersBySym['NIFTYBEES'];
   const wantGold = Boolean(state.goldSafeHaven?.bullish) && allowedSet.has('ALL_WEATHER_GOLD') && heldGold === 0 && !openOrdersBySym['GOLDBEES'];
@@ -392,7 +403,7 @@ function planLiveAllWeatherOrders(db, {
   if (wantNifty && corePool >= 1000) {
     const ltp = state.niftyCoreTrend.price;
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'NIFTYBEES', 'NSE', 0.0015);
-    const allocRs = Math.min(cfg.maxOrderNotionalRs, Math.round(corePool * 0.60));
+    const allocRs = Math.min(cfg.maxOrderNotionalRs, Math.round(corePool * niftyTargetW));
     const qty = Math.floor(allocRs / Math.max(1, lim));
     if (qty >= 1) {
       const tick = kite.getTickSize('NIFTYBEES', 'NSE');
@@ -405,7 +416,7 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_NIFTY', qty, ltp, limitPrice: lim,
         stopLoss: sl, target: tgt, notionalRs,
         willAttachGtt: cfg.autoAttachGtt,
-        reason: `6.2Y Proven Core (p=0.0002): NIFTYBEES +${state.niftyCoreTrend.distPct}% > 100-DMA (₹${state.niftyCoreTrend.sma100})`
+        reason: `All-Weather v3 (${valAlloc.regime} ${Math.round(niftyTargetW * 100)}% wt): NIFTYBEES +${state.niftyCoreTrend.distPct}% > 100-DMA (₹${state.niftyCoreTrend.sma100})`
       });
     }
   }
@@ -413,7 +424,7 @@ function planLiveAllWeatherOrders(db, {
   if (wantGold && Math.max(0, remainingCash - cfg.satelliteReserveRs) >= 1000) {
     const ltp = state.goldSafeHaven.price;
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'GOLDBEES', 'NSE', 0.0015);
-    const goldBudget = Math.min(cfg.maxOrderNotionalRs, Math.max(0, remainingCash - cfg.satelliteReserveRs), Math.round(corePool * 0.40));
+    const goldBudget = Math.min(cfg.maxOrderNotionalRs, Math.max(0, remainingCash - cfg.satelliteReserveRs), Math.round(corePool * goldTargetW));
     const qty = Math.floor(goldBudget / Math.max(1, lim));
     if (qty >= 1) {
       const tick = kite.getTickSize('GOLDBEES', 'NSE');
@@ -426,7 +437,7 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_GOLD', qty, ltp, limitPrice: lim,
         stopLoss: sl, target: tgt, notionalRs,
         willAttachGtt: cfg.autoAttachGtt,
-        reason: `6.2Y Proven Safe-Haven: GOLDBEES +${state.goldSafeHaven.distPct}% > 50-DMA (₹${state.goldSafeHaven.sma50})`
+        reason: `All-Weather v3 Safe-Haven (${valAlloc.regime} ${Math.round(goldTargetW * 100)}% wt): GOLDBEES +${state.goldSafeHaven.distPct}% > 50-DMA (₹${state.goldSafeHaven.sma50})`
       });
     }
   }

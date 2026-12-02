@@ -318,6 +318,55 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ FUNDAMENTAL VALUATION, FII/DII FLOWS & GLOBAL MACRO DESK ══ -->
+  <div id="fundamentals-panel" style="display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-bottom:1.5rem">
+    <div class="scard" style="padding:1.1rem 1.25rem;border-color:rgba(34,197,94,0.35)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="scard-title" style="margin-bottom:2px">📊 Official NSE Valuations &amp; Valuation-Tilted All-Weather v3</div>
+          <div id="fn-sub" style="font-family:var(--fm);font-size:10px;color:var(--txd)">Loading live Nifty 50 &amp; sector P/E, P/B, Dividend Yield percentiles...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span id="fn-regime-badge" class="badge b-t1">LOADING</span>
+          <button id="btn-fn-refresh" onclick="refreshFundamentalsNow()" class="btn-sm" style="margin-left:0;color:var(--cya);border-color:rgba(6,182,212,0.45)">↻ Refresh Fundamentals</button>
+        </div>
+      </div>
+
+      <div id="fn-alloc-bar" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 10px;margin-bottom:8px;font-family:var(--fm);font-size:9.8px;color:var(--tx);line-height:1.45">
+        Computing Valuation-Tilted All-Weather v3 weights (9.49% 6.2Y MaxDD · Calmar 1.56)...
+      </div>
+
+      <div style="overflow-x:auto">
+        <table class="log-tbl" style="font-size:9.6px">
+          <thead>
+            <tr><th>NSE Index / Sector</th><th>P/E (Pct)</th><th>P/B (Pct)</th><th>Div Yield</th><th>Earn Yield</th><th>Regime</th></tr>
+          </thead>
+          <tbody id="fn-val-body">
+            <tr><td colspan="6" style="color:var(--txd);text-align:center;padding:10px">Fetching official NSE valuation percentiles...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="scard" style="padding:1.1rem 1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-color:rgba(245,197,66,0.3)">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <div class="scard-title" style="margin-bottom:0">🌐 FII/DII Flows &amp; Global Commodity Macro Drivers</div>
+          <span id="fn-fii-badge" class="badge b-open">FII/DII</span>
+        </div>
+        <div id="fn-macro-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-family:var(--fm);font-size:9.8px;margin-bottom:8px"></div>
+        <div id="fn-fii-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 9px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.5"></div>
+      </div>
+
+      <div>
+        <div class="scard-title" style="margin-bottom:5px">🔬 6.2-Year Fundamental Backtest Proof (Real ₹15.34 DP · T+1 Open)</div>
+        <div id="fn-bt-box" style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px;font-family:var(--fm);font-size:9.5px;color:var(--txd);line-height:1.5">
+          Loading empirical 6.2-year fundamental comparison...
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ 5-PILLAR MODEL PROOF, WALK-FORWARD OOS & 10,000-PATH MONTE CARLO LAB ══ -->
   <div id="model-proof-panel" style="display:grid;grid-template-columns:1.35fr 1fr;gap:1rem;margin-bottom:1.5rem">
     <div class="scard" style="padding:1.1rem 1.25rem">
@@ -1790,7 +1839,106 @@ async function uploadZerodhaConsoleCsv(inputEl) {
   inputEl.value = '';
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); }, 8000);
+async function loadFundamentalsDesk() {
+  try {
+    const r = await fetch('/api/fundamentals');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.ok) return;
+
+    const nv = d.niftyValuation || {};
+    const va = d.valuationAllocation || {};
+    const badge = document.getElementById('fn-regime-badge');
+    if (badge) {
+      badge.textContent = `${va.regime || 'FAIR'} · ${va.niftyWeightPct || 60}/${va.goldWeightPct || 40}`;
+      badge.className = va.regime === 'DEEP_VALUE' ? 'badge b-t1' : (va.regime === 'EUPHORIA' || va.regime === 'STRETCHED' ? 'badge b-sl' : 'badge b-open');
+    }
+    const sub = document.getElementById('fn-sub');
+    if (sub && nv.index_name) {
+      sub.textContent = `As of ${nv.as_of_date} (${nv.window_from} → ${nv.window_to}) · Top Value Sectors: ${(d.topUndervaluedSectors || []).map(s => `${s.index_name} (${s.pe_pct}%pct)`).join(' · ')}`;
+    }
+    const bar = document.getElementById('fn-alloc-bar');
+    if (bar && va.rationale) {
+      bar.innerHTML = `<strong>Active Allocation Tilt:</strong> ${va.rationale}`;
+    }
+
+    const tbody = document.getElementById('fn-val-body');
+    const allVals = [nv, ...(d.sectorValuations || [])].filter(v => v && v.index_name);
+    if (tbody && allVals.length) {
+      tbody.innerHTML = allVals.map(v => {
+        const regColor = v.valuation_regime === 'DEEP_VALUE' ? 'b-t1' : (v.valuation_regime === 'STRETCHED' || v.valuation_regime === 'EUPHORIA' ? 'b-sl' : 'b-open');
+        const peCol = v.pe_pct <= 35 ? 'var(--grn)' : (v.pe_pct >= 80 ? 'var(--red)' : 'var(--tx)');
+        return `
+          <tr>
+            <td><strong style="color:${v.index_name === 'Nifty 50' ? 'var(--gold)' : 'var(--tx)'}">${v.index_name}</strong></td>
+            <td style="color:${peCol};font-weight:700">${Number(v.pe).toFixed(2)} <span style="font-size:8.5px;color:var(--txd)">(${v.pe_pct}%)</span></td>
+            <td>${Number(v.pb).toFixed(2)} <span style="font-size:8.5px;color:var(--txd)">(${v.pb_pct}%)</span></td>
+            <td style="color:var(--cya)">${Number(v.div_yield_pct).toFixed(2)}%</td>
+            <td>${Number(v.earnings_yield_pct).toFixed(2)}%</td>
+            <td><span class="badge ${regColor}">${v.valuation_regime}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    const m = d.macro || {};
+    const mg = document.getElementById('fn-macro-grid');
+    if (mg) {
+      mg.innerHTML = `
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">US 10Y / DXY</div>
+          <div style="font-size:11px;font-weight:700;color:var(--tx)">${m.us10y || '—'}% · ${m.dxy || '—'}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">USD/INR · India VIX</div>
+          <div style="font-size:11px;font-weight:700;color:var(--gold)">₹${m.usdinr || '—'} · ${m.india_vix || '—'}</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
+          <div style="color:var(--txd);font-size:8.5px">Gold/Silver · WTI</div>
+          <div style="font-size:11px;font-weight:700;color:var(--cya)">${m.gold_silver_ratio || '—'}x · $${m.crude_wti || '—'}</div>
+        </div>
+      `;
+    }
+
+    const fii = d.fiiDii || {};
+    const fiiBadge = document.getElementById('fn-fii-badge');
+    if (fiiBadge && fii.latestDate) {
+      const comb = Number(fii.combinedNetCr || 0);
+      fiiBadge.textContent = `${comb >= 0 ? '+' : ''}₹${Math.round(comb)} Cr`;
+      fiiBadge.className = comb >= 0 ? 'badge b-t1' : 'badge b-sl';
+    }
+    const fiiBox = document.getElementById('fn-fii-box');
+    if (fiiBox) {
+      const gScore = Number(m.gold_tailwind_score || 0);
+      const eScore = Number(m.equity_macro_score || 0);
+      fiiBox.innerHTML = `
+        <div>• <strong>Institutional Flow (${fii.latestDate || 'pending'}):</strong> FII <strong style="color:${(fii.fiiNetCr || 0) >= 0 ? 'var(--grn)' : 'var(--red)'}">${(fii.fiiNetCr || 0) >= 0 ? '+' : ''}₹${Math.round(fii.fiiNetCr || 0)} Cr</strong> · DII <strong style="color:${(fii.diiNetCr || 0) >= 0 ? 'var(--grn)' : 'var(--red)'}">${(fii.diiNetCr || 0) >= 0 ? '+' : ''}₹${Math.round(fii.diiNetCr || 0)} Cr</strong></div>
+        <div>• <strong>Macro Tailwinds:</strong> MCX Gold <strong style="color:${gScore >= 0 ? 'var(--grn)' : 'var(--red)'}">${gScore >= 0 ? '+' : ''}${gScore}</strong> · India Equity <strong style="color:${eScore >= 0 ? 'var(--grn)' : 'var(--red)'}">${eScore >= 0 ? '+' : ''}${eScore}</strong> · Brent-WTI $${m.brent_wti_spread || 0}</div>
+      `;
+    }
+
+    const bt = d.backtestProof;
+    const btBox = document.getElementById('fn-bt-box');
+    if (btBox && bt && Array.isArray(bt.variants)) {
+      const wq = bt.washoutQualityProof || {};
+      btBox.innerHTML = bt.variants.map(v => `
+        <div>• <strong style="color:${v.id === bt.winnerId ? 'var(--grn)' : 'var(--tx)'}">${v.id === bt.winnerId ? '🏆 ' : ''}${v.name.split('(')[0].trim()}:</strong> +${v.totalReturnPct}% (${v.cagrPct}% CAGR) · DD <strong style="color:var(--gold)">${v.maxDrawdownPct}%</strong> · Calmar <strong>${v.calmar}</strong> · ${v.trades} tr</div>
+      `).join('') + `<div style="margin-top:4px;color:var(--amb)">• <strong>RSI(2) Stock Washouts (6.2Y, ${wq.allStocksUnfiltered?.trades || 0} tr):</strong> PF ${wq.allStocksUnfiltered?.profitFactor || 0}x (₹${wq.allStocksUnfiltered?.netPnlRs || 0}) → Kept Paper-Only; Live uses 100% Proven ETF Core!</div>`;
+    }
+  } catch (_) {}
+}
+
+async function refreshFundamentalsNow() {
+  const btn = document.getElementById('btn-fn-refresh');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Syncing NSE...'; }
+  try {
+    await fetch('/api/fundamentals/refresh', { method: 'POST' });
+    await loadFundamentalsDesk();
+  } catch (_) {}
+  if (btn) { btn.disabled = false; btn.textContent = '↻ Refresh Fundamentals'; }
+}
+
+setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); }, 8000);
 loadLogs();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
@@ -1798,6 +1946,7 @@ loadTradeIntelligence();
 loadModelProofLab();
 loadLiveTradingDesk();
 loadZerodhaRealAccount();
+loadFundamentalsDesk();
 </script>
 </body>
 </html>

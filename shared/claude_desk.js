@@ -360,18 +360,39 @@ async function screenCncCandidatesWithClaude({
   const budget = getAiBudgetStatus(db);
   if (!budget.allowed) return { ...fallback, budgetBlocked: budget.blockedReason };
 
+  // Enrich with live Fundamental Valuation, FII/DII Flow, Global Macro & per-stock Q-Score when DB is present
+  let fundSummary = null;
+  let scoreFn = null;
+  try {
+    const fe = require('./fundamentals_engine');
+    if (db) {
+      const fr = fe.getFundamentalsReport(db);
+      scoreFn = (sym) => fe.scoreStockFundamentals(db, sym);
+      fundSummary = {
+        niftyVal: fr.niftyValuation ? `PE ${fr.niftyValuation.pe} (${fr.niftyValuation.pe_pct}pct ${fr.niftyValuation.valuation_regime})` : 'NA',
+        fiiDii: fr.fiiDii ? `FII ${fr.fiiDii.fiiNetCr}Cr DII ${fr.fiiDii.diiNetCr}Cr` : 'NA',
+        macro: fr.macro?.summary || 'NA'
+      };
+    }
+  } catch (_) {}
+
   const ctx = {
     dt: getIstStamps().dateIst,
     rg: regime ? `${regime.regime}(Br ${regime.advPct}%)` : 'NA',
     mac: macroSummary ? `${macroSummary.verdict || ''} ${macroSummary.greenCount}/12` : '-',
-    stocks: clean.map(c => ({
-      sym: c.symbol,
-      mode: c.mode || 'CNC',
-      px: c.price,
-      drop3: c.drop3dPct ?? null,
-      rsi2: c.rsi2 ?? null,
-      pf25y: c.pf25y ?? null
-    }))
+    fund: fundSummary,
+    stocks: clean.map(c => {
+      const qs = scoreFn ? scoreFn(c.symbol) : null;
+      return {
+        sym: c.symbol,
+        mode: c.mode || 'CNC',
+        px: c.price,
+        drop3: c.drop3dPct ?? null,
+        rsi2: c.rsi2 ?? null,
+        pf25y: c.pf25y ?? null,
+        qScore: qs ? `${qs.qScore}/${qs.grade}(${qs.tier},secPEpct=${qs.sectorPePct})` : null
+      };
+    })
   };
 
   try {

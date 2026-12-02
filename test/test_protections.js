@@ -1389,5 +1389,37 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(imp2.inserted, 0, 'Re-importing identical Console CSV must skip duplicates cleanly');
   assert.strictEqual(imp2.skipped, 2);
 
-  console.log('✓ Test 31 Passed: Continuous Zerodha Sync, Fill Slippage Reconciliation, Unprotected GTT/TPIN/Cash-Drag Alerts, Tax Est & Console CSV Import verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 31 Passed: Continuous Zerodha Sync, Fill Slippage Reconciliation, Unprotected GTT/TPIN/Cash-Drag Alerts, Tax Est & Console CSV Import verified.');
+
+  // =========================================================================
+  // Test 32: Institutional Fundamentals Engine (NSE Valuations, FII/DII, Macro, Q-Score & Valuation-Tilted v3)
+  // =========================================================================
+  const fundMod = require('../shared/fundamentals_engine');
+  const fDb = new DatabaseSync(':memory:');
+  fundMod.ensureFundamentalsSchema(fDb);
+  const mockMcp = {
+    getIndexValuationsBatch: async () => ([
+      { index: 'Nifty 50', date: '2026-12-01', close: 25893, pe: { current: 18.8, median: 21.7, percentile: 14 }, pb: { current: 2.9, median: 3.4, percentile: 18 }, div_yield_pct: { current: 1.45 }, window_from: '2024-10-07', window_to: '2026-12-01' },
+      { index: 'Nifty IT', date: '2026-12-01', close: 33293, pe: { current: 20.3, median: 25.7, percentile: 27 }, pb: { current: 5.8, median: 6.8, percentile: 33 }, div_yield_pct: { current: 3.45 }, window_from: '2024-10-07', window_to: '2026-12-01' }
+    ]),
+    getFiiDiiFlows: async () => ({ rawDate: '01-Dec-2026', fiiBuyCr: 18270, fiiSellCr: 17000, fiiNetCr: 1270, diiBuyCr: 16116, diiSellCr: 16236, diiNetCr: -120, combinedNetCr: 1150 })
+  };
+  const mockMacro = async () => ({
+    us10y: 4.15, us10yChg5d: -2.1, dxy: 103.5, dxyChg5d: -0.9, usdinr: 84.8, usdinrChg5d: 0.4, indiaVix: 14.2,
+    goldUsd: 2680, silverUsd: 31.2, crudeWti: 71.5, brentUsd: 75.8, goldSilverRatio: 85.9, brentWtiSpread: 4.3,
+    goldTailwindScore: 80, crudeTailwindScore: 50, equityMacroScore: 60, summary: 'Mock macro', updatedAt: new Date().toISOString()
+  });
+  const fRep = await fundMod.refreshFundamentalsSnapshot(fDb, { mcpClient: mockMcp, macroFetcher: mockMacro });
+  assert.strictEqual(fRep.ok, true);
+  assert.strictEqual(fRep.niftyValuation.valuation_regime, 'DEEP_VALUE', 'PE 18.8 (14th pct) must classify as DEEP_VALUE');
+  assert.strictEqual(fRep.valuationAllocation.niftyWeightPct, 70, 'DEEP_VALUE must tilt All-Weather v3 to 70% NIFTYBEES / 30% GOLDBEES');
+  assert.strictEqual(fRep.fiiDii.fiiNetCr, 1270);
+  const tcsQ = fundMod.scoreStockFundamentals(fDb, 'TCS');
+  assert.ok(tcsQ.qScore >= 90 && tcsQ.passesQualityGate, `TCS in undervalued Nifty IT must pass Q-Score gate (got ${tcsQ.qScore})`);
+  const indusQ = fundMod.scoreStockFundamentals(fDb, 'INDUSINDBK');
+  assert.strictEqual(indusQ.passesQualityGate, false, `TIER_B low-quality INDUSINDBK must be filtered by Q-Score gate (got ${indusQ.qScore})`);
+  // Verify proven-only live default buckets exclude empirically failing ALL_WEATHER_WASHOUT (0.87x 6.2Y PF)
+  assert.strictEqual(liveExec.DEFAULT_ALLOWED_BUCKETS.includes('ALL_WEATHER_WASHOUT'), false, 'Default real-money buckets must exclude unproven ALL_WEATHER_WASHOUT');
+
+  console.log('✓ Test 32 Passed: Fundamentals Engine (Official NSE Valuations, FII/DII, Global Macro, Q-Score & Valuation-Tilted All-Weather v3) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

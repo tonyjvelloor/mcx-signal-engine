@@ -1,0 +1,100 @@
+{
+  "ok": true,
+  "generatedAt": "2026-12-02T04:23:53.815Z",
+  "runtimeMs": 1243,
+  "dateRange": "2020-09-29 → 2026-12-01",
+  "tradingDays": 1524,
+  "sectorEtfsSynced": {
+    "BANKBEES": {
+      "existing": 0,
+      "inserted": 1730,
+      "total": 1730
+    },
+    "ITBEES": {
+      "existing": 0,
+      "inserted": 1590,
+      "total": 1590
+    },
+    "PHARMABEES": {
+      "existing": 0,
+      "inserted": 1316,
+      "total": 1316
+    }
+  },
+  "variants": [
+    {
+      "id": "all_weather_v2_baseline",
+      "name": "Baseline All-Weather v2 (60% NIFTYBEES + 40% GOLDBEES)",
+      "finalEquity": 36320,
+      "totalReturnPct": 142.14,
+      "cagrPct": 15.75,
+      "maxDrawdownPct": 12.54,
+      "calmar": 1.26,
+      "sharpe": 0.96,
+      "annVolPct": 9.1,
+      "returnToDd": 11.33,
+      "trades": 38,
+      "winRatePct": 32
+    },
+    {
+      "id": "valuation_tilted_v3",
+      "name": "Valuation-Tilted All-Weather v3 (Cheap 70/30 · Frothy 45/45/10)",
+      "finalEquity": 34566,
+      "totalReturnPct": 130.44,
+      "cagrPct": 14.8,
+      "maxDrawdownPct": 9.49,
+      "calmar": 1.56,
+      "sharpe": 0.97,
+      "annVolPct": 8.09,
+      "returnToDd": 13.74,
+      "trades": 44,
+      "winRatePct": 41
+    },
+    {
+      "id": "sector_etf_rotation",
+      "name": "Quality Sector ETF Value-Momentum Rotation + 40% GOLDBEES",
+      "finalEquity": 34431,
+      "totalReturnPct": 129.54,
+      "cagrPct": 14.73,
+      "maxDrawdownPct": 19.56,
+      "calmar": 0.75,
+      "sharpe": 0.69,
+      "annVolPct": 11.87,
+      "returnToDd": 6.62,
+      "trades": 181,
+      "winRatePct": 29
+    }
+  ],
+  "winnerId": "valuation_tilted_v3",
+  "winnerSummary": "Valuation-Tilted All-Weather v3 (Cheap 70/30 · Frothy 45/45/10): +130.44% (14.8% CAGR, 9.49% DD, Calmar 1.56, Sharpe 0.97)",
+  "washoutQualityProof": {
+    "allStocksUnfiltered": {
+      "group": "ALL",
+      "trades": 2171,
+      "wins": 1227,
+      "winRatePct": 57,
+      "profitFactor": 0.87,
+      "netPnlRs": -16598,
+      "avgPnlPerTradeRs": -7.65
+    },
+    "tierAQualityOnly": {
+      "group": "TIER_A",
+      "trades": 1377,
+      "wins": 745,
+      "winRatePct": 54,
+      "profitFactor": 0.77,
+      "netPnlRs": -16947,
+      "avgPnlPerTradeRs": -12.31
+    },
+    "tierBCyclicalsOnly": {
+      "group": "TIER_B",
+      "trades": 794,
+      "wins": 482,
+      "winRatePct": 61,
+      "profitFactor": 1.01,
+      "netPnlRs": 349,
+      "avgPnlPerTradeRs": 0.44
+    }
+  },
+  "qualityGateProven": false
+}

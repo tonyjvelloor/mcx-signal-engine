@@ -38,6 +38,7 @@ const tradeIntelligence = require('./shared/trade_intelligence');
 const modelProofSuite = require('./scripts/model_proof_suite');
 const liveExecutor = require('./shared/live_executor');
 const zerodhaSync = require('./shared/zerodha_sync');
+const fundamentalsEngine = require('./shared/fundamentals_engine');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1640,6 +1641,45 @@ const handleHttpRequest = async (req, res) => {
         }
       });
       return;
+    }
+
+    // 1d2f-fundamentals. Official NSE Valuation, FII/DII, Global Macro & 6.2Y Fundamental Backtest APIs
+    if (pathname === '/api/fundamentals' && req.method === 'GET') {
+      try {
+        let rep = fundamentalsEngine.getFundamentalsReport(db);
+        const ageMs = rep.updatedAt ? (Date.now() - new Date(rep.updatedAt).getTime()) : Infinity;
+        if (!rep.niftyValuation || !rep.macro || ageMs > 45 * 60 * 1000) {
+          rep = await fundamentalsEngine.refreshFundamentalsSnapshot(db);
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(rep));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/fundamentals/refresh' && req.method === 'POST') {
+      try {
+        const rep = await fundamentalsEngine.refreshFundamentalsSnapshot(db);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(rep));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/fundamentals/backtest' && req.method === 'POST') {
+      try {
+        const { runFundamentalBacktestSuite } = require('./scripts/backtest_fundamentals');
+        const bt = await runFundamentalBacktestSuite({ db, saveToFile: true });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(bt));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
     }
 
     // 1d2g. Automated Daily SQLite Safe Backup (VACUUM INTO · 14-day retention)
@@ -3509,6 +3549,14 @@ server.listen(PORT, HOST, () => {
   setTimeout(() => {
     ticker.start();
   }, 5000);
+
+  // Warm official NSE Index/Sector Valuations, FII/DII flows & Global Macro Fundamentals (non-blocking)
+  setTimeout(() => {
+    fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => {});
+  }, 8000);
+  setInterval(() => {
+    fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => {});
+  }, 60 * 60 * 1000);
 });
 
 // ─────────────────────────────────────────────────────────────

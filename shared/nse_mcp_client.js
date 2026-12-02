@@ -639,6 +639,76 @@ async function getMultiYearDailyHistory(symbol, chunks = 10) {
   };
 }
 
+/**
+ * Fetches Official NSE Index Valuation (P/E, P/B, Dividend Yield & Historical Percentiles)
+ * via `nse-bhavcopy:get_index_valuation` (cached 30 min).
+ */
+async function getIndexValuation(indexName = 'Nifty 50', months = 60, date = 'today') {
+  const key = `idx_val_${String(indexName).toLowerCase()}_${months}_${date}`;
+  const hit = getCached(key);
+  if (hit) return hit;
+  try {
+    const res = await callNseMcpTool('bhavcopy', 'get_index_valuation', {
+      indexName,
+      months,
+      date
+    }, 7000);
+    if (!res || !res.pe) return null;
+    return setCached(key, res, 30 * 60 * 1000);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function getIndexValuationsBatch(indexNames = [
+  'Nifty 50', 'Nifty Bank', 'Nifty IT', 'Nifty Pharma',
+  'Nifty FMCG', 'Nifty Auto', 'Nifty Metal', 'Nifty Midcap 100'
+]) {
+  const results = await Promise.all(
+    indexNames.map(name => getIndexValuation(name, 60, 'today').catch(() => null))
+  );
+  return results.filter(Boolean);
+}
+
+/**
+ * Fetches Official Daily FII/FPI & DII Cash Market Net Flows (₹ Cr) from NSE India.
+ */
+async function getFiiDiiFlows() {
+  const key = 'nse_fii_dii_flows';
+  const hit = getCached(key);
+  if (hit) return hit;
+  try {
+    const res = await fetch('https://www.nseindia.com/api/fiidiiTradeReact', {
+      signal: AbortSignal.timeout(5500),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'application/json',
+        'Referer': 'https://www.nseindia.com/'
+      }
+    });
+    if (!res.ok) return null;
+    const arr = await res.json();
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    const fiiRow = arr.find(r => /fii|fpi/i.test(String(r.category || '')));
+    const diiRow = arr.find(r => /dii/i.test(String(r.category || '')));
+    const rawDate = String(fiiRow?.date || diiRow?.date || '');
+    const out = {
+      rawDate,
+      fiiBuyCr: Number(fiiRow?.buyValue || 0),
+      fiiSellCr: Number(fiiRow?.sellValue || 0),
+      fiiNetCr: Number(fiiRow?.netValue || 0),
+      diiBuyCr: Number(diiRow?.buyValue || 0),
+      diiSellCr: Number(diiRow?.sellValue || 0),
+      diiNetCr: Number(diiRow?.netValue || 0),
+      combinedNetCr: +(Number(fiiRow?.netValue || 0) + Number(diiRow?.netValue || 0)).toFixed(2),
+      fetchedAt: new Date().toISOString()
+    };
+    return setCached(key, out, 15 * 60 * 1000);
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   NSE_MCP_ENDPOINTS,
   callNseMcpTool,
@@ -648,5 +718,8 @@ module.exports = {
   computeNseMcpStockEdge,
   getCorporateActionShield,
   getSwingDailyProfile,
-  getMultiYearDailyHistory
+  getMultiYearDailyHistory,
+  getIndexValuation,
+  getIndexValuationsBatch,
+  getFiiDiiFlows
 };
