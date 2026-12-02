@@ -1,62 +1,63 @@
 {
   "ok": true,
-  "generatedAt": "2026-12-01T05:10:03.523Z",
-  "runtimeMs": 760,
+  "generatedAt": "2026-12-02T05:27:27.049Z",
+  "runtimeMs": 502,
   "overallVerdict": "HISTORICALLY_PROVEN_AWAITING_FORWARD_SAMPLE",
   "passedGates": 5,
   "totalGates": 7,
   "proofScorePct": 71,
   "baselineSummary": {
+    "strategyModel": "All-Weather v3 Valuation-Tilted ETF Core (NIFTYBEES 100-DMA + GOLDBEES 50-DMA + Valuation Tilt + LIQUIDBEES)",
     "fromDate": "2020-09-29",
-    "toDate": "2026-11-30",
-    "tradingDays": 1522,
+    "toDate": "2026-12-01",
+    "tradingDays": 1523,
     "startingCapital": 15000,
-    "finalEquity": 36095,
-    "totalReturnPct": 140.63,
-    "maxDrawdownPct": 12.49,
-    "returnToDd": 11.26,
-    "niftyReturnPct": 127.72,
+    "finalEquity": 33894,
+    "totalReturnPct": 125.96,
+    "maxDrawdownPct": 9.49,
+    "returnToDd": 13.28,
+    "niftyReturnPct": 128.08,
     "niftyMaxDdPct": 16.11,
-    "excessReturnPct": 12.91,
-    "trades": 38,
-    "winRate": 63
+    "excessReturnPct": -2.12,
+    "trades": 52,
+    "winRate": 74
   },
   "walkForwardAllWeatherFolds": [
     {
       "label": "Fold 1 (2020–22 Bull+Bear)",
       "dateRange": "2020-09-29 → 2022-10-17",
       "tradingDays": 508,
-      "returnPct": 32.53,
-      "maxDdPct": 6.67,
-      "returnToDd": 4.88,
+      "returnPct": 29.66,
+      "maxDdPct": 5.95,
+      "returnToDd": 4.99,
       "niftyRetPct": 45.25,
-      "excessPct": -12.72,
-      "trades": 13,
-      "winRate": 33,
+      "excessPct": -15.59,
+      "trades": 20,
+      "winRate": 60,
       "profitable": true
     },
     {
       "label": "Fold 2 (2022–24 Rally)",
       "dateRange": "2022-10-17 → 2024-11-06",
       "tradingDays": 507,
-      "returnPct": 33.39,
-      "maxDdPct": 4.01,
-      "returnToDd": 8.33,
+      "returnPct": 33.66,
+      "maxDdPct": 4.11,
+      "returnToDd": 8.19,
       "niftyRetPct": 45.23,
-      "excessPct": -11.84,
-      "trades": 17,
-      "winRate": 75,
+      "excessPct": -11.57,
+      "trades": 25,
+      "winRate": 83,
       "profitable": true
     },
     {
       "label": "Fold 3 (2024–26 Tariff/Chop)",
-      "dateRange": "2024-11-06 → 2026-11-30",
-      "tradingDays": 507,
-      "returnPct": 33.59,
-      "maxDdPct": 12.56,
-      "returnToDd": 2.68,
-      "niftyRetPct": 8.77,
-      "excessPct": 24.82,
+      "dateRange": "2024-11-06 → 2026-12-01",
+      "tradingDays": 508,
+      "returnPct": 28.27,
+      "maxDdPct": 9.6,
+      "returnToDd": 2.94,
+      "niftyRetPct": 8.94,
+      "excessPct": 19.33,
       "trades": 14,
       "winRate": 43,
       "profitable": true
@@ -64,7 +65,7 @@
   ],
   "walkForwardCncChampions": {
     "trainRange": "2020-02-18 → 2024-02-06",
-    "oosRange": "2024-02-07 → 2026-11-30",
+    "oosRange": "2024-02-07 → 2026-12-01",
     "trainChampionsCount": 3,
     "trainChampions": [
       {
@@ -101,12 +102,12 @@
       "avgPnlRs": -25.76
     },
     "oosNonChampions": {
-      "trades": 965,
-      "wins": 387,
+      "trades": 971,
+      "wins": 388,
       "winRate": 40,
       "profitFactor": 0.73,
-      "netPnlRs": -26693.61,
-      "avgPnlRs": -27.66
+      "netPnlRs": -27497.7,
+      "avgPnlRs": -28.32
     },
     "oosPassed": false
   },
@@ -115,20 +116,20 @@
     "horizonDays": 252,
     "blockSize": 5,
     "startingCapital": 15000,
-    "probProfitPct": 95.5,
-    "probBeatFd7Pct": 81.9,
-    "probRuinDd20Pct": 0.03,
+    "probProfitPct": 95.9,
+    "probBeatFd7Pct": 80.9,
+    "probRuinDd20Pct": 0.01,
     "equityPercentiles": {
-      "p05": 15066,
-      "p25": 16374,
-      "p50": 17320,
-      "p75": 18318,
-      "p95": 19881
+      "p05": 15114,
+      "p25": 16292,
+      "p50": 17138,
+      "p75": 18034,
+      "p95": 19438
     },
     "maxDrawdownPercentiles": {
-      "p50": 5.8,
-      "p95": 11,
-      "p99": 13.9
+      "p50": 5.1,
+      "p95": 9.3,
+      "p99": 12
     },
     "blackSwanTenLossStreak": {
       "endingEquity": 14130,
@@ -139,37 +140,37 @@
   "stressTests": [
     {
       "name": "Baseline (0.29% + ₹15.34 DP, T+1 Open)",
-      "finalEquity": 36095,
-      "totalReturnPct": 140.63,
-      "maxDrawdownPct": 12.49,
-      "returnToDd": 11.26,
+      "finalEquity": 33894,
+      "totalReturnPct": 125.96,
+      "maxDrawdownPct": 9.49,
+      "returnToDd": 13.28,
       "beatsNiftyRetDd": true,
       "survivedProfitable": true
     },
     {
       "name": "2× Friction Stress (0.58% + ₹15.34 DP)",
-      "finalEquity": 35163,
-      "totalReturnPct": 134.42,
-      "maxDrawdownPct": 12.9,
-      "returnToDd": 10.42,
+      "finalEquity": 32942,
+      "totalReturnPct": 119.61,
+      "maxDrawdownPct": 9.85,
+      "returnToDd": 12.14,
       "beatsNiftyRetDd": true,
       "survivedProfitable": true
     },
     {
       "name": "Adverse Execution Fills (35% intrabar slippage)",
-      "finalEquity": 34127,
-      "totalReturnPct": 127.52,
-      "maxDrawdownPct": 13.17,
-      "returnToDd": 9.68,
+      "finalEquity": 31953,
+      "totalReturnPct": 113.02,
+      "maxDrawdownPct": 10.2,
+      "returnToDd": 11.08,
       "beatsNiftyRetDd": true,
       "survivedProfitable": true
     },
     {
       "name": "0% Idle Cash Yield (Pure Strategy Alpha Only)",
-      "finalEquity": 31873,
-      "totalReturnPct": 112.49,
-      "maxDrawdownPct": 15,
-      "returnToDd": 7.5,
+      "finalEquity": 29534,
+      "totalReturnPct": 96.89,
+      "maxDrawdownPct": 12.26,
+      "returnToDd": 7.9,
       "beatsNiftyRetDd": false,
       "survivedProfitable": true
     }
@@ -178,50 +179,53 @@
     "totalCells": 27,
     "profitableCells": 27,
     "profitablePct": 100,
-    "beatNiftyRetDdCells": 25,
-    "beatNiftyRetDdPct": 93,
-    "minReturnPct": 117.71,
-    "medianReturnPct": 140.37,
-    "maxReturnPct": 161.59,
-    "niftyBenchmarkRetDd": 7.93,
+    "beatNiftyRetDdCells": 27,
+    "beatNiftyRetDdPct": 100,
+    "minReturnPct": 112.8,
+    "medianReturnPct": 127.66,
+    "maxReturnPct": 148.83,
+    "niftyBenchmarkRetDd": 7.95,
     "isBroadPlateau": true
   },
   "statisticalMetrics": {
-    "cagrPct": 15.65,
-    "annVolPct": 9.06,
-    "sharpe": 0.93,
+    "cagrPct": 14.44,
+    "annVolPct": 7.91,
+    "sharpe": 0.92,
     "sortino": 0.93,
-    "calmar": 1.25,
-    "infoRatio": 0.04,
-    "tStatAbs": 4.06,
-    "tStatVsNifty": 0.09,
-    "pValuePositive": 0.0002,
-    "pValueBeatNifty": 0.4596,
+    "calmar": 1.52,
+    "infoRatio": -0.07,
+    "tStatAbs": 4.29,
+    "tStatVsNifty": -0.17,
+    "pValuePositive": 0,
+    "pValueBeatNifty": 0.5656,
     "statisticallySignificant95": true,
     "halfKellySlotPct": 100
   },
   "cleanRoomForward": {
     "epochStart": "2026-12-01",
     "paperTrades": {
-      "closed": 0,
-      "open": 2,
-      "wins": 0,
-      "losses": 0,
-      "winRate": 0,
-      "netPnlRs": 0,
-      "totalFeesRs": 0,
-      "feeDragPct": 0
-    },
-    "shadowSignals": {
-      "total": 20,
-      "graded": 1,
+      "closed": 1,
+      "open": 4,
       "wins": 0,
       "losses": 1,
       "winRate": 0,
-      "profitFactor": 0,
-      "netPnlRs": -10.96,
+      "netPnlRs": -81.58,
+      "totalFeesRs": 21.62,
+      "feeDragPct": 0
+    },
+    "shadowSignals": {
+      "total": 121,
+      "graded": 86,
+      "executedGraded": 0,
+      "blockedGraded": 86,
+      "shieldSavedRs": 414.05,
+      "wins": 23,
+      "losses": 63,
+      "winRate": 27,
+      "profitFactor": 0.63,
+      "netPnlRs": -414.05,
       "targetSamples": 60,
-      "progressPct": 2
+      "progressPct": 100
     }
   },
   "proofGates": [
@@ -229,25 +233,25 @@
       "id": "aw_oos_folds",
       "label": "All-Weather Positive Across All 3 Time Folds",
       "passed": true,
-      "detail": "3/3 folds positive (+32.53% · +33.39% · +33.59%)"
+      "detail": "3/3 folds positive (+29.66% · +33.66% · +28.27%)"
     },
     {
       "id": "plateau_robustness",
       "label": "27-Cell Parameter Plateau (≥75% Beat NIFTY Ret/DD)",
       "passed": true,
-      "detail": "25/27 (93%) beat NIFTY Ret/DD (7.93x) · 100% range 117.71% to +161.59%"
+      "detail": "27/27 (100%) beat NIFTY Ret/DD (7.95x) · 100% range 112.8% to +148.83%"
     },
     {
       "id": "adverse_stress",
       "label": "Survives 2× Friction & Adverse Fills Profitably",
       "passed": true,
-      "detail": "2× Cost: +134.42% · Adverse Fills: +127.52% · 0% Liquid: +112.49%"
+      "detail": "2× Cost: +119.61% · Adverse Fills: +113.02% · 0% Liquid: +96.89%"
     },
     {
       "id": "monte_carlo_survival",
       "label": "10,000-Path Monte Carlo (P(Profit) ≥ 75% & P(Ruin) < 5%)",
       "passed": true,
-      "detail": "P(Profit) 95.5% · Median ₹17,320 · 99th DD 13.9% · Ruin 0.03%"
+      "detail": "P(Profit) 95.9% · Median ₹17,138 · 99th DD 12% · Ruin 0.01%"
     },
     {
       "id": "cnc_blind_oos",
@@ -259,13 +263,13 @@
       "id": "stat_sig",
       "label": "Statistical Significance (Bootstrap p < 0.05 & Sharpe ≥ 0.80)",
       "passed": true,
-      "detail": "Sharpe 0.93 · Sortino 0.93 · Calmar 1.25 · p(Pos)=0.0002 · Half-Kelly 100%"
+      "detail": "Sharpe 0.92 · Sortino 0.93 · Calmar 1.52 · p(Pos)=0 · Half-Kelly 100%"
     },
     {
       "id": "clean_forward",
       "label": "Clean-Room v3.1 Live Forward Proof (2026-12-01+ · ≥60 Graded)",
       "passed": false,
-      "detail": "1/60 graded shadows · 0 closed v3.1 trades (Net ₹0)"
+      "detail": "86/60 graded shadows (Shield saved +₹414 across 86 blocked) · 1 closed / 4 open v3.1 trades (Net ₹-81.58)"
     }
   ]
 }

@@ -1791,11 +1791,14 @@ async function loadZerodhaRealAccount() {
       if (holdings.length > 0) {
         hBody.innerHTML = holdings.map(h => {
           const isCash = ['LIQUIDBEES', 'LIQUIDCASE', 'LIQUIDETF'].includes(h.symbol);
+          const isTinyLegacy = Number(h.current_rs || 0) < 1500;
           const gttHtml = h.has_active_gtt
             ? `<span class="badge b-t1">🛡 SL ₹${h.gtt_sl}</span>`
             : (isCash
                 ? `<span style="color:var(--txd);font-size:9px">Cash ETF</span>`
-                : `<button onclick="protectHoldingGtt('${h.symbol}', ${h.ltp})" class="btn-sm" style="margin-left:0;color:var(--amb);border-color:rgba(245,158,11,0.5)">🛡 Protect GTT</button>`);
+                : (isTinyLegacy
+                    ? `<span style="color:var(--txd);font-size:8.5px" title="Small legacy lot under ₹1,500 — excluded from high-priority GTT alerts">Legacy &lt;₹1.5K</span> <button onclick="protectHoldingGtt('${h.symbol}', ${h.ltp})" class="btn-sm" style="margin-left:2px;font-size:8.5px;padding:1px 5px;color:var(--txd)">+GTT</button>`
+                    : `<button onclick="protectHoldingGtt('${h.symbol}', ${h.ltp})" class="btn-sm" style="margin-left:0;color:var(--amb);border-color:rgba(245,158,11,0.5)">🛡 Protect GTT</button>`));
           const t1Badge = h.t1_qty > 0 ? `<span style="color:var(--amb);font-size:8.5px"> (+${h.t1_qty} T+1)</span>` : '';
           return `
             <tr>

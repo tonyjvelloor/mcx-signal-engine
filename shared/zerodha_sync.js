@@ -256,7 +256,7 @@ async function syncZerodhaAccount(db, {
           holdingsInvested += h.invested_rs;
           holdingsValue += h.current_rs;
           holdingsPnl += h.pnl_rs;
-          if (!h.has_active_gtt && !CASH_EQUIVALENT_SYMS.has(h.symbol)) unprotectedCount++;
+          if (!h.has_active_gtt && !CASH_EQUIVALENT_SYMS.has(h.symbol) && h.current_rs >= 1500) unprotectedCount++;
           insH.run(
             h.symbol, h.exchange, h.isin, h.qty, h.t1_qty, h.pledged_qty, h.avg_price, h.ltp,
             h.invested_rs, h.current_rs, h.pnl_rs, h.pnl_pct, h.day_chg_pct,
@@ -273,7 +273,7 @@ async function syncZerodhaAccount(db, {
         holdingsInvested += h.invested_rs;
         holdingsValue += h.current_rs;
         holdingsPnl += h.pnl_rs;
-        if (!h.has_active_gtt && !CASH_EQUIVALENT_SYMS.has(h.symbol)) unprotectedCount++;
+        if (!h.has_active_gtt && !CASH_EQUIVALENT_SYMS.has(h.symbol) && h.current_rs >= 1500) unprotectedCount++;
       }
     }
 
@@ -463,10 +463,11 @@ function computeAccountIntelligence(db, {
     else stockVal += val;
 
     if (Number(h.pnl_rs || 0) > 0) unrealizedGainOnly += Number(h.pnl_rs);
-    if (!h.has_active_gtt && !CASH_EQUIVALENT_SYMS.has(sym)) unprotectedSymbols.push(sym);
+    // Only flag UNPROTECTED_GTT on meaningful holdings (>= ₹1,500) so tiny 1–2 share legacy lots don't spam alerts
+    if (!h.has_active_gtt && !CASH_EQUIVALENT_SYMS.has(sym) && val >= 1500) unprotectedSymbols.push(sym);
     if (Number(h.t1_qty || 0) > 0) t1Symbols.push(`${sym} (T+1 ×${h.t1_qty})`);
 
-    if (totalRealEquity > 0 && !CASH_EQUIVALENT_SYMS.has(sym) && sym !== 'NIFTYBEES' && sym !== 'GOLDBEES') {
+    if (totalRealEquity > 0 && val >= 1500 && !CASH_EQUIVALENT_SYMS.has(sym) && sym !== 'NIFTYBEES' && sym !== 'GOLDBEES') {
       const wt = (val / totalRealEquity) * 100;
       if (wt > 25) {
         alerts.push({

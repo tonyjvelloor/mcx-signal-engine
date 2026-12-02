@@ -191,11 +191,17 @@ function rawKiteRequest(endpoint, method = 'GET', postData = null, accessToken =
           if (res.statusCode >= 200 && res.statusCode < 300) {
             resolve(json);
           } else {
-            // Handle session invalidation explicitly
-            if (res.statusCode === 403) {
+            // Only wipe .kite_session.json on actual TokenException (expired/invalid access token),
+            // NEVER on PermissionException (e.g. Kite Personal free tier lacks /quote but has full orders/margins/holdings/GTTs!)
+            const errType = String(json.error_type || '');
+            const errMsg = String(json.message || '');
+            if (shouldInvalidateSessionOnError(res.statusCode, errType, errMsg)) {
               try { if (fs.existsSync(SESSION_FILE)) fs.unlinkSync(SESSION_FILE); } catch (_) {}
             }
-            reject(new Error(json.message || `Kite API Error (${res.statusCode})`));
+            const err = new Error(json.message || `Kite API Error (${res.statusCode})`);
+            err.statusCode = res.statusCode;
+            err.errorType = errType;
+            reject(err);
           }
         } catch (e) {
           reject(new Error(`Failed to parse response: ${body.slice(0, 100)}`));
@@ -207,6 +213,14 @@ function rawKiteRequest(endpoint, method = 'GET', postData = null, accessToken =
     if (postData) req.write(postData);
     req.end();
   });
+}
+
+function shouldInvalidateSessionOnError(statusCode, errorType = '', message = '') {
+  if (Number(statusCode) !== 403) return false;
+  const errType = String(errorType || '');
+  const errMsg = String(message || '');
+  if (errType === 'PermissionException') return false;
+  return errType === 'TokenException' || /token.*(?:invalid|expired)|(?:invalid|expired).*token|session.*expired/i.test(errMsg);
 }
 
 function kiteRequest(endpoint, method = 'GET', postData = null, accessToken = null) {
@@ -526,5 +540,6 @@ module.exports = {
   getTickSize,
   roundToTick,
   computeMarketableLimitPrice,
-  buildSortedTwoLegGttPayload
+  buildSortedTwoLegGttPayload,
+  shouldInvalidateSessionOnError
 };

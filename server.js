@@ -45,6 +45,7 @@ let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
 let lastZerodhaSyncResult = null;
 let zerodhaSyncBusy = false;
+let kiteQuotePermDenied = false;
 
 async function triggerZerodhaAccountSync() {
   if (!db || zerodhaSyncBusy) return lastZerodhaSyncResult;
@@ -71,6 +72,7 @@ async function triggerZerodhaAccountSync() {
 }
 
 function onKiteSessionAuthenticated() {
+  kiteQuotePermDenied = false;
   // Immediately wake KiteTicker WebSocket + run real Zerodha margin/holdings/GTT/trades sync!
   try { ticker.start(); } catch (_) {}
   triggerZerodhaAccountSync().catch(() => {});
@@ -79,9 +81,9 @@ function onKiteSessionAuthenticated() {
 async function fetchAllWeatherLiveQuotes(extraSyms = []) {
   const syms = [...new Set(['NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', ...extraSyms.map(s => String(s || '').toUpperCase())].filter(Boolean))];
   const quotes = {};
-  // Prefer direct Zerodha Kite live quotes when authenticated today
+  // Prefer direct Zerodha Kite live quotes when authenticated today (skip gracefully on Kite Personal free tier)
   try {
-    if (kite.loadSession()) {
+    if (kite.loadSession() && !kiteQuotePermDenied) {
       const kRes = await kite.getLiveQuotes(syms.map(s => `NSE:${s}`));
       const kData = kRes?.data || {};
       for (const s of syms) {
@@ -91,7 +93,12 @@ async function fetchAllWeatherLiveQuotes(extraSyms = []) {
         }
       }
     }
-  } catch (_) {}
+  } catch (e) {
+    if (e?.errorType === 'PermissionException' || /insufficient permission/i.test(String(e?.message || ''))) {
+      kiteQuotePermDenied = true;
+      console.log('ℹ️ [KITE PERSONAL TIER] /quote not included — falling back to official NSE MCP live quotes while keeping Kite Orders/Margins/Holdings/GTT active.');
+    }
+  }
   // Fill any missing symbols via nseMcpClient fallback
   const missing = syms.filter(s => !quotes[s]);
   await Promise.all(missing.map(async (s) => {
@@ -1412,7 +1419,8 @@ const handleHttpRequest = async (req, res) => {
         const result = allWeatherEngine.executeAllWeatherPaperCycle(db, {
           capital: ledger.freeCash,
           liveQuotes,
-          claudeTrapVetoes: trapScreen?.vetoSet || []
+          claudeTrapVetoes: trapScreen?.vetoSet || [],
+          etfOnlyCore: true
         });
         result.claudeTrapScreen = trapScreen;
         result.capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
@@ -1522,7 +1530,14 @@ const handleHttpRequest = async (req, res) => {
               res.writeHead(404, { 'Content-Type': 'application/json' });
               return res.end(JSON.stringify({ ok: false, error: `Staged order ${payload.stagedId} not found or already executed.` }));
             }
-            orderReq = { ...stagedRow, stagedId: stagedRow.id, limitPrice: stagedRow.limit_price, stopLoss: stagedRow.stop_loss, willAttachGtt: Boolean(stagedRow.will_attach_gtt) };
+            orderReq = {
+              ...stagedRow,
+              stagedId: stagedRow.id,
+              limitPrice: stagedRow.limit_price,
+              stopLoss: stagedRow.stop_loss,
+              willAttachGtt: Boolean(stagedRow.will_attach_gtt),
+              allowAddToExisting: ['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID'].includes(String(stagedRow.bucket || '').toUpperCase())
+            };
           }
           // Refresh live LTP right before firing if Kite is connected
           const liveQ = await fetchAllWeatherLiveQuotes([orderReq.symbol]);
@@ -1829,7 +1844,7 @@ const handleHttpRequest = async (req, res) => {
             const g = proof.proofGates.find(x => x.id === 'clean_forward');
             if (g) {
               g.passed = cr.shadowSignals.graded >= 60 && cr.paperTrades.netPnlRs >= 0;
-              g.detail = `${cr.shadowSignals.graded}/60 graded shadows · ${cr.paperTrades.closed} closed v3.1 trades (Net ₹${cr.paperTrades.netPnlRs})`;
+              g.detail = `${cr.shadowSignals.graded}/60 graded shadows (Shield saved ${cr.shadowSignals.shieldSavedRs >= 0 ? '+' : ''}₹${Math.round(cr.shadowSignals.shieldSavedRs || 0)} across ${cr.shadowSignals.blockedGraded || 0} blocked) · ${cr.paperTrades.closed} closed / ${cr.paperTrades.open} open v3.1 trades (Net ₹${cr.paperTrades.netPnlRs})`;
             }
             proof.passedGates = proof.proofGates.filter(x => x.passed).length;
             proof.proofScorePct = Math.round((proof.passedGates / proof.proofGates.length) * 100);
@@ -3736,7 +3751,8 @@ setInterval(() => {
             const awRes = allWeatherEngine.executeAllWeatherPaperCycle(db, {
               capital: awLedger.freeCash,
               liveQuotes,
-              claudeTrapVetoes: trapScreen?.vetoSet || []
+              claudeTrapVetoes: trapScreen?.vetoSet || [],
+              etfOnlyCore: true
             });
             for (const op of (awRes.opened || [])) {
               logAutoPilotEvent('ALL_WEATHER_OPEN', `[All-Weather ${op.bucket}] Bought ${op.symbol} ×${op.qty} @ ₹${op.entry} (₹0 Brok CNC)`, op);
@@ -4250,6 +4266,16 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
             continue;
           }
           if (openSyms.has(p.tradingsymbol)) continue;
+          if (isCncSwing && !allowForceEntry) {
+            try {
+              signalAuditor.recordAuditedSignal(db, {
+                evalObj: cand,
+                decision: 'SHADOW_ONLY_UNPROVEN',
+                decisionReason: 'CNC_SWING single-stock blind OOS PF is 0.76x — audited in shadow mode only; Paper & Live core use proven All-Weather ETF v4'
+              });
+            } catch (_) {}
+            continue;
+          }
           if (isCncSwing && cncDailyLeft <= 0) {
             try { signalAuditor.recordAuditedSignal(db, { evalObj: cand, decision: 'SKIPPED_DAILY_CAP', decisionReason: 'Max 3 daily CNC Swing slots used' }); } catch (_) {}
             continue;

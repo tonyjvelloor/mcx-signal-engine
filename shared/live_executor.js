@@ -406,16 +406,31 @@ function planLiveAllWeatherOrders(db, {
   const mlNiftyTag = mlLive?.niftyTailRiskProbPct != null ? ` · ML Stress ${mlLive.niftyTailRiskProbPct}%` : '';
   const mlGoldTag = mlLive?.goldTailRiskProbPct != null ? ` · ML Stress ${mlLive.goldTailRiskProbPct}%` : '';
 
-  const corePool = Math.max(0, remainingCash - cfg.satelliteReserveRs);
-  const wantNifty = Boolean(state.niftyCoreTrend?.bullish) && allowedSet.has('ALL_WEATHER_NIFTY') && heldNifty === 0 && !openOrdersBySym['NIFTYBEES'];
-  const wantGold = Boolean(state.goldSafeHaven?.bullish) && allowedSet.has('ALL_WEATHER_GOLD') && heldGold === 0 && !openOrdersBySym['GOLDBEES'];
+  // Compute total Core ETF Capital (spendable cash + existing NIFTYBEES/GOLDBEES/LIQUIDBEES in Demat)
+  // so legacy small holdings (e.g. 2 NIFTYBEES = ₹585) smoothly TOP UP to target sleeve instead of blocking!
+  const niftyLtpCur = Number(state.niftyCoreTrend?.price || 0);
+  const goldLtpCur = Number(state.goldSafeHaven?.price || 0);
+  const liqRowEarly = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'LIQUIDBEES' ORDER BY date DESC LIMIT 1`).get();
+  const liqLtpCur = Number(liveQuotes?.LIQUIDBEES?.ltp || liqRowEarly?.close || 1000);
+  const heldLiquid = Number(heldQtyBySym['LIQUIDBEES'] || 0);
 
-  if (wantNifty && corePool >= 1000) {
-    const ltp = state.niftyCoreTrend.price;
+  const existingNiftyVal = heldNifty * niftyLtpCur;
+  const existingGoldVal = heldGold * goldLtpCur;
+  const existingLiquidVal = heldLiquid * liqLtpCur;
+  const totalCoreEquity = Math.max(0, (remainingCash - cfg.satelliteReserveRs) + existingNiftyVal + existingGoldVal + existingLiquidVal);
+
+  const wantNifty = Boolean(state.niftyCoreTrend?.bullish) && allowedSet.has('ALL_WEATHER_NIFTY') && !openOrdersBySym['NIFTYBEES'];
+  const wantGold = Boolean(state.goldSafeHaven?.bullish) && allowedSet.has('ALL_WEATHER_GOLD') && !openOrdersBySym['GOLDBEES'];
+
+  if (wantNifty && totalCoreEquity >= 1200) {
+    const ltp = niftyLtpCur;
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'NIFTYBEES', 'NSE', 0.0015);
-    const allocRs = Math.min(cfg.maxOrderNotionalRs, Math.round(corePool * niftyTargetW));
+    const targetNiftyRs = Math.round(totalCoreEquity * niftyTargetW);
+    const shortfallRs = targetNiftyRs - existingNiftyVal;
+    const deployCash = Math.max(0, remainingCash - cfg.satelliteReserveRs);
+    const allocRs = Math.min(cfg.maxOrderNotionalRs, deployCash, shortfallRs);
     const qty = Math.floor(allocRs / Math.max(1, lim));
-    if (qty >= 1) {
+    if (shortfallRs >= 1200 && qty >= 1) {
       const tick = kite.getTickSize('NIFTYBEES', 'NSE');
       const sl = kite.roundToTick(state.niftyCoreTrend.sma100 * 0.99, tick);
       const tgt = kite.roundToTick(ltp * 1.18, tick);
@@ -426,17 +441,20 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_NIFTY', qty, ltp, limitPrice: lim,
         stopLoss: sl, target: tgt, notionalRs,
         willAttachGtt: cfg.autoAttachGtt,
-        reason: `All-Weather v4 (${valAlloc.regime} ${Math.round(niftyTargetW * 100)}% wt${mlNiftyTag}): NIFTYBEES +${state.niftyCoreTrend.distPct}% > 100-DMA (₹${state.niftyCoreTrend.sma100})`
+        allowAddToExisting: heldNifty > 0,
+        reason: `All-Weather v4 (${valAlloc.regime} ${Math.round(niftyTargetW * 100)}% wt${mlNiftyTag}${heldNifty > 0 ? `, top-up from ${heldNifty} held` : ''}): NIFTYBEES +${state.niftyCoreTrend.distPct}% > 100-DMA (₹${state.niftyCoreTrend.sma100})`
       });
     }
   }
 
-  if (wantGold && Math.max(0, remainingCash - cfg.satelliteReserveRs) >= 1000) {
-    const ltp = state.goldSafeHaven.price;
+  if (wantGold && Math.max(0, remainingCash - cfg.satelliteReserveRs) >= 1200) {
+    const ltp = goldLtpCur;
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'GOLDBEES', 'NSE', 0.0015);
-    const goldBudget = Math.min(cfg.maxOrderNotionalRs, Math.max(0, remainingCash - cfg.satelliteReserveRs), Math.round(corePool * goldTargetW));
+    const targetGoldRs = Math.round(totalCoreEquity * goldTargetW);
+    const shortfallRs = targetGoldRs - existingGoldVal;
+    const goldBudget = Math.min(cfg.maxOrderNotionalRs, Math.max(0, remainingCash - cfg.satelliteReserveRs), shortfallRs);
     const qty = Math.floor(goldBudget / Math.max(1, lim));
-    if (qty >= 1) {
+    if (shortfallRs >= 1200 && qty >= 1) {
       const tick = kite.getTickSize('GOLDBEES', 'NSE');
       const sl = kite.roundToTick(state.goldSafeHaven.sma50 * 0.99, tick);
       const tgt = kite.roundToTick(ltp * 1.15, tick);
@@ -447,7 +465,8 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_GOLD', qty, ltp, limitPrice: lim,
         stopLoss: sl, target: tgt, notionalRs,
         willAttachGtt: cfg.autoAttachGtt,
-        reason: `All-Weather v4 Safe-Haven (${valAlloc.regime} ${Math.round(goldTargetW * 100)}% wt${mlGoldTag}): GOLDBEES +${state.goldSafeHaven.distPct}% > 50-DMA (₹${state.goldSafeHaven.sma50})`
+        allowAddToExisting: heldGold > 0,
+        reason: `All-Weather v4 Safe-Haven (${valAlloc.regime} ${Math.round(goldTargetW * 100)}% wt${mlGoldTag}${heldGold > 0 ? `, top-up from ${heldGold} held` : ''}): GOLDBEES +${state.goldSafeHaven.distPct}% > 50-DMA (₹${state.goldSafeHaven.sma50})`
       });
     }
   }
@@ -481,12 +500,10 @@ function planLiveAllWeatherOrders(db, {
     }
   }
 
-  // ── D. PARK REMAINING IDLE CORE CASH INTO LIQUIDBEES (~6.5% p.a.) ──
-  const heldLiquid = Number(heldQtyBySym['LIQUIDBEES'] || 0);
+  // ── D. PARK REMAINING IDLE CORE CASH INTO LIQUIDBEES (~6.5% p.a., smart top-up supported) ──
   const idleDeployable = Math.max(0, remainingCash - cfg.satelliteReserveRs);
-  if (allowedSet.has('ALL_WEATHER_LIQUID') && heldLiquid === 0 && !openOrdersBySym['LIQUIDBEES'] && idleDeployable >= 2000) {
-    const liqRow = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'LIQUIDBEES' ORDER BY date DESC LIMIT 1`).get();
-    const ltp = Number(liveQuotes?.LIQUIDBEES?.ltp || liqRow?.close || 1000);
+  if (allowedSet.has('ALL_WEATHER_LIQUID') && !openOrdersBySym['LIQUIDBEES'] && idleDeployable >= 2000) {
+    const ltp = liqLtpCur;
     const lim = kite.computeMarketableLimitPrice(ltp, 'BUY', 'LIQUIDBEES', 'NSE', 0.0005);
     const qty = Math.floor(Math.min(cfg.maxOrderNotionalRs, idleDeployable) / Math.max(1, lim));
     if (qty >= 1) {
@@ -496,6 +513,7 @@ function planLiveAllWeatherOrders(db, {
         bucket: 'ALL_WEATHER_LIQUID', qty, ltp, limitPrice: lim,
         stopLoss: 0, target: 0, notionalRs,
         willAttachGtt: false,
+        allowAddToExisting: heldLiquid > 0,
         reason: `Park idle core cash in LIQUIDBEES (~6.5% p.a. yield, zero brokerage)`
       });
     }
@@ -523,12 +541,16 @@ function planLiveAllWeatherOrders(db, {
 /**
  * Stages planned live orders in SQLite (`live_staged_orders`) for 1-click user confirmation.
  */
-function stageLiveOrders(db, orders = [], { dateIst = null } = {}) {
+function stageLiveOrders(db, orders = [], { dateIst = null, replaceStaleToday = true } = {}) {
   ensureLiveExecutorSchema(db);
   const kt = getKolkataTime();
   const d = dateIst || kt.dateStr;
-  // Mark stale prior-day staged orders expired
-  db.prepare(`UPDATE live_staged_orders SET status = 'EXPIRED' WHERE status = 'STAGED' AND date_ist < ?`).run(d);
+  // Clear prior-day stale staged rows AND optionally refresh today's old pre-sync previews so UI never shows stale qtys!
+  if (replaceStaleToday) {
+    db.prepare(`UPDATE live_staged_orders SET status = 'SUPERSEDED' WHERE status = 'STAGED' AND date_ist <= ?`).run(d);
+  } else {
+    db.prepare(`UPDATE live_staged_orders SET status = 'EXPIRED' WHERE status = 'STAGED' AND date_ist < ?`).run(d);
+  }
 
   const staged = [];
   const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();

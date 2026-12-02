@@ -1455,5 +1455,157 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.ok(prodMl.goldRiskModel?.metrics?.oosAuc >= 0.65, `GOLDBEES OOS AUC must generalize cleanly (got ${prodMl.goldRiskModel?.metrics?.oosAuc})`);
   assert.ok(prodMl.niftyRiskModel?.metrics?.oosAuc >= 0.58, `NIFTYBEES OOS AUC must generalize cleanly (got ${prodMl.niftyRiskModel?.metrics?.oosAuc})`);
 
-  console.log('✓ Test 33 Passed: Trained Walk-Forward ML Brain (Ridge-Logit, ROC-AUC, OOS Generalization & Live Inference) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 33 Passed: Trained Walk-Forward ML Brain (Ridge-Logit, ROC-AUC, OOS Generalization & Live Inference) verified.');
+
+  // =========================================================================
+  // Test 34: Kite 403 PermissionException Protection, Smart Legacy ETF Top-Up,
+  //          Tiny Legacy Alert Filter & Paper All-Weather etfOnlyCore Guard
+  // =========================================================================
+  const kiteT34 = require('../kite');
+  const zSyncT34 = require('../shared/zerodha_sync');
+  // 34a. Kite 403 PermissionException (Kite Personal tier /quote) MUST NEVER wipe session; TokenException MUST wipe
+  assert.strictEqual(
+    kiteT34.shouldInvalidateSessionOnError(403, 'PermissionException', 'Insufficient permission for that call.'),
+    false,
+    'Kite 403 PermissionException must NEVER wipe .kite_session.json'
+  );
+  assert.strictEqual(
+    kiteT34.shouldInvalidateSessionOnError(403, 'TokenException', 'Incorrect api_key or access_token'),
+    true,
+    'Kite 403 TokenException MUST invalidate expired session'
+  );
+  assert.strictEqual(
+    kiteT34.shouldInvalidateSessionOnError(403, '', 'Token is invalid or has expired.'),
+    true,
+    'Kite 403 expired-token message MUST invalidate session'
+  );
+  assert.strictEqual(
+    kiteT34.shouldInvalidateSessionOnError(500, 'TokenException', 'Server error'),
+    false,
+    'Non-403 HTTP errors must not wipe session'
+  );
+
+  // 34b. Smart legacy NIFTYBEES top-up: user holds 2 legacy shares (₹585) + ₹15,000 cash -> must plan top-up BUY (allowAddToExisting=true)
+  const topUpDb = new DatabaseSync(':memory:');
+  liveExec.ensureLiveExecutorSchema(topUpDb);
+  topUpDb.exec(`
+    CREATE TABLE IF NOT EXISTS daily_candles (
+      symbol TEXT NOT NULL, date TEXT NOT NULL,
+      open REAL, high REAL, low REAL, close REAL, volume INTEGER DEFAULT 0, turnover REAL DEFAULT 0, source TEXT,
+      PRIMARY KEY (symbol, date)
+    );
+    CREATE TABLE IF NOT EXISTS paper_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, qty INTEGER,
+      entry_price REAL, entry_time TEXT, stop_loss REAL, target REAL,
+      exit_price REAL, exit_time TEXT, net_pnl REAL DEFAULT 0,
+      brokerage REAL DEFAULT 0, stt_gst REAL DEFAULT 0, status TEXT, exit_reason TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  const insT34 = topUpDb.prepare(`INSERT OR REPLACE INTO daily_candles (symbol, date, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, 100000)`);
+  for (let d = 0; d < 220; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1 + d)).toISOString().slice(0, 10);
+    const nPx = 220 + d * 0.35; // NIFTYBEES clearly > 100-DMA (~296 vs ~279)
+    const gPx = 120 - d * 0.10; // GOLDBEES clearly < 50-DMA
+    insT34.run('NIFTYBEES', dt, nPx, nPx + 1, nPx - 1, nPx);
+    insT34.run('GOLDBEES', dt, gPx, gPx + 1, gPx - 1, gPx);
+    insT34.run('LIQUIDBEES', dt, 1000, 1000.1, 999.9, 1000);
+    let dipPx = 1000 + d * 2.0;
+    if (d === 217) dipPx -= 25;
+    if (d === 218) dipPx -= 50;
+    if (d === 219) dipPx -= 80;
+    insT34.run('DIPSTOCK', dt, dipPx + 5, dipPx + 8, dipPx - 2, dipPx);
+  }
+  const legacyBroker = {
+    connected: true,
+    equityAvailableCash: 15000,
+    holdings: [
+      { tradingsymbol: 'NIFTYBEES', quantity: 2, t1_quantity: 0, average_price: 250, last_price: 296 },
+      { tradingsymbol: 'KALYANKJIL', quantity: 1, t1_quantity: 0, average_price: 70, last_price: 700 }
+    ],
+    heldQtyBySym: { NIFTYBEES: 2, KALYANKJIL: 1 },
+    gtts: []
+  };
+  const topUpPlan = liveExec.planLiveAllWeatherOrders(topUpDb, {
+    broker: legacyBroker,
+    liveQuotes: { NIFTYBEES: { ltp: 296 }, GOLDBEES: { ltp: 98 }, LIQUIDBEES: { ltp: 1000 } }
+  });
+  const niftyTopUp = topUpPlan.orders.find(o => o.symbol === 'NIFTYBEES' && o.side === 'BUY');
+  assert.ok(niftyTopUp, 'Legacy 2-share NIFTYBEES holding must NOT block core NIFTYBEES top-up BUY');
+  assert.strictEqual(niftyTopUp.allowAddToExisting, true, 'Smart top-up order must carry allowAddToExisting=true');
+  assert.ok(niftyTopUp.qty >= 10 && niftyTopUp.qty < 30, `Top-up qty must reflect exact shortfall minus existing 2 shares (got ${niftyTopUp.qty})`);
+
+  // Verify stageLiveOrders supersedes stale staged rows when re-staged on the same day
+  const st1 = liveExec.stageLiveOrders(topUpDb, [niftyTopUp], { dateIst: '2026-12-02', replaceStaleToday: true });
+  const st2 = liveExec.stageLiveOrders(topUpDb, [niftyTopUp], { dateIst: '2026-12-02', replaceStaleToday: true });
+  assert.strictEqual(st1.length, 1);
+  assert.strictEqual(st2.length, 1);
+  const supCount = topUpDb.prepare(`SELECT COUNT(*) AS n FROM live_staged_orders WHERE status = 'SUPERSEDED'`).get().n;
+  const activeStaged = topUpDb.prepare(`SELECT COUNT(*) AS n FROM live_staged_orders WHERE status = 'STAGED'`).get().n;
+  assert.strictEqual(supCount, 1, 'Previous stale staged row must be marked SUPERSEDED on re-stage');
+  assert.strictEqual(activeStaged, 1, 'Only fresh staged row must remain active');
+
+  // Verify executeLiveOrder permits allowAddToExisting=true top-up (simulated dry-run) AND blocks duplicate retry
+  const mockKiteTopUp = {
+    isSessionValid: () => true,
+    loadSession: () => ({ user_id: 'DU3131', user_name: 'Tony' }),
+    getMargins: async () => ({ data: { equity: { available: { cash: 15000, live_balance: 15000 } } } }),
+    getHoldings: async () => ({ data: legacyBroker.holdings }),
+    getPositions: async () => ({ data: { net: [] } }),
+    getOrders: async () => ({ data: [] }),
+    getGTTs: async () => ({ data: [] }),
+    getTickSize: kiteT34.getTickSize,
+    roundToTick: kiteT34.roundToTick,
+    computeMarketableLimitPrice: kiteT34.computeMarketableLimitPrice,
+    placeOrder: async () => ({ data: { order_id: 'TOPUP_ORD_1' } }),
+    placeGTT: async () => ({ data: { trigger_id: 777 } })
+  };
+  const prevEnvLive = process.env.ENABLE_LIVE_ORDERS;
+  process.env.ENABLE_LIVE_ORDERS = 'true';
+  liveExec.updateLiveConfig(topUpDb, { mode: 'SEMI_AUTO' });
+  try {
+    const exTop = await liveExec.executeLiveOrder(topUpDb, niftyTopUp, {
+      kiteClient: mockKiteTopUp,
+      explicitUserConfirm: true,
+      dryRun: false
+    });
+    assert.strictEqual(exTop.ok, true, `Smart NIFTYBEES top-up must execute cleanly (got ${exTop.error})`);
+    // Immediate second click same day MUST still be blocked by DUPLICATE_LOCK!
+    const exDup = await liveExec.executeLiveOrder(topUpDb, niftyTopUp, {
+      kiteClient: mockKiteTopUp,
+      explicitUserConfirm: true,
+      dryRun: false
+    });
+    assert.strictEqual(exDup.ok, false);
+    assert.strictEqual(exDup.code, 'DUPLICATE_LOCK', 'Same-day repeat after top-up must still be blocked by DUPLICATE_LOCK');
+  } finally {
+    if (prevEnvLive === undefined) delete process.env.ENABLE_LIVE_ORDERS;
+    else process.env.ENABLE_LIVE_ORDERS = prevEnvLive;
+  }
+
+  // 34c. Tiny legacy holdings (<₹1,500) must NOT spam HIGH UNPROTECTED_GTT alerts; >=₹1,500 MUST flag
+  const zIntel = zSyncT34.computeAccountIntelligence(null, {
+    cashAvailable: 1000,
+    totalRealEquity: 5500,
+    holdings: [
+      { symbol: 'KALYANKJIL', current_rs: 699, pnl_rs: 620, has_active_gtt: 0, t1_qty: 0 },
+      { symbol: 'NIFTYBEES', current_rs: 585, pnl_rs: 100, has_active_gtt: 0, t1_qty: 0 },
+      { symbol: 'TATACONSUM', current_rs: 3420, pnl_rs: 120, has_active_gtt: 0, t1_qty: 0 }
+    ]
+  });
+  const unprotAlert = zIntel.alerts.find(a => a.code === 'UNPROTECTED_GTT');
+  assert.ok(unprotAlert, 'Holding >= ₹1,500 without GTT must trigger UNPROTECTED_GTT alert');
+  assert.ok(unprotAlert.message.includes('TATACONSUM'), 'Alert must name TATACONSUM (₹3,420)');
+  assert.strictEqual(unprotAlert.message.includes('KALYANKJIL'), false, 'Tiny legacy lot KALYANKJIL (₹699) must NOT spam UNPROTECTED_GTT');
+
+  // 34d. Paper All-Weather etfOnlyCore=true must skip opening unproven single-stock washouts while opening NIFTYBEES core
+  const awEtfOnly = allWeather.executeAllWeatherPaperCycle(topUpDb, {
+    capital: 15000,
+    liveQuotes: { NIFTYBEES: { ltp: 296 }, GOLDBEES: { ltp: 98 }, LIQUIDBEES: { ltp: 1000 } },
+    etfOnlyCore: true
+  });
+  assert.strictEqual(awEtfOnly.opened.some(o => o.bucket === 'CNC_WASHOUT'), false, 'etfOnlyCore=true must NOT open unproven single-stock CNC_WASHOUT');
+  assert.ok(awEtfOnly.opened.some(o => o.symbol === 'NIFTYBEES' && o.bucket === 'CNC_NIFTY_CORE'), 'etfOnlyCore=true must still open proven NIFTYBEES core');
+
+  console.log('✓ Test 34 Passed: Kite 403 PermissionException guard, Smart Legacy ETF Top-Up, Stale Stage Superseding, Tiny-Lot Filter & Paper ETF-Only Core verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

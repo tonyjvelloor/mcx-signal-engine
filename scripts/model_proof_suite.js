@@ -124,7 +124,8 @@ function simulateAllWeatherRange(archive, {
   feeOneSide = 0.00145,
   dpFee = CDSL_DP_FEE,
   liquidDailyRate = 0.00025, // ~6.5% p.a. LIQUIDBEES yield
-  adverseFillFrac = 0.0      // 0 = exact T+1 open; 0.35 = penalize buy 35% toward high & sell 35% toward low
+  adverseFillFrac = 0.0,     // 0 = exact T+1 open; 0.35 = penalize buy 35% toward high & sell 35% toward low
+  useValuationTilt = true    // Valuation-Tilted v3: 70/30 cheap (<+5% vs 200-DMA), 60/40 fair, 45/45 frothy (>+14%)
 } = {}) {
   const { data, dates } = archive;
   const lastDi = endIdx != null ? Math.min(endIdx, dates.length - 2) : dates.length - 2;
@@ -183,11 +184,21 @@ function simulateAllWeatherRange(archive, {
       }
 
       const eqOpen = cash + nSh * nNxt.open + gSh * gNxt.open;
-      const tgtNW = nState ? niftyWeight : 0;
-      const tgtGW = gState ? goldWeight : 0;
+      let dynNiftyW = niftyWeight;
+      let dynGoldW = goldWeight;
+      if (useValuationTilt) {
+        const m200 = sma(nCl, di, 200);
+        if (m200 && m200 > 0) {
+          const extPct = ((nCl[di] - m200) / m200) * 100;
+          if (extPct > 14) { dynNiftyW = 0.45; dynGoldW = 0.45; }
+          else if (extPct < 5) { dynNiftyW = 0.70; dynGoldW = 0.30; }
+        }
+      }
+      const tgtNW = nState ? dynNiftyW : 0;
+      const tgtGW = gState ? dynGoldW : 0;
 
-      // Sells first (only on regime exit or >=15% drift trim to minimize DP drag)
-      if ((tgtNW === 0 && nSh > 0) || ((nSh * nNxt.open) / eqOpen - tgtNW >= 0.15 && nSh > 0)) {
+      // Sells first (on regime exit or >=12% drift / frothy valuation trim to match buy threshold & control DD)
+      if ((tgtNW === 0 && nSh > 0) || ((nSh * nNxt.open) / eqOpen - tgtNW >= 0.12 && nSh > 0)) {
         const sellSh = Math.max(0, nSh - Math.floor((eqOpen * tgtNW) / nNxt.open));
         if (sellSh > 0) {
           const proc = Math.max(0, sellSh * sellPrice(nNxt) * (1 - feeOneSide) - dpFee);
@@ -199,7 +210,7 @@ function simulateAllWeatherRange(archive, {
           if (fracCost > 0) closedTrades.push({ sym: 'NIFTYBEES', exitDate: dN, cost: fracCost, pnl: proc - fracCost, retPct: ((proc - fracCost) / fracCost) * 100 });
         }
       }
-      if ((tgtGW === 0 && gSh > 0) || ((gSh * gNxt.open) / eqOpen - tgtGW >= 0.15 && gSh > 0)) {
+      if ((tgtGW === 0 && gSh > 0) || ((gSh * gNxt.open) / eqOpen - tgtGW >= 0.12 && gSh > 0)) {
         const sellSh = Math.max(0, gSh - Math.floor((eqOpen * tgtGW) / gNxt.open));
         if (sellSh > 0) {
           const proc = Math.max(0, sellSh * sellPrice(gNxt) * (1 - feeOneSide) - dpFee);
@@ -555,7 +566,7 @@ function auditCleanRoomForwardEpoch(db) {
     const pGross = pNet + pFees;
 
     const sRows = db.prepare(`
-      SELECT status, sim_net_pnl FROM signal_audit_log
+      SELECT status, decision, sim_net_pnl FROM signal_audit_log
       WHERE source = 'LIVE_SCAN' AND date_ist >= ?
     `).all(CLEAN_EPOCH_START);
     const sGrd = sRows.filter(r => r.status !== 'OPEN');
@@ -563,6 +574,10 @@ function auditCleanRoomForwardEpoch(db) {
     const gw = sGrd.filter(r => Number(r.sim_net_pnl || 0) > 0).reduce((s, r) => s + Number(r.sim_net_pnl || 0), 0);
     const gl = Math.abs(sGrd.filter(r => Number(r.sim_net_pnl || 0) <= 0).reduce((s, r) => s + Number(r.sim_net_pnl || 0), 0));
     const sNet = +sGrd.reduce((s, r) => s + Number(r.sim_net_pnl || 0), 0).toFixed(2);
+    const sExecGrd = sGrd.filter(r => r.decision === 'EXECUTED');
+    const sBlockedGrd = sGrd.filter(r => r.decision !== 'EXECUTED');
+    const blockedSimPnl = +sBlockedGrd.reduce((s, r) => s + Number(r.sim_net_pnl || 0), 0).toFixed(2);
+    const shieldSavedRs = +(-blockedSimPnl).toFixed(2);
 
     return {
       epochStart: CLEAN_EPOCH_START,
@@ -579,6 +594,9 @@ function auditCleanRoomForwardEpoch(db) {
       shadowSignals: {
         total: sRows.length,
         graded: sGrd.length,
+        executedGraded: sExecGrd.length,
+        blockedGraded: sBlockedGrd.length,
+        shieldSavedRs,
         wins: sWins,
         losses: sGrd.length - sWins,
         winRate: sGrd.length ? Math.round((sWins / sGrd.length) * 100) : 0,
@@ -759,7 +777,7 @@ function runModelProofSuite({
         id: 'clean_forward',
         label: `Clean-Room v3.1 Live Forward Proof (${CLEAN_EPOCH_START}+ · ≥60 Graded)`,
         passed: cleanRoom.shadowSignals.graded >= 60 && cleanRoom.paperTrades.netPnlRs >= 0,
-        detail: `${cleanRoom.shadowSignals.graded}/60 graded shadows · ${cleanRoom.paperTrades.closed} closed v3.1 trades (Net ₹${cleanRoom.paperTrades.netPnlRs})`
+        detail: `${cleanRoom.shadowSignals.graded}/60 graded shadows (Shield saved ${cleanRoom.shadowSignals.shieldSavedRs >= 0 ? '+' : ''}₹${Math.round(cleanRoom.shadowSignals.shieldSavedRs || 0)} across ${cleanRoom.shadowSignals.blockedGraded || 0} blocked) · ${cleanRoom.paperTrades.closed} closed / ${cleanRoom.paperTrades.open} open v3.1 trades (Net ₹${cleanRoom.paperTrades.netPnlRs})`
       }
     ];
 
@@ -778,6 +796,7 @@ function runModelProofSuite({
       totalGates: proofGates.length,
       proofScorePct: Math.round((passedGates / proofGates.length) * 100),
       baselineSummary: {
+        strategyModel: 'All-Weather v3 Valuation-Tilted ETF Core (NIFTYBEES 100-DMA + GOLDBEES 50-DMA + Valuation Tilt + LIQUIDBEES)',
         fromDate: baseline.fromDate,
         toDate: baseline.toDate,
         tradingDays: baseline.tradingDays,
