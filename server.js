@@ -43,6 +43,7 @@ const mlBrain = require('./shared/ml_brain');
 const newsEngine = require('./shared/news_catalyst_engine');
 const humanDesk = require('./shared/human_trade_desk');
 const taxOptimizer = require('./shared/tax_optimizer');
+const intradayEngine = require('./shared/intraday_engine');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -450,15 +451,20 @@ async function getFastQuote(symbol, interval = '15m', range = '5d') {
 
   const smc = detectSMC(candles);
 
-  // Persist real candles to SQLite
+  // Persist strictly bucket-aligned real candles to SQLite (skip unaligned live flat v=0 Yahoo ticks)
   if (db && candles.length > 0) {
     try {
+      const bucketSec = interval === '5m' ? 300 : interval === '15m' ? 900 : interval === '60m' ? 3600 : 0;
       const insertCandle = db.prepare(`
         INSERT OR REPLACE INTO candles (symbol, interval, time, open, high, low, close, volume)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const c of candles) {
-        insertCandle.run(symbol, interval, c.time, c.open, c.high, c.low, c.close, c.volume);
+        if (bucketSec > 0 && c.time % bucketSec !== 0 && c.open === c.high && c.high === c.low && c.low === c.close && (c.volume || 0) === 0) {
+          continue;
+        }
+        const alignedTime = bucketSec > 0 ? Math.floor(c.time / bucketSec) * bucketSec : c.time;
+        insertCandle.run(symbol, interval, alignedTime, c.open, c.high, c.low, c.close, c.volume);
       }
     } catch (_) {}
   }
@@ -1826,6 +1832,102 @@ const handleHttpRequest = async (req, res) => {
           logAutoPilotEvent('HUMAN_DESK_PLAN', `🧭 Committed Disciplined Plan #${saved.id}: ${plan.symbol} (${plan.verdict}, ${plan.disciplineScore}% · Qty ${plan.sizing.recommendedQty}, Max Loss ₹${Math.round(plan.sizing.exactMaxLossRs)})`, saved);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ ok: true, id: saved.id, plan }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/intraday/desk' && req.method === 'GET') {
+      try {
+        const acc = getAccountProfile();
+        const capital = Number(query?.capital) || Number(acc.capital) || 15000;
+        const doRefresh = String(query?.refresh || '') === '1' || String(query?.refresh || '') === 'true';
+        const nowIst = intradayEngine.getNowIst();
+        if (db && (doRefresh || nowIst.isNseOpen)) {
+          await intradayEngine.refreshLive15mArchive(db, { force: doRefresh }).catch(() => null);
+        }
+        const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}) };
+        const desk = intradayEngine.getFullIntradayDesk(db, { capital, liveQuotes });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(desk));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/intraday/calculate' && req.method === 'GET') {
+      try {
+        const acc = getAccountProfile();
+        const plan = intradayEngine.calculateMisTradePlan({
+          symbol: String(query?.symbol || 'SBIN').toUpperCase().trim(),
+          side: String(query?.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+          entryPrice: Number(query?.entry || 0),
+          stopLoss: Number(query?.stop || 0),
+          capital: Number(query?.capital) || Number(acc.capital) || 15000
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(plan));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ valid: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/intraday/paper/execute' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const acc = getAccountProfile();
+          const capital = Number(payload.capital) || Number(acc.capital) || 15000;
+          const resExec = intradayEngine.executeIntradayPaperTrade(db, {
+            symbol: String(payload.symbol || '').toUpperCase().trim(),
+            side: String(payload.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+            entryPrice: Number(payload.entryPrice || 0),
+            stopLoss: Number(payload.stopLoss || 0),
+            orHigh: Number(payload.orHigh || payload.entryPrice || 0),
+            orLow: Number(payload.orLow || payload.stopLoss || 0),
+            rvol: Number(payload.rvol || 0),
+            niftyTape: String(payload.niftyTape || 'MANUAL'),
+            capital,
+            source: 'MANUAL_DESK_PAPER'
+          });
+          if (resExec.ok) {
+            logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 Paper #${resExec.id}: ${payload.symbol} ${payload.side} ×${resExec.plan.qty} @ ₹${resExec.fillEntry} (SL ₹${resExec.plan.stopLoss}, Risk ₹${resExec.plan.exactRiskRs}, Fees ₹${resExec.plan.statutoryFeesRs})`, resExec);
+          }
+          res.writeHead(resExec.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(resExec));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/intraday/paper/close' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const tradeId = Number(payload.id || 0);
+          const exitPrice = Number(payload.exitPrice || 0);
+          if (!(tradeId > 0 && exitPrice > 0)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'Valid trade id and exitPrice required' }));
+          }
+          const resClose = intradayEngine.closeIntradayPaperTrade(db, tradeId, exitPrice, String(payload.reason || 'MANUAL_DESK_SQOFF'));
+          if (resClose.ok) {
+            logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 Paper #${resClose.id} closed: ${resClose.symbol} @ ₹${resClose.fillExit} | Net ${resClose.netPnl >= 0 ? '+' : ''}₹${resClose.netPnl} (${resClose.rMultiple}R, Fees ₹${resClose.feesRs})`, resClose);
+          }
+          res.writeHead(resClose.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(resClose));
         } catch (err) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -4014,15 +4116,26 @@ async function loadCandlesForAutoPilotSymbol({ ticker, dbSym, fetchLive = false 
       const res0 = yfResp?.data?.chart?.result?.[0];
       if (res0 && Array.isArray(res0.timestamp) && res0.indicators?.quote?.[0]) {
         const q = res0.indicators.quote[0];
-        const rows = [];
+        const bucketMap = new Map();
         for (let i = 0; i < res0.timestamp.length; i++) {
+          const ts = res0.timestamp[i];
           const cl = q.close?.[i], hi = q.high?.[i], lo = q.low?.[i];
           const op = q.open?.[i] != null ? q.open[i] : cl;
           const vl = q.volume?.[i] || 0;
-          if (cl != null && isFinite(cl) && hi != null && isFinite(hi) && lo != null && isFinite(lo) && cl > 0) {
-            rows.push({ time: res0.timestamp[i], open: op, high: hi, low: lo, close: cl, volume: vl });
+          if (!(cl != null && isFinite(cl) && hi != null && isFinite(hi) && lo != null && isFinite(lo) && cl > 0)) continue;
+          // Skip unaligned flat zero-volume Yahoo live snapshot ticks so 5m DB stays 100% clean
+          if (ts % 300 !== 0 && op === hi && hi === lo && lo === cl && vl === 0) continue;
+          const bt = Math.floor(ts / 300) * 300;
+          const prev = bucketMap.get(bt);
+          if (!prev) bucketMap.set(bt, { time: bt, open: op, high: hi, low: lo, close: cl, volume: vl });
+          else {
+            prev.high = Math.max(prev.high, hi);
+            prev.low = Math.min(prev.low, lo);
+            prev.close = cl;
+            prev.volume = Math.max(prev.volume, vl);
           }
         }
+        const rows = [...bucketMap.values()].sort((a, b) => a.time - b.time);
         if (rows.length >= 25) {
           if (db) {
             try {
@@ -4038,11 +4151,13 @@ async function loadCandlesForAutoPilotSymbol({ ticker, dbSym, fetchLive = false 
     } catch (_) {}
   }
 
-  // 2. Instant read from local SQLite 5m archive (170,000+ bars across NSE stocks & 5 commodities)
+  // 2. Instant read from local SQLite clean 5m archive (strictly interval='5m' & 300s-aligned)
   if (db) {
     try {
       const rows = db.prepare(
-        `SELECT time, open, high, low, close, volume FROM candles WHERE symbol = ? AND time > 0 AND time < 2100000000 ORDER BY time DESC LIMIT 240`
+        `SELECT time, open, high, low, close, volume FROM candles
+         WHERE symbol = ? AND interval = '5m' AND time > 0 AND time < 2100000000 AND (time % 300 = 0)
+         ORDER BY time DESC LIMIT 240`
       ).all(dbSym).reverse();
       if (rows.length >= 25) {
         setCache(cacheKey, rows, 30000);
@@ -4619,6 +4734,29 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
       }
     }
 
+    // 4. Institutional S6 Intraday Shadow Proving Cycle (30 Nifty-50 Stocks, Clean 15m High-RVOL ORB + Hard 15:15 IST Auto-Square-Off)
+    let intradayShadow = null;
+    if (db && sessionInfo.isNseHours) {
+      try {
+        await intradayEngine.refreshLive15mArchive(db, { force: false }).catch(() => null);
+        intradayShadow = intradayEngine.runIntradayShadowCycle(db, {
+          capital: accProfile.capital || 15000,
+          liveQuotes: nseMcpQuotes || {},
+          autoEnter: true
+        });
+        autoPilotState.intradayShadow = intradayShadow;
+        for (const act of (intradayShadow.actions || [])) {
+          if (act.type === 'AUTO_SHADOW_ENTRY') {
+            logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 Shadow Entry #${act.id}: ${act.symbol} ${act.side} ×${act.plan.qty} @ ₹${act.fillEntry} (SL ₹${act.plan.stopLoss}, Risk ₹${act.plan.exactRiskRs})`, act);
+          } else {
+            logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 Shadow Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
+          }
+        }
+      } catch (e) {
+        console.error('[S6 Intraday Shadow] Error:', e.message);
+      }
+    }
+
     return {
       ok: true,
       scannedAt: autoPilotState.lastScanAt,
@@ -4629,7 +4767,8 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
       topStocks,
       formingSetups: autoPilotState.formingSetups,
       stockEvaluations,
-      evaluations
+      evaluations,
+      intradayShadow
     };
   } finally {
     autoPilotBusy = false;

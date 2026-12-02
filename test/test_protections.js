@@ -1874,5 +1874,88 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   });
   assert.strictEqual(tier3PassBuf.tier3CollateralUnlocked, true, '56.7% Cash+LIQUIDBEES ratio (>=55%) must unlock Tier 3 spread safely');
 
-  console.log('✓ Test 38 Passed: Live Operational Governance (Sec 43(5) MCX/F&O Tax Segregation, Hard T-6 MCX Rollover Guard & 55% Zero-Interest Collateral Buffer) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 38 Passed: Live Operational Governance (Sec 43(5) MCX/F&O Tax Segregation, Hard T-6 MCX Rollover Guard & 55% Zero-Interest Collateral Buffer) verified.');
+
+  // =========================================================================
+  // Test 39: Institutional S6 Intraday Engine (0.025% NSE MIS STT, Clean 15m Hygiene,
+  //          High-RVOL ORB + Nifty VWAP Tape Alignment, Sizing & 40-Trade Shadow Gate)
+  // =========================================================================
+  const intradayMod = require('../shared/intraday_engine');
+
+  // 39a. Exact Indian 0.025% NSE MIS Sell STT (NOT MCX 0.01% CTT!)
+  const misFee39 = riskEngine.calculateZerodhaFees({ segment: 'NSE_EQ_MIS', buyPrice: 1000, sellPrice: 1000, qty: 40 });
+  assert.strictEqual(misFee39.stt, 10, '₹40,000 NSE MIS sell leg must incur exact 0.025% = ₹10.00 STT');
+  const mcxFee39 = riskEngine.calculateZerodhaFees({ segment: 'commodity', buyPrice: 1000, sellPrice: 1000, qty: 40 });
+  assert.strictEqual(mcxFee39.stt, 4, '₹40,000 MCX commodity sell leg must incur exact 0.01% = ₹4.00 CTT');
+
+  // 39b. Zero-Assumption MIS Sizing & Guards
+  const planOk39 = intradayMod.calculateMisTradePlan({ symbol: 'SBIN', side: 'BUY', entryPrice: 1000, stopLoss: 988, capital: 15000 });
+  assert.strictEqual(planOk39.valid, true, 'Valid 1.2% OR stop must produce a clean MIS plan');
+  assert.strictEqual(planOk39.qty, 25, '₹300 max risk / ₹12 risk-per-share = 25 shares (₹25,000 <= ₹45,000 3x cap)');
+  assert.ok(planOk39.feeHurdlePct > 0.14 && planOk39.feeHurdlePct < 0.25, `Fee+slip hurdle must reflect real Indian MIS friction (got ${planOk39.feeHurdlePct}%)`);
+
+  const planTight39 = intradayMod.calculateMisTradePlan({ symbol: 'SBIN', side: 'BUY', entryPrice: 1000, stopLoss: 999, capital: 15000 });
+  assert.strictEqual(planTight39.valid, false, 'Micro-noise stop < 0.30% must be rejected');
+
+  // 39c. S6 High-RVOL 15m ORB + Nifty-50 VWAP Tape Alignment + Corrupt Tick Filter
+  const s6Db = new DatabaseSync(':memory:');
+  s6Db.exec(`CREATE TABLE candles (symbol TEXT, interval TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, interval, time))`);
+  intradayMod.ensureIntradaySchema(s6Db);
+  const insC39 = s6Db.prepare(`INSERT INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);
+  // Seed 10 prior days of 09:15 IST (03:45 UTC) baseline volume = 100,000 for SBIN & NIFTYBEES
+  const baseDay = Date.UTC(2026, 10, 10, 3, 45, 0) / 1000;
+  for (let d = 0; d < 10; d++) {
+    const t0 = baseDay + d * 86400;
+    insC39.run('SBIN', t0, 1000, 1005, 995, 1002, 100000);
+    insC39.run('NIFTYBEES', t0, 280, 281, 279, 280.5, 50000);
+  }
+  // Target day (day 10): SBIN has RVOL = 2.5x (250,000), Bull OR (1000 -> 1010, range 1.2%), breaks 1012 at 09:30 above VWAP
+  const td0 = baseDay + 10 * 86400;
+  insC39.run('SBIN', td0, 1000, 1011, 999, 1010, 250000);       // 09:15 OR bar
+  insC39.run('SBIN', td0 + 123, 1010, 1010, 1010, 1010, 0);     // Corrupted unaligned flat v=0 tick -> MUST be skipped!
+  insC39.run('SBIN', td0 + 900, 1010, 1016, 1009, 1015, 180000);// 09:30 breakout bar above OR high & VWAP!
+  insC39.run('NIFTYBEES', td0, 280, 281, 279.5, 280.8, 60000);
+  insC39.run('NIFTYBEES', td0 + 900, 280.8, 282, 280.5, 281.8, 60000); // NIFTYBEES above VWAP -> BULLISH_ABOVE_VWAP!
+
+  const scanBull = intradayMod.scanIntradayS6(s6Db, { capital: 15000 });
+  assert.strictEqual(scanBull.benchmark.tape, 'BULLISH_ABOVE_VWAP');
+  assert.strictEqual(scanBull.topSignals.length, 1, 'High-RVOL 2.5x bullish SBIN ORB aligned with bullish Nifty tape must trigger S6 BUY');
+  assert.strictEqual(scanBull.topSignals[0].symbol, 'SBIN');
+  assert.strictEqual(scanBull.topSignals[0].trigger.side, 'BUY');
+  assert.strictEqual(scanBull.topSignals[0].rvol, 2.5);
+
+  // Now flip NIFTYBEES below VWAP -> S6 MUST block counter-tape BUY!
+  s6Db.prepare(`UPDATE candles SET close = 278.0, low = 277.8 WHERE symbol = 'NIFTYBEES' AND time = ?`).run(td0 + 900);
+  const scanBear = intradayMod.scanIntradayS6(s6Db, { capital: 15000 });
+  assert.strictEqual(scanBear.benchmark.tape, 'BEARISH_BELOW_VWAP');
+  assert.strictEqual(scanBear.topSignals.length, 0, 'Bullish stock breakout MUST be blocked when NIFTYBEES tape is bearish below VWAP');
+
+  // 39d. Paper Execution, Duplicate Lock, Max-2/Day Cap, Exact MIS STT Close & Shadow Promotion Gate
+  const ex1 = intradayMod.executeIntradayPaperTrade(s6Db, {
+    symbol: 'SBIN', side: 'BUY', entryPrice: 1015, stopLoss: 999, orHigh: 1011, orLow: 999, rvol: 2.5, niftyTape: 'BULLISH_ABOVE_VWAP', capital: 15000
+  });
+  assert.strictEqual(ex1.ok, true);
+  const dup1 = intradayMod.executeIntradayPaperTrade(s6Db, {
+    symbol: 'SBIN', side: 'BUY', entryPrice: 1016, stopLoss: 999, capital: 15000
+  });
+  assert.strictEqual(dup1.ok, false, 'Duplicate symbol intraday entry on same day MUST be blocked');
+
+  const ex2 = intradayMod.executeIntradayPaperTrade(s6Db, {
+    symbol: 'RELIANCE', side: 'SELL', entryPrice: 1400, stopLoss: 1418, capital: 15000
+  });
+  assert.strictEqual(ex2.ok, true);
+  const ex3 = intradayMod.executeIntradayPaperTrade(s6Db, {
+    symbol: 'HDFCBANK', side: 'BUY', entryPrice: 1700, stopLoss: 1680, capital: 15000
+  });
+  assert.strictEqual(ex3.ok, false, '3rd intraday trade on same day MUST be blocked by max-2/day cap');
+
+  const cl1 = intradayMod.closeIntradayPaperTrade(s6Db, ex1.id, 1035, 'EOD_1515_SQOFF');
+  assert.strictEqual(cl1.ok, true);
+  assert.ok(cl1.netPnl > 0 && cl1.feesRs > 15, `Closed winner must deduct real NSE MIS fees (net ₹${cl1.netPnl}, fees ₹${cl1.feesRs})`);
+
+  const led39 = intradayMod.getPaperLedgerSummary(s6Db, 15000);
+  assert.strictEqual(led39.promotionGate.status, 'SHADOW_PROVING', 'Promotion gate must remain SHADOW_PROVING until >= 40 forward trades');
+  assert.strictEqual(led39.closedCount, 1);
+
+  console.log('✓ Test 39 Passed: Institutional S6 Intraday Engine (0.025% MIS STT, Clean 15m Hygiene, RVOL ORB + Nifty VWAP Tape, Max-2/Day Guard & Shadow Gate) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

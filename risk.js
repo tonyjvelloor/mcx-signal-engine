@@ -80,10 +80,10 @@
       exchangeTxn = totalTurnover * 0.0000297; // 0.00297%
       stampDuty = buyVal * 0.00015; // 0.015% on buy
       dpCharge = 15.93; // Flat DP charge (₹13.50 + 18% GST) on debit/sell
-    } else if (segment === 'equity') {
+    } else if (segment === 'equity' || segment === 'NSE_EQ_MIS' || segment === 'MIS_INTRADAY') {
       buyBrokerage = Math.min(20, buyVal * 0.0003);
       sellBrokerage = Math.min(20, sellVal * 0.0003);
-      stt = sellVal * 0.00025; // 0.025% on sell
+      stt = sellVal * 0.00025; // 0.025% on sell (official India equity intraday STT)
       exchangeTxn = totalTurnover * 0.0000297; // 0.00297%
       stampDuty = buyVal * 0.00003; // 0.003% on buy
     } else {
