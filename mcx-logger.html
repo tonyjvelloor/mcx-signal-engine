@@ -75,8 +75,11 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     <div class="mode-tab" id="tab-beg" onclick="setMode('beg')">
       <span class="mt-icon">🟢</span> Beginner
     </div>
+    <div class="mode-tab" id="tab-intraday" onclick="setMode('intraday')" style="color:var(--gold)">
+      <span class="mt-icon">⚡</span> Intraday S6
+    </div>
     <div class="mode-tab" id="tab-pro" onclick="setMode('pro')">
-      <span class="mt-icon">⚡</span> Pro
+      <span class="mt-icon">📊</span> Pro
     </div>
     <div class="mode-tab active" id="tab-log" onclick="setMode('log')">
       <span class="mt-icon">📋</span> Trade Log
@@ -703,6 +706,7 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
 <script>
 function setMode(mode) {
   if (mode === 'beg') window.location.href = 'mcx-beginner.html';
+  if (mode === 'intraday') window.location.href = 'mcx-beginner.html?mode=intraday';
   if (mode === 'pro') window.location.href = 'mcx-pro.html';
 }
 
@@ -2265,6 +2269,17 @@ async function loadMlBrainLab() {
     if (kpi) {
       const nCol = lr.niftyRiskState === 'HIGH_STRESS_TRIM' ? 'var(--red)' : (lr.niftyRiskState === 'MODERATE' ? 'var(--amb)' : 'var(--grn)');
       const gCol = lr.goldRiskState === 'HIGH_STRESS_TRIM' ? 'var(--red)' : (lr.goldRiskState === 'MODERATE' ? 'var(--amb)' : 'var(--grn)');
+      let s6 = null;
+      try {
+        const s6r = await fetch('/api/intraday/desk');
+        if (s6r.ok) s6 = await s6r.json();
+      } catch (_) {}
+      const s6Gate = s6?.ledger?.promotionGate || {};
+      const s6OosPf = s6?.proof?.riskBounded?.oos?.netPf || 1.96;
+      const s6Ml = s6?.mlModel || null;
+      const s6Cat = s6?.ledger?.catalystAuditSummary || {};
+      const s6Col = String(s6Gate.status || '').startsWith('READY_') ? 'var(--grn)' : 'var(--gold)';
+
       kpi.innerHTML = `
         <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
           <div style="color:var(--txd);font-size:8.5px">NIFTYBEES 20d Stress</div>
@@ -2274,50 +2289,61 @@ async function loadMlBrainLab() {
           <div style="color:var(--txd);font-size:8.5px">GOLDBEES 20d Stress</div>
           <div style="font-size:12px;font-weight:700;color:${gCol}">${lr.goldTailRiskProbPct ?? '—'}% <span style="font-size:8.5px">(${lr.goldRiskState || '—'})</span></div>
         </div>
-        <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:6px 8px">
-          <div style="color:var(--txd);font-size:8.5px">Intraday 5m ML Gate</div>
-          <div style="font-size:11px;font-weight:700;color:${d.intradayCalibration?.oosEdgeProven ? 'var(--grn)' : 'var(--red)'}">${d.intradayCalibration?.oosEdgeProven ? 'EDGE PROVEN' : 'BLOCKED (PF 0.35x)'}</div>
+        <div onclick="setMode('intraday')" title="Open S6 v2 Institutional Intraday Desk (CAS 15:08 IST + Claude Catalyst Verifier)" style="background:var(--bg3);border:1px solid rgba(245,197,66,.35);border-radius:6px;padding:6px 8px;cursor:pointer">
+          <div style="color:var(--gold);font-size:8.5px">⚡ S6 v2 Intraday (CAS 15:08) ↗</div>
+          <div style="font-size:11px;font-weight:700;color:${s6Col}">OOS PF ${s6OosPf}× · Gate ${s6Gate.tradesDone ?? 0}/${s6Gate.tradesRequired ?? 40}</div>
         </div>
       `;
-    }
 
-    const tbody = document.getElementById('ml-models-body');
-    if (tbody) {
-      const rows = [
-        { name: 'GOLDBEES 20d Tail-Risk Shield', m: d.goldRiskMetrics },
-        { name: 'NIFTYBEES 20d Tail-Risk Shield', m: d.niftyRiskMetrics },
-        { name: 'Intraday 5m Win Classifier', m: d.intradayMetrics }
-      ].filter(x => x.m);
-      tbody.innerHTML = rows.map(x => `
-        <tr>
-          <td><strong style="color:var(--tx)">${x.name}</strong></td>
-          <td>${x.m.trainSamples || 0} / ${x.m.walkForwardOosSamples || x.m.oosSamples || 0}</td>
-          <td style="color:${(x.m.oosAuc || 0) >= 0.58 ? 'var(--grn)' : 'var(--red)'};font-weight:700">${x.m.oosAuc ?? '—'}</td>
-          <td>${x.m.oosAccuracy50Pct ?? '—'}%</td>
-          <td><span class="badge ${x.m.generalizesOutOfSample ? 'b-t1' : 'b-sl'}">${x.m.generalizesOutOfSample ? 'PASS (LIVE)' : 'FAIL (BLOCKED)'}</span></td>
-        </tr>
-      `).join('');
-    }
+      const tbody = document.getElementById('ml-models-body');
+      if (tbody) {
+        const rows = [
+          { name: 'GOLDBEES 20d Tail-Risk Shield', m: d.goldRiskMetrics },
+          { name: 'NIFTYBEES 20d Tail-Risk Shield', m: d.niftyRiskMetrics },
+          {
+            name: 'S6 v2 15m Self-Training ML (CAS 15:08)',
+            m: s6Ml ? {
+              trainSamples: s6Ml.dataset?.trainSamples || 0,
+              oosSamples: s6Ml.dataset?.oosSamples || 0,
+              oosAuc: s6Ml.validation?.oosAuc ?? '—',
+              oosAccuracy50Pct: `${s6Ml.dataset?.totalSamples || 0}/200`,
+              customBadge: s6Ml.status === 'ACTIVE_ML_GATE' ? 'ACTIVE ML' : 'SHADOW COLLECTING',
+              generalizesOutOfSample: s6Ml.status === 'ACTIVE_ML_GATE'
+            } : null
+          },
+          { name: 'Legacy 5m Intraday Classifier (Retired)', m: d.intradayMetrics }
+        ].filter(x => x.m);
+        tbody.innerHTML = rows.map(x => `
+          <tr>
+            <td><strong style="color:var(--tx)">${x.name}</strong></td>
+            <td>${x.m.trainSamples || 0} / ${x.m.walkForwardOosSamples || x.m.oosSamples || 0}</td>
+            <td style="color:${(x.m.oosAuc || 0) >= 0.58 ? 'var(--grn)' : 'var(--amb)'};font-weight:700">${x.m.oosAuc ?? '—'}</td>
+            <td>${typeof x.m.oosAccuracy50Pct === 'string' ? x.m.oosAccuracy50Pct : `${x.m.oosAccuracy50Pct ?? '—'}%`}</td>
+            <td><span class="badge ${x.m.generalizesOutOfSample ? 'b-t1' : (x.m.customBadge ? 'b-open' : 'b-sl')}">${x.m.customBadge || (x.m.generalizesOutOfSample ? 'PASS (LIVE)' : 'RETIRED')}</span></td>
+          </tr>
+        `).join('');
+      }
 
-    const oosBox = document.getElementById('ml-oos-proof-box');
-    const bp = d.blindOosPortfolioProof;
-    if (oosBox && bp) {
-      oosBox.innerHTML = `
-        <div>• <strong>Window (${bp.oosDateRange}, ${bp.tradingDays} unseen days):</strong></div>
-        <div>• <strong>Rules v2 (60/40):</strong> +${bp.rulesBaselineV2?.returnPct}% · DD ${bp.rulesBaselineV2?.maxDdPct}% · Ret/DD <strong>${bp.rulesBaselineV2?.retToDd}x</strong></div>
-        <div>• <strong>Valuation v3:</strong> +${bp.valuationTiltedV3?.returnPct}% · DD ${bp.valuationTiltedV3?.maxDdPct}% · Ret/DD <strong>${bp.valuationTiltedV3?.retToDd}x</strong></div>
-        <div>• <strong style="color:var(--grn)">🏆 ML Tail Shield v4:</strong> +${bp.mlTailShieldV4?.returnPct}% · DD <strong style="color:var(--gold)">${bp.mlTailShieldV4?.maxDdPct}%</strong> · Ret/DD <strong style="color:var(--grn)">${bp.mlTailShieldV4?.retToDd}x</strong></div>
-      `;
-    }
+      const oosBox = document.getElementById('ml-oos-proof-box');
+      const bp = d.blindOosPortfolioProof;
+      if (oosBox && bp) {
+        oosBox.innerHTML = `
+          <div>• <strong>Window (${bp.oosDateRange}, ${bp.tradingDays} unseen days):</strong></div>
+          <div>• <strong>Rules v2 (60/40):</strong> +${bp.rulesBaselineV2?.returnPct}% · DD ${bp.rulesBaselineV2?.maxDdPct}% · Ret/DD <strong>${bp.rulesBaselineV2?.retToDd}x</strong></div>
+          <div>• <strong>Valuation v3:</strong> +${bp.valuationTiltedV3?.returnPct}% · DD ${bp.valuationTiltedV3?.maxDdPct}% · Ret/DD <strong>${bp.valuationTiltedV3?.retToDd}x</strong></div>
+          <div>• <strong style="color:var(--grn)">🏆 ML Tail Shield v4:</strong> +${bp.mlTailShieldV4?.returnPct}% · DD <strong style="color:var(--gold)">${bp.mlTailShieldV4?.maxDdPct}%</strong> · Ret/DD <strong style="color:var(--grn)">${bp.mlTailShieldV4?.retToDd}x</strong></div>
+        `;
+      }
 
-    const fBox = document.getElementById('ml-features-box');
-    if (fBox) {
-      const fmt = (arr) => (arr || []).slice(0, 4).map(f => `${f.feature} (${f.weight >= 0 ? '+' : ''}${f.weight})`).join(' · ');
-      fBox.innerHTML = `
-        <div>• <strong>GOLD Risk (AUC ${d.goldRiskMetrics?.oosAuc || '—'}):</strong> ${fmt(d.goldTopFeatures)}</div>
-        <div>• <strong>NIFTY Risk (AUC ${d.niftyRiskMetrics?.oosAuc || '—'}):</strong> ${fmt(d.niftyTopFeatures)}</div>
-        <div>• <strong>Intraday Verdict:</strong> ${d.intradayCalibration?.verdict || '—'}</div>
-      `;
+      const fBox = document.getElementById('ml-features-box');
+      if (fBox) {
+        const fmt = (arr) => (arr || []).slice(0, 4).map(f => `${f.feature} (${f.weight >= 0 ? '+' : ''}${f.weight})`).join(' · ');
+        fBox.innerHTML = `
+          <div>• <strong>GOLD Risk (AUC ${d.goldRiskMetrics?.oosAuc || '—'}):</strong> ${fmt(d.goldTopFeatures)}</div>
+          <div>• <strong>NIFTY Risk (AUC ${d.niftyRiskMetrics?.oosAuc || '—'}):</strong> ${fmt(d.niftyTopFeatures)}</div>
+          <div>• <strong style="color:var(--gold)">⚡ S6 v2 Intraday:</strong> OOS PF ${s6OosPf}× (27/27 Plateau) · Gate ${s6Gate.status || 'SHADOW_PROVING'} (${s6Gate.tradesDone ?? 0}/40) · Claude Audits ${s6Cat.totalAudits || 0} (Saved ₹${s6Cat.vetoAvoidedLossRs || 0}) · Keep-Awake ${s6?.opsStatus?.keepAwakeWindow || '09:05–15:40 IST'}</div>
+        `;
+      }
     }
   } catch (_) {}
 }

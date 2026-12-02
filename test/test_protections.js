@@ -2111,5 +2111,82 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.ok(led41.byClaudeVerdict.CONFIRM.netPnl > 400);
   assert.ok(led41.catalystAuditSummary.vetoAvoidedLossRs > 450, 'Summary must report counterfactual ₹ saved by Hard Vetoes');
 
-  console.log('✓ Test 41 Passed: S6 v2 Claude Catalyst Verifier (Block-Deal Hard Veto, Earnings Confirm, 15:08 IST Counterfactual Grading & Verdict Attribution) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 41 Passed: S6 v2 Claude Catalyst Verifier (Block-Deal Hard Veto, Earnings Confirm, 15:08 IST Counterfactual Grading & Verdict Attribution) verified.');
+
+  // =========================================================================
+  // Test 42: Ops Keep-Awake Guard, Alert Dedupe, Gate-Locked Live MIS Bracket
+  //          (40-Trade Lock + Short-Only Enforcement + Paired SL-M + 15:08 CAS Sweep)
+  // =========================================================================
+  const opsGuardMod = require('../shared/ops_guard');
+
+  // 42a. Market-Hours Keep-Awake Window (09:05–15:40 IST weekdays ONLY) & 09:00 Kite reminder
+  const wed1030Ist = new Date('2026-12-02T05:00:00Z'); // 10:30 IST Wed
+  const wed2200Ist = new Date('2026-12-02T16:30:00Z'); // 22:00 IST Wed
+  const sun1100Ist = new Date('2026-12-06T05:30:00Z'); // 11:00 IST Sun
+  const wed0905Ist = new Date('2026-12-02T03:35:00Z'); // 09:05 IST Wed
+  assert.strictEqual(opsGuardMod.shouldKeepAwake(wed1030Ist).active, true, '10:30 IST weekday must activate keep-awake');
+  assert.strictEqual(opsGuardMod.shouldKeepAwake(wed2200Ist).active, false, '22:00 IST night must release keep-awake');
+  assert.strictEqual(opsGuardMod.shouldKeepAwake(sun1100Ist).active, false, 'Weekend must never activate keep-awake');
+  assert.strictEqual(opsGuardMod.shouldSendKiteMorningReminder({ kiteConnected: false, now: wed0905Ist }), true);
+  assert.strictEqual(opsGuardMod.shouldSendKiteMorningReminder({ kiteConnected: true, now: wed0905Ist }), false);
+
+  // Alert cooldown dedupe
+  const al1 = opsGuardMod.sendDesktopAlert({ dedupeKey: 'test_key_42', title: 'Test', message: 'First', nowMs: 1000000, dryRun: true });
+  const al2 = opsGuardMod.sendDesktopAlert({ dedupeKey: 'test_key_42', title: 'Test', message: 'Dup', nowMs: 1005000, dryRun: true });
+  assert.strictEqual(al1.sent, true);
+  assert.strictEqual(al2.skipped, true, 'Duplicate alert inside cooldown window must be suppressed');
+
+  // 42b. Gate-Locked Live MIS Staging MUST HARD-BLOCK during SHADOW_PROVING (0/40)
+  const misDb42 = new DatabaseSync(':memory:');
+  liveExec.ensureLiveExecutorSchema(misDb42);
+  intradayMod.ensureIntradaySchema(misDb42);
+  const blocked42 = liveExec.stageS6IntradayLiveOrder(misDb42, {
+    symbol: 'SBIN', side: 'SELL', entryPrice: 1120, stopLoss: 1132, capital: 15000, nowDate: wed1030Ist
+  });
+  assert.strictEqual(blocked42.ok, false, 'Live MIS staging MUST be hard-locked at 0/40 shadow trades');
+  assert.strictEqual(blocked42.code, 'S6_SHADOW_GATE_LOCKED');
+
+  // 42c. Seed 40 closed shadow trades -> READY_SHORT_ONLY_HEDGE -> BUY MUST block, SELL MUST stage + paired SL-M + 15:08 CAS sweep!
+  const insSh42 = misDb42.prepare(`
+    INSERT INTO intraday_paper_trades (
+      created_at, date_ist, symbol, strategy_id, side, qty, entry_price, stop_loss,
+      or_high, or_low, rvol, nifty_tape, notional_rs, risk_rs, est_fees_rs, status,
+      exit_price, exit_time, exit_reason, gross_pnl, fees_rs, net_pnl, r_multiple,
+      signal_price, measured_slip_bps
+    ) VALUES (?, ?, ?, 'S6_V2', ?, 20, 1000, 990, 1005, 990, 2.3, 'BEARISH_BELOW_VWAP', 20000, 200, 22, 'CLOSED', 980, ?, 'EOD_1508_CAS_SQOFF', ?, 22, ?, 1.0, 1000, 4.2)
+  `);
+  for (let k = 0; k < 20; k++) {
+    const dt = `2026-10-${String(1 + (k % 25)).padStart(2, '0')}`;
+    const sNet = k < 16 ? 260 : -150;
+    insSh42.run('2026-10-15T05:00:00Z', dt, 'SBIN', 'SELL', '2026-10-15T09:38:00Z', sNet + 22, sNet);
+    const bNet = k < 7 ? 150 : -140;
+    insSh42.run('2026-10-15T05:00:00Z', dt, 'ITC', 'BUY', '2026-10-15T09:38:00Z', bNet + 22, bNet);
+  }
+  const buyBlk42 = liveExec.stageS6IntradayLiveOrder(misDb42, {
+    symbol: 'SBIN', side: 'BUY', entryPrice: 1120, stopLoss: 1108, capital: 15000, nowDate: wed1030Ist
+  });
+  assert.strictEqual(buyBlk42.ok, false, 'BUY must be blocked when gate is READY_SHORT_ONLY_HEDGE');
+  assert.strictEqual(buyBlk42.code, 'S6_SIDE_BLOCKED_BY_GATE');
+
+  const sellOk42 = liveExec.stageS6IntradayLiveOrder(misDb42, {
+    symbol: 'SBIN', side: 'SELL', entryPrice: 1120, stopLoss: 1132, capital: 15000, rvol: 2.5, nowDate: wed1030Ist
+  });
+  assert.strictEqual(sellOk42.ok, true, 'SELL must stage cleanly under READY_SHORT_ONLY_HEDGE');
+  assert.strictEqual(sellOk42.pairedStopLossSlm, 1132);
+
+  // Execute requires explicit 1-click confirm
+  const noConf42 = await liveExec.executeS6IntradayLiveOrder(misDb42, sellOk42.stagedId, { explicitUserConfirm: false, envLiveEnabled: false, nowDate: wed1030Ist });
+  assert.strictEqual(noConf42.ok, false);
+  const execOk42 = await liveExec.executeS6IntradayLiveOrder(misDb42, sellOk42.stagedId, { explicitUserConfirm: true, envLiveEnabled: false, nowDate: wed1030Ist });
+  assert.strictEqual(execOk42.ok, true);
+  assert.strictEqual(execOk42.status, 'OPEN_MIS_SIM');
+
+  // 15:08 IST CAS sweep must NOT fire at 14:30 IST, and MUST square off at 15:09 IST!
+  const beforeCas = await liveExec.autoSquareOffLiveMisPositionsAt1508(misDb42, { envLiveEnabled: false, nowDate: new Date('2026-12-02T09:00:00Z') }); // 14:30 IST
+  assert.strictEqual(beforeCas.triggered, false);
+  const atCas = await liveExec.autoSquareOffLiveMisPositionsAt1508(misDb42, { envLiveEnabled: false, nowDate: new Date('2026-12-02T09:39:00Z') }); // 15:09 IST
+  assert.strictEqual(atCas.triggered, true);
+  assert.strictEqual(atCas.squaredOff.length, 1, 'Open S6 MIS position must auto-square-off at 15:08 IST before 15:12 CAS sweep');
+
+  console.log('✓ Test 42 Passed: Ops Keep-Awake Guard, Alert Dedupe, Gate-Locked Live MIS Bracket (40-Trade Lock, Short-Only Guard, Paired SL-M & 15:08 CAS Sweep) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

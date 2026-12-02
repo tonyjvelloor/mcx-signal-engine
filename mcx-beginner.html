@@ -4953,6 +4953,7 @@ function renderIntradayS6Desk(d, capital) {
               <button onclick="verifyS6Catalyst('${s.symbol}','${s.trigger.side}',${s.rvol},${s.orRangePct},${s.dayChangePct},${s.prevRangeRatio},'${bench.tape}',${p.entryPrice},${p.stopLoss},${p.qty})" style="background:var(--purbg);border:1px solid var(--pur);color:var(--pur);font-family:var(--fm);font-size:10px;padding:5px 9px;border-radius:5px;cursor:pointer">✨ Verify News</button>
               <button onclick="prefillMisCalc('${s.symbol}','${s.trigger.side}',${p.entryPrice},${p.stopLoss})" style="background:var(--bg4);border:1px solid var(--brl);color:var(--tx);font-family:var(--fm);font-size:10px;padding:5px 10px;border-radius:5px;cursor:pointer">🧮 Inspect</button>
               <button onclick="executeS6Paper('${s.symbol}','${s.trigger.side}',${p.entryPrice},${p.stopLoss},${s.orHigh},${s.orLow},${s.rvol},'${bench.tape}')" style="background:${sideBg};border:1px solid ${sideCol};color:${sideCol};font-family:var(--fm);font-size:10px;font-weight:700;padding:5px 12px;border-radius:5px;cursor:pointer">▶ Execute Shadow Paper</button>
+              <button onclick="stageS6LiveMis('${s.symbol}','${s.trigger.side}',${p.entryPrice},${p.stopLoss},${s.rvol},'${s.catalystAudit?.verdict || 'UNVERIFIED'}')" style="background:var(--bg4);border:1px solid ${String(gate.status||'').startsWith('READY_') ? 'var(--gold)' : 'var(--br)'};color:${String(gate.status||'').startsWith('READY_') ? 'var(--gold)' : 'var(--txd)'};font-family:var(--fm);font-size:10px;font-weight:700;padding:5px 10px;border-radius:5px;cursor:pointer">${String(gate.status||'').startsWith('READY_') ? '🚀 Stage Live MIS (SL-M)' : `🔒 Live MIS (${gate.tradesDone||0}/40)`}</button>
             </div>
           </div>
         </div>`;
@@ -5049,7 +5050,8 @@ function renderIntradayS6Desk(d, capital) {
           Session: <strong style="color:var(--tx)">${sess.phase || 'CLOSED'}</strong> (${sess.date || '—'} ${sess.timeStr || ''} IST) ·
           As-Of: <strong style="color:var(--tx)">${scan.asOfDate || '—'}</strong> ·
           Nifty Tape (${bench.symbol || 'NIFTYBEES'} ₹${bench.ltp || 0} vs VWAP ₹${bench.vwap || 0} · 20D ${bench.above20Dma ? '▲' : '▼'}): <strong style="color:${tapeCol}">${bench.allowedDirection || '—'}</strong> ·
-          CAS-Safe Auto-SqOff: <strong style="color:var(--grn)">${sess.isNseOpen ? sess.minsToSqOff + ' min left (15:08 IST)' : '15:08 IST (4m BEFORE 15:12 CAS)'}</strong>
+          CAS-Safe Auto-SqOff: <strong style="color:var(--grn)">${sess.isNseOpen ? sess.minsToSqOff + ' min left (15:08 IST)' : '15:08 IST (4m BEFORE 15:12 CAS)'}</strong> ·
+          Mac Awake Guard: <strong style="color:${d.opsStatus?.caffeinateRunning ? 'var(--grn)' : 'var(--txd)'}">${d.opsStatus?.caffeinateRunning ? 'ACTIVE (caffeinate)' : (d.opsStatus?.keepAwakeWindow || '09:05–15:40 IST')}</strong>
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;font-family:var(--fm)">
@@ -5155,6 +5157,31 @@ function renderIntradayS6Desk(d, capital) {
       </div>
     </div>
   `;
+}
+
+async function stageS6LiveMis(symbol, side, entryPrice, stopLoss, rvol, claudeVerdict) {
+  const capital = Number(document.getElementById('s6-cap-input')?.value || 15000);
+  try {
+    const r = await fetch('/api/intraday/live/stage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol, side, entryPrice, stopLoss, capital, rvol, claudeVerdict })
+    });
+    const d = await r.json();
+    if (!d.ok) { alert('🔒 S6 Live MIS Gate: ' + (d.error || 'Locked')); return; }
+    const okConfirm = confirm(`Confirm 1-Click SEMI_AUTO Live Zerodha MIS?\n${d.symbol} ${d.side} ×${d.qty} @ Limit ₹${d.limitPrice}\nPaired SL-M Stop-Loss: ₹${d.pairedStopLossSlm}\nAuto-Square-Off: ${d.casAutoSquareOff}\nExact Max Risk: ₹${d.exactRiskRs}`);
+    if (!okConfirm) return;
+    const r2 = await fetch('/api/intraday/live/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stagedId: d.stagedId, explicitUserConfirm: true })
+    });
+    const d2 = await r2.json();
+    alert(d2.ok ? `✅ S6 MIS Placed (${d2.live ? 'LIVE' : 'SIM'}): Entry #${d2.entryOrderId} · Paired SL-M #${d2.slOrderId}` : `❌ Execution blocked: ${d2.error}`);
+    await loadIntradayS6Desk(false);
+  } catch (e) {
+    alert('Live MIS error: ' + e.message);
+  }
 }
 
 async function verifyS6Catalyst(symbol, side, rvol, orRangePct, dayChangePct, prevRangeRatio, niftyTape, entryPrice, stopLoss, qty) {

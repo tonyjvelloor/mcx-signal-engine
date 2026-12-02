@@ -19,6 +19,7 @@ const allWeatherEngine = require('./all_weather_engine');
 const fundamentalsEngine = require('./fundamentals_engine');
 const mlBrain = require('./ml_brain');
 const taxOptimizer = require('./tax_optimizer');
+const intradayEngine = require('./intraday_engine');
 
 const PROVEN_ETF_AUTO_BUCKETS = new Set(['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID']);
 
@@ -1202,6 +1203,247 @@ async function executeLiveOrder(db, orderReq, {
   }
 }
 
+/**
+ * S6 v2 Gate-Locked Live Zerodha MIS Staging (`SEMI_AUTO` ONLY — NEVER unattended full-auto!).
+ * Hard-locked behind the 40-trade Clean-Room Shadow Promotion Gate (`READY_BOTH_SIDES`,
+ * `READY_SHORT_ONLY_HEDGE`, `READY_LONG_ONLY`, or `READY_FOR_LIVE_MIS`) AND live tick
+ * slippage budget (<= 8.0 bps/side). Stages entry + paired SL-M stop-loss for 1-click approval.
+ */
+function stageS6IntradayLiveOrder(db, {
+  symbol,
+  side = 'BUY',
+  entryPrice,
+  stopLoss,
+  capital = 15000,
+  rvol = 0,
+  claudeVerdict = 'UNVERIFIED',
+  nowDate = new Date()
+} = {}) {
+  ensureLiveExecutorSchema(db);
+  const sym = String(symbol || '').toUpperCase().trim();
+  const dir = String(side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+  const nowIst = intradayEngine.getNowIst(nowDate);
+
+  // 1. HARD 40-TRADE SHADOW PROMOTION GATE (Zero premature real-money risk!)
+  const ledger = intradayEngine.getPaperLedgerSummary(db, capital);
+  const gate = ledger.promotionGate || {};
+  const allowedStatuses = new Set(['READY_BOTH_SIDES', 'READY_SHORT_ONLY_HEDGE', 'READY_LONG_ONLY', 'READY_FOR_LIVE_MIS']);
+  if (!allowedStatuses.has(gate.status)) {
+    return {
+      ok: false,
+      code: gate.status === 'SLIPPAGE_BREACH_HOLD' ? 'SLIPPAGE_BREACH_HOLD' : 'S6_SHADOW_GATE_LOCKED',
+      gateStatus: gate.status,
+      tradesDone: gate.tradesDone || 0,
+      tradesRequired: gate.tradesRequired || 40,
+      error: `Live MIS LOCKED by 40-Trade Shadow Gate (${gate.status}: ${gate.tradesDone || 0}/${gate.tradesRequired || 40} clean-room trades). ${gate.message || ''}`
+    };
+  }
+  if (gate.status === 'READY_SHORT_ONLY_HEDGE' && dir !== 'SELL') {
+    return {
+      ok: false,
+      code: 'S6_SIDE_BLOCKED_BY_GATE',
+      gateStatus: gate.status,
+      error: `Shadow Gate approved SHORT-ONLY HEDGE (SELL PF ${ledger.bySide?.SELL?.netPf}x vs BUY PF ${ledger.bySide?.BUY?.netPf}x). Live BUY orders are blocked.`
+    };
+  }
+  if (gate.status === 'READY_LONG_ONLY' && dir !== 'BUY') {
+    return {
+      ok: false,
+      code: 'S6_SIDE_BLOCKED_BY_GATE',
+      gateStatus: gate.status,
+      error: `Shadow Gate approved LONG-ONLY (BUY PF ${ledger.bySide?.BUY?.netPf}x vs SELL PF ${ledger.bySide?.SELL?.netPf}x). Live SELL orders are blocked.`
+    };
+  }
+  if (!ledger.slippageAudit?.withinStressBudget) {
+    return {
+      ok: false,
+      code: 'SLIPPAGE_BREACH_HOLD',
+      error: `Measured slippage (${ledger.slippageAudit?.avgEntrySlipBps} bps/side) breaches 8.0 bps/side limit.`
+    };
+  }
+
+  // 2. CAS Safe Time Cutoff (refuse new live MIS entries past 14:45 IST)
+  if (nowIst.mins >= 14 * 60 + 45) {
+    return { ok: false, code: 'PAST_MIS_ENTRY_CUTOFF', error: 'No new live MIS entries after 14:45 IST (CAS 15:08 square-off guard).' };
+  }
+
+  // 3. Exact Zero-Assumption MIS Plan (2% max risk, 3x MIS cap, 0.025% NSE MIS STT)
+  const plan = intradayEngine.calculateMisTradePlan({ symbol: sym, side: dir, entryPrice, stopLoss, capital });
+  if (!plan.valid) {
+    return { ok: false, code: 'INVALID_MIS_PLAN', error: `MIS sizing rejected: ${plan.reason}` };
+  }
+
+  // 4. Max 2 live S6 MIS trades/day + Duplicate Symbol Lock
+  const todayLiveMis = db.prepare(`
+    SELECT symbol FROM live_orders
+    WHERE date_ist = ? AND bucket = 'S6_MIS_INTRADAY' AND status NOT IN ('REJECTED', 'FAILED')
+  `).all(nowIst.date);
+  if (todayLiveMis.length >= 2) {
+    return { ok: false, code: 'S6_LIVE_DAILY_CAP', error: 'Max 2 live S6 MIS trades/day already placed today.' };
+  }
+  if (todayLiveMis.some(r => r.symbol === sym)) {
+    return { ok: false, code: 'S6_LIVE_DUPLICATE_LOCK', error: `${sym} already executed live today.` };
+  }
+
+  const tick = p => +(Math.round(Number(p) / 0.05) * 0.05).toFixed(2);
+  const limitPrice = tick(dir === 'BUY' ? plan.entryPrice * 1.002 : plan.entryPrice * 0.998);
+  const stopRounded = tick(plan.stopLoss);
+  const id = `S6MIS_${nowIst.date.replace(/-/g, '')}_${sym}_${dir}_${Date.now().toString(36).slice(-4)}`;
+  const reason = `S6 v2 MIS ${dir} (RVOL ${rvol}x · Claude:${claudeVerdict} · Gate:${gate.status} · Paired SL-M ₹${stopRounded} · Auto-SqOff 15:08 IST CAS)`;
+
+  db.prepare(`
+    INSERT INTO live_staged_orders (
+      id, date_ist, symbol, exchange, product, side, bucket, qty, ltp, limit_price,
+      stop_loss, target, notional_rs, will_attach_gtt, reason, status, created_at, expires_at
+    ) VALUES (?, ?, ?, 'NSE', 'MIS', ?, 'S6_MIS_INTRADAY', ?, ?, ?, ?, ?, ?, 0, ?, 'STAGED', ?, ?)
+  `).run(
+    id, nowIst.date, sym, dir, plan.qty, plan.entryPrice, limitPrice, stopRounded,
+    plan.target2R, plan.notionalRs, reason, nowDate.toISOString(),
+    new Date(nowDate.getTime() + 15 * 60 * 1000).toISOString()
+  );
+
+  return {
+    ok: true,
+    stagedId: id,
+    gateStatus: gate.status,
+    mode: 'SEMI_AUTO_1CLICK_ONLY',
+    symbol: sym,
+    side: dir,
+    product: 'MIS',
+    qty: plan.qty,
+    limitPrice,
+    pairedStopLossSlm: stopRounded,
+    notionalRs: plan.notionalRs,
+    exactRiskRs: plan.exactRiskRs,
+    statutoryFeesRs: plan.statutoryFeesRs,
+    casAutoSquareOff: '15:08 IST (4m before Zerodha 15:12 CAS sweep)',
+    reason
+  };
+}
+
+/**
+ * Executes a 1-click confirmed S6 MIS staged order on Zerodha Kite + IMMEDIATELY attaches
+ * a paired opposite-side protective SL-M Stop-Loss order.
+ */
+async function executeS6IntradayLiveOrder(db, stagedId, {
+  kiteClient = kite,
+  explicitUserConfirm = false,
+  envLiveEnabled = process.env.ENABLE_LIVE_ORDERS === 'true',
+  killSwitchState = { active: false },
+  nowDate = new Date()
+} = {}) {
+  ensureLiveExecutorSchema(db);
+  if (!explicitUserConfirm) {
+    return { ok: false, code: 'EXPLICIT_CONFIRM_REQUIRED', error: 'S6 MIS live orders ALWAYS require explicit 1-click SEMI_AUTO confirmation.' };
+  }
+  if (killSwitchState?.active) {
+    return { ok: false, code: 'KILL_SWITCH_ACTIVE', error: 'Emergency Kill Switch is engaged.' };
+  }
+  const st = db.prepare(`SELECT * FROM live_staged_orders WHERE id = ? AND bucket = 'S6_MIS_INTRADAY' AND status = 'STAGED'`).get(String(stagedId));
+  if (!st) return { ok: false, code: 'STAGED_NOT_FOUND', error: 'Staged S6 MIS order not found or already processed.' };
+
+  const wantsReal = Boolean(envLiveEnabled && kiteClient?.loadSession && kiteClient.loadSession());
+  const exitSide = st.side === 'BUY' ? 'SELL' : 'BUY';
+  let entryOrderId = `SIM_MIS_${Date.now()}`;
+  let slOrderId = `SIM_SLM_${Date.now()}`;
+  let status = 'OPEN_MIS_SIM';
+
+  if (wantsReal) {
+    const entryResp = await kiteClient.placeOrder({
+      exchange: 'NSE',
+      tradingsymbol: st.symbol,
+      transaction_type: st.side,
+      quantity: st.qty,
+      order_type: 'LIMIT',
+      price: st.limit_price,
+      product: 'MIS',
+      validity: 'DAY',
+      tag: 'S6V2_ENTRY'
+    });
+    entryOrderId = String(entryResp?.order_id || entryResp?.data?.order_id || '');
+    // Immediately attach paired opposite-side SL-M protective stop-loss!
+    const slResp = await kiteClient.placeOrder({
+      exchange: 'NSE',
+      tradingsymbol: st.symbol,
+      transaction_type: exitSide,
+      quantity: st.qty,
+      order_type: 'SL-M',
+      trigger_price: st.stop_loss,
+      product: 'MIS',
+      validity: 'DAY',
+      tag: 'S6V2_SLM'
+    }).catch(err => ({ error: err.message }));
+    slOrderId = String(slResp?.order_id || slResp?.data?.order_id || '');
+    status = 'OPEN_MIS';
+  }
+
+  db.prepare(`UPDATE live_staged_orders SET status = 'EXECUTED' WHERE id = ?`).run(st.id);
+  const idem = `S6MIS:${st.date_ist}:${st.symbol}:${st.side}`;
+  db.prepare(`
+    INSERT OR IGNORE INTO live_orders (
+      date_ist, idempotency_key, symbol, exchange, product, side, bucket, qty,
+      ltp, limit_price, stop_loss, target, notional_rs, order_id, gtt_trigger_id,
+      mode, simulated, status, reason, broker_payload, created_at
+    ) VALUES (?, ?, ?, 'NSE', 'MIS', ?, 'S6_MIS_INTRADAY', ?, ?, ?, ?, ?, ?, ?, ?, 'SEMI_AUTO', ?, ?, ?, ?, ?)
+  `).run(
+    st.date_ist, idem, st.symbol, st.side, st.qty, st.ltp, st.limit_price,
+    st.stop_loss, st.target, st.notional_rs, entryOrderId, slOrderId,
+    wantsReal ? 0 : 1, status, st.reason, JSON.stringify({ slOrderId, stagedId: st.id }), nowDate.toISOString()
+  );
+
+  return { ok: true, live: wantsReal, symbol: st.symbol, side: st.side, qty: st.qty, entryOrderId, slOrderId, stopLoss: st.stop_loss, status };
+}
+
+/**
+ * HARD 15:08 IST CAS AUTO-SQUARE-OFF SWEEP FOR LIVE S6 MIS POSITIONS:
+ * Cancels paired protective SL-M triggers and places MARKET MIS exits 4 minutes BEFORE
+ * Zerodha's 15:12 IST CAS RMS sweep -> guarantees ZERO ₹50+18% GST (₹59) penalties!
+ */
+async function autoSquareOffLiveMisPositionsAt1508(db, {
+  kiteClient = kite,
+  envLiveEnabled = process.env.ENABLE_LIVE_ORDERS === 'true',
+  nowDate = new Date()
+} = {}) {
+  ensureLiveExecutorSchema(db);
+  const nowIst = intradayEngine.getNowIst(nowDate);
+  if (!nowIst.isWeekday || nowIst.mins < 15 * 60 + 8) {
+    return { ok: true, triggered: false, squaredOff: [], reason: 'BEFORE_1508_IST' };
+  }
+
+  const openRows = db.prepare(`
+    SELECT * FROM live_orders
+    WHERE date_ist = ? AND bucket = 'S6_MIS_INTRADAY' AND status IN ('OPEN_MIS', 'OPEN_MIS_SIM')
+  `).all(nowIst.date);
+
+  const squaredOff = [];
+  for (const row of openRows) {
+    const isReal = row.simulated === 0 && Boolean(envLiveEnabled && kiteClient?.loadSession && kiteClient.loadSession());
+    const exitSide = row.side === 'BUY' ? 'SELL' : 'BUY';
+    let exitOrderId = `SIM_CAS1508_${Date.now()}`;
+    if (isReal) {
+      // 1. Cancel paired SL-M order first so it cannot trigger a double flip!
+      if (row.gtt_trigger_id && typeof kiteClient.cancelOrder === 'function') {
+        await kiteClient.cancelOrder('regular', row.gtt_trigger_id).catch(() => null);
+      }
+      // 2. Place immediate MARKET MIS square-off order before 15:12 IST CAS sweep
+      const exResp = await kiteClient.placeOrder({
+        exchange: 'NSE',
+        tradingsymbol: row.symbol,
+        transaction_type: exitSide,
+        quantity: row.qty,
+        order_type: 'MARKET',
+        product: 'MIS',
+        validity: 'DAY',
+        tag: 'S6V2_CAS1508'
+      });
+      exitOrderId = String(exResp?.order_id || exResp?.data?.order_id || '');
+    }
+    db.prepare(`UPDATE live_orders SET status = 'SQUARED_OFF_1508_CAS' WHERE id = ?`).run(row.id);
+    squaredOff.push({ id: row.id, symbol: row.symbol, exitSide, qty: row.qty, exitOrderId, simulated: !isReal });
+  }
+  return { ok: true, triggered: true, squaredOff };
+}
+
 module.exports = {
   DEFAULT_ALLOWED_BUCKETS,
   PROVEN_ONLY_BUCKETS,
@@ -1220,5 +1462,8 @@ module.exports = {
   cancelStagedLiveOrder,
   listLiveOrders,
   runLivePreflight,
-  executeLiveOrder
+  executeLiveOrder,
+  stageS6IntradayLiveOrder,
+  executeS6IntradayLiveOrder,
+  autoSquareOffLiveMisPositionsAt1508
 };

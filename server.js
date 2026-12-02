@@ -45,6 +45,7 @@ const humanDesk = require('./shared/human_trade_desk');
 const taxOptimizer = require('./shared/tax_optimizer');
 const intradayEngine = require('./shared/intraday_engine');
 const intradayMl = require('./shared/intraday_ml');
+const opsGuard = require('./shared/ops_guard');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1850,14 +1851,68 @@ const handleHttpRequest = async (req, res) => {
         if (db && (doRefresh || nowIst.isNseOpen)) {
           await intradayEngine.refreshLive15mArchive(db, { force: doRefresh }).catch(() => null);
         }
-        const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}) };
+        const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
         const desk = intradayEngine.getFullIntradayDesk(db, { capital, liveQuotes });
+        desk.opsStatus = opsGuard.getOpsStatus();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(desk));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
       }
+    }
+
+    if (pathname === '/api/ops/status' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(opsGuard.getOpsStatus()));
+    }
+
+    if (pathname === '/api/intraday/live/stage' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const acc = getAccountProfile();
+          const resStage = liveExecutor.stageS6IntradayLiveOrder(db, {
+            symbol: payload.symbol,
+            side: payload.side,
+            entryPrice: Number(payload.entryPrice || 0),
+            stopLoss: Number(payload.stopLoss || 0),
+            capital: Number(payload.capital) || Number(acc.capital) || 15000,
+            rvol: Number(payload.rvol || 0),
+            claudeVerdict: payload.claudeVerdict || 'UNVERIFIED'
+          });
+          res.writeHead(resStage.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(resStage));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/intraday/live/execute' && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const resExec = await liveExecutor.executeS6IntradayLiveOrder(db, payload.stagedId, {
+            kiteClient: kite,
+            explicitUserConfirm: Boolean(payload.explicitUserConfirm),
+            envLiveEnabled: process.env.ENABLE_LIVE_ORDERS === 'true',
+            killSwitchState
+          });
+          res.writeHead(resExec.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(resExec));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
     }
 
     if (pathname === '/api/intraday/calculate' && req.method === 'GET') {
@@ -4245,16 +4300,22 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
     let capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, accProfile.capital || 15000);
     autoPilotState.capitalLedger = capitalLedger;
 
+    const s6AllSyms = [...new Set([
+      ...activeStockUniverse.map(s => s.symbol),
+      ...intradayEngine.NSE_INTRADAY_UNIVERSE,
+      intradayEngine.BENCHMARK_SYM
+    ])];
     const [geoIntel, nseMcpOverview, nseMcpQuotes] = await Promise.all([
       geopoliticalAnalogs.getLiveGeopoliticalIntelligence(false).catch(() => null),
       nseMcpClient.getLiveMarketOverview(false).catch(() => null),
-      nseMcpClient.getBatchStockQuotes(activeStockUniverse.map(s => s.symbol)).catch(() => ({}))
+      nseMcpClient.getBatchStockQuotes(s6AllSyms).catch(() => ({}))
     ]);
     if (nseMcpOverview) {
       autoPilotState.nseMcpOverview = nseMcpOverview;
     }
     if (nseMcpQuotes && Object.keys(nseMcpQuotes).length > 0) {
       autoPilotState.nseMcpQuotes = nseMcpQuotes;
+      autoPilotState.s6LiveQuotes = nseMcpQuotes;
     }
 
     // Evaluate Self-Auditing Trading Brain v2 (Live Intraday Regime + CIO Bandit + Equity Governor + Auto-Bench)
@@ -4806,12 +4867,32 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
         for (const act of (intradayShadow.actions || [])) {
           if (act.type === 'AUTO_SHADOW_ENTRY') {
             logAutoPilotEvent('INTRADAY_S6_ENTRY', `⚡ S6 v2 Shadow Entry #${act.id}: ${act.symbol} ${act.side} ×${act.plan.qty} @ ₹${act.fillEntry} (SL ₹${act.plan.stopLoss}, Slip ${act.measuredSlipBps}bps, Claude:${act.claudeVerdict || 'UNVERIFIED'})`, act);
+            opsGuard.sendDesktopAlert({
+              dedupeKey: `s6_entry_${act.symbol}_${act.id}`,
+              title: `⚡ S6 v2 ${act.side}: ${act.symbol}`,
+              subtitle: `Shadow Entry #${act.id} · Claude: ${act.claudeVerdict || 'UNVERIFIED'}`,
+              message: `Qty ${act.plan.qty} @ ₹${act.fillEntry} | OR SL ₹${act.plan.stopLoss} | Slip ${act.measuredSlipBps}bps`
+            });
           } else if (act.type === 'CLAUDE_CATALYST_HARD_VETO') {
             logAutoPilotEvent('INTRADAY_CLAUDE_VETO', `🛑 Claude Hard-Vetoed ${act.symbol} ${act.side} (${act.catalystType} · ${act.confidence}%): ${act.reason}`, act);
+            opsGuard.sendDesktopAlert({
+              dedupeKey: `s6_veto_${act.symbol}_${intradayEngine.getNowIst().date}`,
+              title: `🛑 Claude Hard-Vetoed ${act.symbol}`,
+              subtitle: `${act.catalystType} (${act.confidence}%)`,
+              message: act.reason
+            });
           } else if (act.type === 'CLAUDE_VETO_GRADED') {
             logAutoPilotEvent('INTRADAY_CLAUDE_VETO_GRADED', `📊 Claude Veto Graded [${act.symbol} ${act.side}]: Counterfactual ${act.counterfactualNetPnl >= 0 ? '+' : ''}₹${act.counterfactualNetPnl} (Veto ${act.savedRs >= 0 ? 'SAVED' : 'MISSED'} ₹${Math.abs(act.savedRs)})`, act);
           } else {
             logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 v2 Shadow Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
+            if (act.type === 'EOD_CAS_SQOFF') {
+              opsGuard.sendDesktopAlert({
+                dedupeKey: `s6_cas_${act.id}`,
+                title: `✅ 15:08 CAS Square-Off: ${act.symbol}`,
+                subtitle: `${act.exitReason} (4m before 15:12 CAS)`,
+                message: `Exit ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`
+              });
+            }
           }
         }
       } catch (e) {
@@ -4870,9 +4951,15 @@ async function runFastPricePulse() {
 
   fastPulseBusy = true;
   try {
-    const quotes = await nseMcpClient.getBatchStockQuotes(universe.map(s => s.symbol)).catch(() => null);
+    const pulseSyms = [...new Set([
+      ...universe.map(s => s.symbol),
+      ...intradayEngine.NSE_INTRADAY_UNIVERSE,
+      intradayEngine.BENCHMARK_SYM
+    ])];
+    const quotes = await nseMcpClient.getBatchStockQuotes(pulseSyms).catch(() => null);
     if (!quotes || Object.keys(quotes).length === 0) return;
     autoPilotState.nseMcpQuotes = quotes;
+    autoPilotState.s6LiveQuotes = quotes;
     autoPilotState.lastFastPulseAt = new Date().toISOString();
 
     const latestPrices = {};
@@ -4957,6 +5044,38 @@ async function runFastPricePulse() {
       try {
         signalAuditor.gradeOpenShadowSignals(db, { latestPrices, sessionInfo });
       } catch (_) {}
+      // 15-second precision S6 v2 Stop-Loss & exact 15:08 IST CAS Auto-Square-Off (Shadow + Live MIS!)
+      try {
+        const s6Pulse = intradayEngine.runIntradayShadowCycle(db, {
+          capital: accProfile.capital || 15000,
+          liveQuotes: quotes,
+          autoEnter: false
+        });
+        for (const act of (s6Pulse.actions || [])) {
+          logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ [15s Pulse] S6 v2 Exit #${act.id || ''} [${act.exitReason || act.type}]: ${act.symbol || ''} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl ?? ''}`, act);
+          if (act.type === 'EOD_CAS_SQOFF') {
+            opsGuard.sendDesktopAlert({
+              dedupeKey: `s6_cas_${act.id}`,
+              title: `✅ 15:08 CAS Square-Off: ${act.symbol}`,
+              subtitle: '15s Pulse Guard (4m before 15:12 CAS)',
+              message: `Exit ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl}`
+            });
+          }
+        }
+        const liveCas = await liveExecutor.autoSquareOffLiveMisPositionsAt1508(db, {
+          kiteClient: kite,
+          envLiveEnabled: process.env.ENABLE_LIVE_ORDERS === 'true'
+        });
+        for (const sq of (liveCas.squaredOff || [])) {
+          logAutoPilotEvent('LIVE_CAS_1508_SQOFF', `🛡️ [15:08 CAS] Live MIS Auto-Square-Off: ${sq.symbol} ${sq.exitSide} ×${sq.qty} (${sq.exitOrderId})`, sq);
+          opsGuard.sendDesktopAlert({
+            dedupeKey: `live_cas_${sq.id}`,
+            title: `🛡️ Live 15:08 CAS Square-Off: ${sq.symbol}`,
+            subtitle: 'Paired SL-M cancelled · Zero ₹59 CAS penalty',
+            message: `${sq.exitSide} ×${sq.qty} (${sq.simulated ? 'SIM' : 'LIVE'})`
+          });
+        }
+      } catch (_) {}
     }
 
     // Immediate breakout handoff: if a brand-new qualifying signal just fired, run full Auto-Pilot right now!
@@ -4969,6 +5088,26 @@ async function runFastPricePulse() {
     fastPulseBusy = false;
   }
 }
+
+// Market-Hours macOS Keep-Awake Guard (09:05–15:40 IST weekdays) & 09:00 IST Kite Login Reminder
+function runOpsGuardTick() {
+  opsGuard.syncMarketHoursCaffeinate();
+  const kiteConnected = Boolean(kite.loadSession && kite.loadSession());
+  if (opsGuard.shouldSendKiteMorningReminder({ kiteConnected })) {
+    const dt = opsGuard.getIstClock().dateIst;
+    opsGuard.sendDesktopAlert({
+      dedupeKey: `kite_morning_${dt}`,
+      title: '🔑 Connect Zerodha Kite Before 09:15 IST',
+      subtitle: 'Daily OAuth session required for SPLIT_AUTO & live sync',
+      message: 'Open http://127.0.0.1:8000/mcx-beginner.html and click Connect Kite.',
+      cooldownMs: 30 * 60 * 1000
+    });
+  }
+}
+runOpsGuardTick();
+setInterval(runOpsGuardTick, 60 * 1000);
+process.on('SIGTERM', () => opsGuard.cleanupOpsGuard());
+process.on('SIGINT', () => opsGuard.cleanupOpsGuard());
 
 // Run initial diagnostic evaluation 6s after server boot, 60s full scan, & 15s live NSE Fast-Pulse
 setTimeout(() => {
