@@ -78,10 +78,84 @@ async function triggerZerodhaAccountSync() {
   }
 }
 
+async function autoSubscribeDefaultFeeds({ forceInstruments = false } = {}) {
+  const session = kite.loadSession ? kite.loadSession() : null;
+  if (!session) return { ok: false, error: 'No active Kite session.', subscribedCount: 0 };
+
+  const mcxTargets = [
+    { cid: 'gold', base: 'GOLDPETAL' },
+    { cid: 'silver', base: 'SILVERMIC' },
+    { cid: 'crude', base: 'CRUDEOILM' },
+    { cid: 'natgas', base: 'NATGASM' }
+  ];
+  const instToCid = {};
+  const instruments = [];
+  for (const item of mcxTargets) {
+    const r = contractResolver.resolveContractExpiry(item.base);
+    const key = `MCX:${r.tradingsymbol}`;
+    instruments.push(key);
+    instToCid[key] = item.cid;
+  }
+  const nseProxies = [
+    { cid: 'gold', sym: 'NSE:GOLDBEES' },
+    { cid: 'silver', sym: 'NSE:SILVERBEES' },
+    { cid: 'liquid', sym: 'NSE:LIQUIDBEES' },
+    { cid: 'crude', sym: 'NSE:ONGC' },
+    { cid: 'natgas', sym: 'NSE:GAIL' },
+    { cid: 'NIFTYBEES', sym: 'NSE:NIFTYBEES' }
+  ];
+  for (const s6Sym of (intradayEngine.NSE_INTRADAY_UNIVERSE || [])) {
+    const fullSym = `NSE:${s6Sym}`;
+    if (!nseProxies.some(p => p.sym === fullSym)) {
+      nseProxies.push({ cid: s6Sym, sym: fullSym });
+    }
+  }
+  for (const p of nseProxies) {
+    instruments.push(p.sym);
+    instToCid[p.sym] = p.cid;
+  }
+
+  // Resolve free public CSV instrument tokens FIRST (works 100% on Kite Personal free tier!)
+  let resolvedMap = await kite.resolveInstrumentTokensFree(instruments, { force: forceInstruments }).catch(() => ({}));
+  const missing = instruments.filter(inst => !resolvedMap[inst]);
+  if (missing.length > 0 && !kiteQuotePermDenied) {
+    try {
+      const qRes = await kite.getLiveQuotes(missing);
+      resolvedMap = { ...resolvedMap, ...(qRes?.data || {}) };
+    } catch (e) {
+      if (e?.errorType === 'PermissionException' || /insufficient permission/i.test(String(e?.message || ''))) {
+        kiteQuotePermDenied = true;
+      }
+    }
+  }
+
+  const tokens = [];
+  const tokenMap = {};
+  const symRouteMap = {};
+  for (const [inst, info] of Object.entries(resolvedMap)) {
+    const tok = Number(info?.instrument_token);
+    if (tok > 0) {
+      tokens.push(tok);
+      tokenMap[tok] = instToCid[inst] || inst;
+      if (inst.startsWith('NSE:')) symRouteMap[tok] = inst.slice(4);
+    }
+  }
+  if (Object.keys(symRouteMap).length > 0 && typeof ticker.setTokenSymbolMap === 'function') {
+    ticker.setTokenSymbolMap(symRouteMap);
+  }
+  if (tokens.length > 0) {
+    ticker.subscribe(tokens, ticker.MODE_FULL);
+  }
+  return { ok: true, subscribedCount: tokens.length, freeCsvResolved: Object.keys(resolvedMap).length, tokens, tokenMap };
+}
+
 function onKiteSessionAuthenticated() {
   kiteQuotePermDenied = false;
-  // Immediately wake KiteTicker WebSocket + run real Zerodha margin/holdings/GTT/trades sync!
+  // Immediately wake KiteTicker WebSocket, auto-subscribe MCX + all 50 Nifty-50 NSE tokens, & sync holdings/margins!
   try { ticker.start(); } catch (_) {}
+  autoSubscribeDefaultFeeds().then(r => {
+    if (r?.ok) console.log(`📡 [KITE AUTO-SUB] Subscribed ${r.subscribedCount} live MODE_FULL streams (50 Nifty + ETFs + MCX).`);
+  }).catch(() => {});
   triggerZerodhaAccountSync().catch(() => {});
 }
 
@@ -1864,8 +1938,10 @@ const handleHttpRequest = async (req, res) => {
     }
 
     if (pathname === '/api/ops/status' && req.method === 'GET') {
+      const ops = opsGuard.getOpsStatus();
+      const kiteConnected = Boolean(kite.loadSession && kite.loadSession());
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify(opsGuard.getOpsStatus()));
+      return res.end(JSON.stringify({ ...ops, kiteConnected, tickerConnected: Boolean(ticker.getStatus?.().connected) }));
     }
 
     if (pathname === '/api/intraday/live/stage' && req.method === 'POST') {
@@ -2785,67 +2861,17 @@ const handleHttpRequest = async (req, res) => {
       return res.end(JSON.stringify(ticker.getStatus()));
     }
 
-    // 8e. Auto-resolve & subscribe active MCX + ₹10K NSE proxy instruments in MODE_FULL
+    // 8e. Auto-resolve & subscribe active MCX + Core ETFs + ALL 50 Nifty-50 instruments in MODE_FULL (Free CSV first!)
     //     POST /api/kite/ticker/auto-subscribe
     if (pathname === '/api/kite/ticker/auto-subscribe' && req.method === 'POST') {
       try {
-        const session = kite.loadSession();
-        if (!session) {
+        const subRes = await autoSubscribeDefaultFeeds({ forceInstruments: query.force === '1' });
+        if (!subRes.ok) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ ok: false, error: 'No active Kite session.' }));
-        }
-        const mcxTargets = [
-          { cid: 'gold', base: 'GOLDPETAL' },
-          { cid: 'silver', base: 'SILVERMIC' },
-          { cid: 'crude', base: 'CRUDEOILM' },
-          { cid: 'natgas', base: 'NATGASM' }
-        ];
-        const instToCid = {};
-        const instruments = [];
-        for (const item of mcxTargets) {
-          const r = contractResolver.resolveContractExpiry(item.base);
-          const key = `MCX:${r.tradingsymbol}`;
-          instruments.push(key);
-          instToCid[key] = item.cid;
-        }
-        const nseProxies = [
-          { cid: 'gold', sym: 'NSE:GOLDBEES' },
-          { cid: 'silver', sym: 'NSE:SILVERBEES' },
-          { cid: 'crude', sym: 'NSE:ONGC' },
-          { cid: 'natgas', sym: 'NSE:GAIL' },
-          { cid: 'NIFTYBEES', sym: 'NSE:NIFTYBEES' }
-        ];
-        for (const s6Sym of (intradayEngine.NSE_INTRADAY_UNIVERSE || []).slice(0, 25)) {
-          if (!nseProxies.some(p => p.sym === `NSE:${s6Sym}`)) {
-            nseProxies.push({ cid: s6Sym, sym: `NSE:${s6Sym}` });
-          }
-        }
-        for (const p of nseProxies) {
-          instruments.push(p.sym);
-          instToCid[p.sym] = p.cid;
-        }
-
-        const qRes = await kite.getLiveQuotes(instruments);
-        const qData = qRes?.data || {};
-        const tokens = [];
-        const tokenMap = {};
-        const symRouteMap = {};
-        for (const [inst, info] of Object.entries(qData)) {
-          const tok = Number(info?.instrument_token);
-          if (tok > 0) {
-            tokens.push(tok);
-            tokenMap[tok] = instToCid[inst] || inst;
-            if (inst.startsWith('NSE:')) symRouteMap[tok] = inst.slice(4);
-          }
-        }
-        if (Object.keys(symRouteMap).length > 0 && typeof ticker.setTokenSymbolMap === 'function') {
-          ticker.setTokenSymbolMap(symRouteMap);
-        }
-        if (tokens.length > 0) {
-          ticker.subscribe(tokens, ticker.MODE_FULL);
+          return res.end(JSON.stringify(subRes));
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ ok: true, subscribedCount: tokens.length, tokens, tokenMap }));
+        return res.end(JSON.stringify(subRes));
       } catch (subErr) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: subErr.message }));
@@ -5111,17 +5137,25 @@ async function runFastPricePulse() {
   }
 }
 
-// Market-Hours macOS Keep-Awake Guard (09:05–15:40 IST weekdays) & 09:00 IST Kite Login Reminder
+// Market-Hours macOS Keep-Awake Guard (09:05–15:40 IST weekdays) & Morning Kite Expiry Guard (09:00–09:30 IST)
 function runOpsGuardTick() {
   opsGuard.syncMarketHoursCaffeinate();
   const kiteConnected = Boolean(kite.loadSession && kite.loadSession());
+  const clk = opsGuard.getIstClock();
   if (opsGuard.shouldSendKiteMorningReminder({ kiteConnected })) {
-    const dt = opsGuard.getIstClock().dateIst;
     opsGuard.sendDesktopAlert({
-      dedupeKey: `kite_morning_${dt}`,
+      dedupeKey: `kite_morning_${clk.dateIst}`,
       title: '🔑 Connect Zerodha Kite Before 09:15 IST',
-      subtitle: 'Daily OAuth session required for SPLIT_AUTO & live sync',
+      subtitle: 'Daily OAuth session required for SPLIT_AUTO & live 15m ticks',
       message: 'Open http://127.0.0.1:8000/mcx-beginner.html and click Connect Kite.',
+      cooldownMs: 30 * 60 * 1000
+    });
+  } else if (!kiteConnected && clk.isWeekday && clk.mins >= (9 * 60 + 15) && clk.mins <= (9 * 60 + 30)) {
+    opsGuard.sendDesktopAlert({
+      dedupeKey: `kite_urgent_0915_${clk.dateIst}`,
+      title: '🚨 NSE MARKET OPEN — Kite Session Disconnected',
+      subtitle: 'SPLIT_AUTO rebalance (09:20) & S6 live spread feed need login',
+      message: 'Click Connect Kite in MCX Terminal to auto-subscribe 50 Nifty live streams.',
       cooldownMs: 30 * 60 * 1000
     });
   }
@@ -5131,8 +5165,11 @@ setInterval(runOpsGuardTick, 60 * 1000);
 process.on('SIGTERM', () => opsGuard.cleanupOpsGuard());
 process.on('SIGINT', () => opsGuard.cleanupOpsGuard());
 
-// Run initial diagnostic evaluation 6s after server boot, 60s full scan, & 15s live NSE Fast-Pulse
+// Run initial diagnostic evaluation & restore Kite WebSocket subscriptions if already signed in today
 setTimeout(() => {
+  if (kite.loadSession && kite.loadSession()) {
+    autoSubscribeDefaultFeeds().catch(() => {});
+  }
   runAutoPaperPilotCycle({ forceScan: true, allowForceEntry: false }).catch(() => {});
 }, 6000);
 

@@ -518,6 +518,117 @@ async function modifyGTT(triggerId, trigger, isLiveAllowed = false) {
   return kiteRequest(`/gtt/triggers/${encodeURIComponent(triggerId)}`, 'PUT', params.toString(), session.access_token);
 }
 
+// ─────────────────────────────────────────────────────────────
+// 8. FREE PUBLIC KITE INSTRUMENTS CSV RESOLVER (WORKS ON FREE TIER!)
+// ─────────────────────────────────────────────────────────────
+const _instrumentsCache = new Map(); // exchange -> { fetchedAtMs, byKey: Map }
+const INSTRUMENTS_TTL_MS = 12 * 60 * 60 * 1000;
+
+function splitCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function parseInstrumentsCsv(csvText, defaultExchange = 'NSE') {
+  const byKey = new Map();
+  if (!csvText) return byKey;
+  const lines = String(csvText).split(/\r?\n/);
+  if (lines.length < 2) return byKey;
+  const hdr = splitCsvLine(lines[0]);
+  const iTok = hdr.indexOf('instrument_token');
+  const iSym = hdr.indexOf('tradingsymbol');
+  const iTick = hdr.indexOf('tick_size');
+  const iLot = hdr.indexOf('lot_size');
+  const iType = hdr.indexOf('instrument_type');
+  const iSeg = hdr.indexOf('segment');
+  const iEx = hdr.indexOf('exchange');
+  const iExp = hdr.indexOf('expiry');
+  if (iTok < 0 || iSym < 0) return byKey;
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const cols = splitCsvLine(line);
+    const tok = Number(cols[iTok]);
+    const sym = (cols[iSym] || '').toUpperCase().trim();
+    const ex = ((iEx >= 0 ? cols[iEx] : '') || defaultExchange).toUpperCase().trim();
+    if (!(tok > 0) || !sym) continue;
+    const key = `${ex}:${sym}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        instrument_token: tok,
+        exchange: ex,
+        tradingsymbol: sym,
+        tick_size: iTick >= 0 ? Number(cols[iTick] || 0.05) : 0.05,
+        lot_size: iLot >= 0 ? Number(cols[iLot] || 1) : 1,
+        instrument_type: iType >= 0 ? cols[iType] : '',
+        segment: iSeg >= 0 ? cols[iSeg] : ex,
+        expiry: iExp >= 0 ? cols[iExp] : ''
+      });
+    }
+  }
+  return byKey;
+}
+
+async function fetchExchangeInstruments(exchange = 'NSE', { force = false } = {}) {
+  const ex = String(exchange || 'NSE').toUpperCase().trim();
+  const cached = _instrumentsCache.get(ex);
+  if (!force && cached && (Date.now() - cached.fetchedAtMs < INSTRUMENTS_TTL_MS)) {
+    return cached.byKey;
+  }
+  const resp = await fetch(`https://api.kite.trade/instruments/${encodeURIComponent(ex)}`, {
+    headers: { 'User-Agent': 'mcx-signal-engine/2.0' },
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!resp.ok) {
+    if (cached) return cached.byKey;
+    throw new Error(`Kite instruments ${ex} HTTP ${resp.status}`);
+  }
+  const csv = await resp.text();
+  const byKey = parseInstrumentsCsv(csv, ex);
+  if (byKey.size > 0) {
+    _instrumentsCache.set(ex, { fetchedAtMs: Date.now(), byKey });
+  }
+  return byKey;
+}
+
+async function resolveInstrumentTokensFree(instruments = [], { force = false } = {}) {
+  const byEx = new Map();
+  for (const raw of (instruments || [])) {
+    const str = String(raw || '').toUpperCase().trim();
+    const parts = str.includes(':') ? str.split(':') : ['NSE', str];
+    const ex = parts[0], sym = parts[1];
+    if (!sym) continue;
+    if (!byEx.has(ex)) byEx.set(ex, []);
+    byEx.get(ex).push(`${ex}:${sym}`);
+  }
+  const resolved = {};
+  for (const [ex, list] of byEx.entries()) {
+    try {
+      const map = await fetchExchangeInstruments(ex, { force });
+      for (const k of list) {
+        const hit = map.get(k);
+        if (hit) resolved[k] = hit;
+      }
+    } catch (_) {}
+  }
+  return resolved;
+}
+
 module.exports = {
   loadConfig,
   loadSession,
@@ -541,5 +652,8 @@ module.exports = {
   roundToTick,
   computeMarketableLimitPrice,
   buildSortedTwoLegGttPayload,
-  shouldInvalidateSessionOnError
+  shouldInvalidateSessionOnError,
+  parseInstrumentsCsv,
+  fetchExchangeInstruments,
+  resolveInstrumentTokensFree
 };

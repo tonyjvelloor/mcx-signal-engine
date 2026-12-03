@@ -2297,5 +2297,22 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert(trent44.status.startsWith('BLOCKED_WIDE_SPREAD_'), 'S6 trigger MUST block when live Kite bid-ask spread > 12 bps');
   assert(intradayMod.NSE_INTRADAY_UNIVERSE.includes('TMPV'), 'Nifty-50 universe must track renamed TMPV cleanly');
 
-  console.log('✓ Test 44 Passed: Strictly T-1 NSE F&O OI, Kite 15m Tick Bars, Wide-Spread Guard & TMPV 50/50 verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 44 Passed: Strictly T-1 NSE F&O OI, Kite 15m Tick Bars, Wide-Spread Guard & TMPV 50/50 verified.');
+
+  // =========================================================================
+  // 45. Free Public Kite Instruments CSV Parser & Quoted-Field Handling
+  // =========================================================================
+  const kiteMod45 = require('../kite');
+  const sampleCsv45 = [
+    'instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange',
+    '256265,1001,"NIFTY 50","NIFTY, Index",0,,0,0.05,1,EQ,INDICES,NSE',
+    '738561,2885,RELIANCE,"RELIANCE INDUSTRIES LTD",0,,0,0.05,1,EQ,NSE,NSE',
+    '1234567,4822,NIFTYBEES,"NIPPON INDIA ETF NIFTY 50",0,,0,0.01,1,EQ,NSE,NSE'
+  ].join('\n');
+  const parsedMap45 = kiteMod45.parseInstrumentsCsv(sampleCsv45, 'NSE');
+  assert.strictEqual(parsedMap45.get('NSE:RELIANCE')?.instrument_token, 738561, 'RELIANCE token must parse cleanly');
+  assert.strictEqual(parsedMap45.get('NSE:NIFTYBEES')?.tick_size, 0.01, 'NIFTYBEES tick_size must parse cleanly');
+  assert.strictEqual(parsedMap45.get('NSE:NIFTY 50')?.instrument_token, 256265, 'Quoted CSV names containing commas must not shift columns');
+
+  console.log('✓ Test 45 Passed: Free Public Kite Instruments CSV Parser & Quoted-Field Handling verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
