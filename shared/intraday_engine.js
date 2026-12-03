@@ -86,7 +86,7 @@ function getNowIst(now = new Date()) {
   if (isWeekday) {
     if (mins < 9 * 60 + 15) phase = 'PRE_MARKET';
     else if (mins < 9 * 60 + 30) phase = 'OPENING_RANGE_FORMING';
-    else if (mins <= 10 * 60 + 15) phase = 'S6_BREAKOUT_WINDOW';
+    else if (mins <= 10 * 60 + 20) phase = 'S6_BREAKOUT_WINDOW';
     else if (mins < S6_CONFIG.squareOffMinsIst) phase = 'POSITION_MANAGEMENT';
     else if (mins < S6_CONFIG.zerodhaCasSweepMinsIst) phase = 'CAS_SAFE_SQUARE_OFF_1508';
     else if (mins <= 15 * 60 + 30) phase = 'ZERODHA_CAS_SWEEP_LOCKED';
@@ -325,15 +325,17 @@ function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 1
 /**
  * Evaluates all 30 Nifty-50 stocks on clean 15m bars using S6 v2 structural gates + ML shadow scoring.
  */
-function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} } = {}) {
+function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, nowDate = new Date() } = {}) {
   ensureIntradaySchema(db);
-  const nowIst = getNowIst();
+  const nowIst = getNowIst(nowDate);
+  const nowUnixSec = Math.floor(nowDate.getTime() / 1000);
   const mlModel = intradayMl.loadIntradayMlModel(false);
 
   // Load benchmark NIFTYBEES 15m session & T-1 20-DMA macro regime
   const niftyByDay = loadClean15mByDay(db, BENCHMARK_SYM, 20);
   const allBenchDates = [...niftyByDay.keys()].sort();
   const targetDate = dateIst || allBenchDates[allBenchDates.length - 1] || nowIst.date;
+  const isTodaySession = targetDate === nowIst.date;
   const niftyRaw = niftyByDay.get(targetDate) || [];
   const niftyBars = niftyRaw.length ? addSessionVwap(niftyRaw) : [];
   const niftyLast = niftyBars.length ? niftyBars[niftyBars.length - 1] : null;
@@ -387,15 +389,27 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
     const stockDaily = loadStrictT1DailyContext(db, sym, targetDate);
     const fuelOk = stockDaily.prevRangeRatio <= S6_CONFIG.maxPrevRangeRatio;
 
-    // Check S6 v2 triggers on bars 1..3 (09:30, 09:45, 10:00)
+    // Check S6 v2 triggers strictly on COMPLETED 15m bars 1..3 (09:45, 10:00, 10:15 IST closes)
+    // so live fills match our backtested edge 1-to-1 with zero intra-bar fake-out wicks!
     let trigger = null;
     let blockedReason = null;
+    let formingStatus = null;
     if (rvol >= S6_CONFIG.minRvol && orRangePct >= S6_CONFIG.minOrPct * 100 && orRangePct <= S6_CONFIG.maxOrPct * 100) {
       for (let i = 1; i <= S6_CONFIG.maxBreakoutBarIdx && i < bars.length; i++) {
         const b = bars[i];
+        const barCompleted = !isTodaySession || nowUnixSec >= (b.time + 900);
         const nb = niftyBars[Math.min(i, Math.max(0, niftyBars.length - 1))];
         const nBull = !nb || nb.close >= nb.vwap;
         const nBear = !nb || nb.close <= nb.vwap;
+        if (!barCompleted) {
+          const livePx = liveLtp > 0 ? liveLtp : b.close;
+          if (orDirection === 'BULL' && livePx > or.high && livePx > b.vwap && nBull) {
+            formingStatus = 'FORMING_BUY_WAIT_CLOSE';
+          } else if (orDirection === 'BEAR' && livePx < or.low && livePx < b.vwap && nBear) {
+            formingStatus = 'FORMING_SELL_WAIT_CLOSE';
+          }
+          continue;
+        }
         if (orDirection === 'BULL' && b.close > or.high && b.close > b.vwap && nBull) {
           if (!fuelOk) {
             blockedReason = `EXHAUSTED_FUEL_${stockDaily.prevRangeRatio}x_ATR`;
@@ -491,6 +505,8 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {} }
       }
     } else if (blockedReason) {
       row.status = blockedReason;
+    } else if (formingStatus) {
+      row.status = fuelOk ? formingStatus : `SIP_EXHAUSTED_${stockDaily.prevRangeRatio}x`;
     } else if (row.isStockInPlay) {
       row.status = fuelOk ? `SIP_WATCH_${orDirection}` : `SIP_EXHAUSTED_${stockDaily.prevRangeRatio}x`;
     }
@@ -996,7 +1012,7 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
   const gradedVetoes = gradeCatalystCounterfactuals(db, { liveQuotes, nowDate });
   for (const gv of gradedVetoes) actions.push({ type: 'CLAUDE_VETO_GRADED', ...gv });
 
-  const scan = scanIntradayS6(db, { capital, liveQuotes });
+  const scan = scanIntradayS6(db, { capital, liveQuotes, nowDate });
 
   if (autoEnter && scan.isLiveSessionToday && nowIst.phase === 'S6_BREAKOUT_WINDOW') {
     const ledger = getPaperLedgerSummary(db, capital);
@@ -1052,7 +1068,10 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
 let _last15mRefreshMs = 0;
 async function refreshLive15mArchive(db, { force = false } = {}) {
   const now = Date.now();
-  if (!force && now - _last15mRefreshMs < 120000) return { refreshed: false, cached: true };
+  const istNow = getNowIst();
+  // Poll every 25s during critical 09:25–10:22 IST S6 window; every 120s otherwise
+  const ttlMs = (istNow.isWeekday && istNow.mins >= 9 * 60 + 25 && istNow.mins <= 10 * 60 + 22) ? 25000 : 120000;
+  if (!force && now - _last15mRefreshMs < ttlMs) return { refreshed: false, cached: true };
   _last15mRefreshMs = now;
   const syms = [...NSE_INTRADAY_UNIVERSE, BENCHMARK_SYM];
   const ins = db.prepare(`INSERT OR REPLACE INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);

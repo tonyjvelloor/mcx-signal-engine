@@ -2188,5 +2188,36 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(atCas.triggered, true);
   assert.strictEqual(atCas.squaredOff.length, 1, 'Open S6 MIS position must auto-square-off at 15:08 IST before 15:12 CAS sweep');
 
-  console.log('✓ Test 42 Passed: Ops Keep-Awake Guard, Alert Dedupe, Gate-Locked Live MIS Bracket (40-Trade Lock, Short-Only Guard, Paired SL-M & 15:08 CAS Sweep) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  // 42d. Completed 15m Bar Parity Guard (do NOT fire on forming 09:31 tick; wait for 09:45 bar close!)
+  const formDb = new DatabaseSync(':memory:');
+  formDb.exec(`
+    CREATE TABLE candles (symbol TEXT, interval TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, interval, time));
+    CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, date));
+  `);
+  intradayMod.ensureIntradaySchema(formDb);
+  const insC42f = formDb.prepare(`INSERT INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);
+  const bBase = Date.UTC(2026, 11, 2, 3, 45, 0) / 1000;
+  for (let d = 0; d < 10; d++) {
+    const t = Date.UTC(2026, 10, 18 + d, 3, 45, 0) / 1000;
+    insC42f.run('TRENT', t, 3450, 3460, 3440, 3452, 50000);
+    insC42f.run('NIFTYBEES', t, 294, 295, 293, 294, 100000);
+  }
+  const t0915 = Date.UTC(2026, 11, 3, 3, 45, 0) / 1000; // 2026-12-03 09:15 IST
+  const t0930 = t0915 + 900;                            // 2026-12-03 09:30 IST
+  insC42f.run('TRENT', t0915, 3450, 3460, 3420, 3422, 150000); // RVOL = 3.0x BEAR
+  insC42f.run('TRENT', t0930, 3422, 3423, 3405, 3408, 40000);  // Breaking low while forming!
+  insC42f.run('NIFTYBEES', t0915, 294.5, 295, 293.8, 294.0, 100000);
+  insC42f.run('NIFTYBEES', t0930, 294.0, 294.1, 293.5, 293.6, 80000);
+
+  // At 09:34 IST (incomplete bar), MUST show FORMING_SELL_WAIT_CLOSE and trigger 0 orders!
+  const midBarScan = intradayMod.scanIntradayS6(formDb, { capital: 15000, nowDate: new Date((t0930 + 240) * 1000) });
+  assert.strictEqual(midBarScan.topSignals.length, 0, 'Incomplete forming 09:30 bar MUST NOT prematurely trigger at 09:34 IST');
+  assert.strictEqual(midBarScan.stocksInPlayBoard[0].status, 'FORMING_SELL_WAIT_CLOSE');
+
+  // At 09:45:05 IST (bar completed!), MUST fire SELL trigger!
+  const closedBarScan = intradayMod.scanIntradayS6(formDb, { capital: 15000, nowDate: new Date((t0930 + 905) * 1000) });
+  assert.strictEqual(closedBarScan.topSignals.length, 1, 'Completed 09:30-09:45 bar MUST trigger S6 SELL cleanly at 09:45:05 IST');
+  assert.strictEqual(closedBarScan.topSignals[0].trigger.side, 'SELL');
+
+  console.log('✓ Test 42 Passed: Ops Keep-Awake Guard, Alert Dedupe, Completed-Bar Parity Guard & Gate-Locked Live MIS Bracket verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
