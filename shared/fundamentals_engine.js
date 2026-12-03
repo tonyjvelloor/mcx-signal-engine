@@ -67,6 +67,7 @@ const STOCK_FUNDAMENTAL_META = {
   'BAJAJ-AUTO': { sector: 'Nifty Auto', tier: 'TIER_A', baseQuality: 87 },
   EICHERMOT: { sector: 'Nifty Auto', tier: 'TIER_A', baseQuality: 84 },
   HEROMOTOCO: { sector: 'Nifty Auto', tier: 'TIER_A', baseQuality: 80 },
+  TMPV: { sector: 'Nifty Auto', tier: 'TIER_B', baseQuality: 70 },
   TATAMOTORS: { sector: 'Nifty Auto', tier: 'TIER_B', baseQuality: 70 },
   TATASTEEL: { sector: 'Nifty Metal', tier: 'TIER_B', baseQuality: 65 },
   HINDALCO: { sector: 'Nifty Metal', tier: 'TIER_B', baseQuality: 72 },

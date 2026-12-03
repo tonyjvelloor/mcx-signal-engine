@@ -2259,5 +2259,43 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   const led43 = intradayMod.getPaperLedgerSummary(misDb42, 15000);
   assert(led43.byClaudeVerdict && led43.byClaudeVerdict.VETO !== undefined, 'byClaudeVerdict must expose VETO bucket');
 
-  console.log('✓ Test 43 Passed: Expiry Calendar, T-1 NSE Delivery Ratio, Macro Time-Series & 50-Stock S6 verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 43 Passed: Expiry Calendar, T-1 NSE Delivery Ratio, Macro Time-Series & 50-Stock S6 verified.');
+
+  // =========================================================================
+  // 44. NSE F&O OI Time-Series (Strict T-1), Kite 15m Tick Bars & Live Spread Guard
+  // =========================================================================
+  const { ensureFoOiSchema } = require('../scripts/backfill_realworld_data');
+  const tickerMod44 = require('../kite-ticker');
+
+  ensureFoOiSchema(formDb);
+  formDb.prepare(`
+    INSERT INTO nse_fo_oi_history (date_ist, symbol, fut_oi, fut_oi_chg, fut_oi_chg_pct, fut_vol, call_oi, put_oi, pcr, undrlyg_price)
+    VALUES ('2026-12-02', 'TRENT', 5000000, 250000, 5.26, 12000, 100000, 82000, 0.82, 3425),
+           ('2026-12-03', 'TRENT', 9000000, 4000000, 80.0, 99000, 100000, 99000, 0.99, 3410)
+  `).run();
+
+  // Feed MODE_FULL ticks with wide bid-ask spread (> 12 bps -> 30 bps) to verify Spread Guard & 15m Tick Aggregator
+  const testTok44 = 738561;
+  tickerMod44.setTokenSymbolMap({ [testTok44]: 'TRENT' });
+  const nowTickMs = Date.now();
+  tickerMod44.processIncomingTick({
+    instrument_token: testTok44,
+    last_price: 3408,
+    volume_traded: 15000,
+    timestamp: nowTickMs,
+    depth: { buy: [{ price: 3402.0 }], sell: [{ price: 3413.0 }] } // ~32.3 bps spread!
+  });
+  const sp44 = tickerMod44.getLiveSpreadBySymbol('TRENT');
+  assert(sp44 && sp44.spreadBps > 25, 'Live Kite depth spread calculator must measure >25 bps wide spread');
+  const flush44 = tickerMod44.flushCompleted15mBarsToDb(formDb);
+  assert(flush44.flushed >= 1, 'Live Kite 15m tick accumulator must flush bar to SQLite candles');
+
+  const wideSpreadScan = intradayMod.scanIntradayS6(formDb, { capital: 15000, nowDate: new Date((t0930 + 905) * 1000) });
+  const trent44 = wideSpreadScan.stocksInPlayBoard.find(w => w.symbol === 'TRENT');
+  assert(trent44 && trent44.futOiChgPct === 5.26, 'scanIntradayS6 must load strictly T-1 F&O OI change (never Dec 3 80%!)');
+  assert(trent44.pcr === 0.82, 'scanIntradayS6 must expose strictly T-1 option PCR');
+  assert(trent44.status.startsWith('BLOCKED_WIDE_SPREAD_'), 'S6 trigger MUST block when live Kite bid-ask spread > 12 bps');
+  assert(intradayMod.NSE_INTRADAY_UNIVERSE.includes('TMPV'), 'Nifty-50 universe must track renamed TMPV cleanly');
+
+  console.log('✓ Test 44 Passed: Strictly T-1 NSE F&O OI, Kite 15m Tick Bars, Wide-Spread Guard & TMPV 50/50 verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

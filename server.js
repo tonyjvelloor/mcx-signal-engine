@@ -46,7 +46,7 @@ const taxOptimizer = require('./shared/tax_optimizer');
 const intradayEngine = require('./shared/intraday_engine');
 const intradayMl = require('./shared/intraday_ml');
 const opsGuard = require('./shared/ops_guard');
-const { syncNseDeliveryDays } = require('./scripts/backfill_realworld_data');
+const { syncNseDeliveryDays, syncNseFoBhavcopyDays } = require('./scripts/backfill_realworld_data');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -2029,6 +2029,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/intraday/train' && req.method === 'POST') {
       try {
         await syncNseDeliveryDays(db, 5).catch(() => null);
+        await syncNseFoBhavcopyDays(db, 5).catch(() => null);
         const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
         const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
         intradayMl.loadIntradayMlModel(true); // refresh RAM cache
@@ -2811,8 +2812,14 @@ const handleHttpRequest = async (req, res) => {
           { cid: 'gold', sym: 'NSE:GOLDBEES' },
           { cid: 'silver', sym: 'NSE:SILVERBEES' },
           { cid: 'crude', sym: 'NSE:ONGC' },
-          { cid: 'natgas', sym: 'NSE:GAIL' }
+          { cid: 'natgas', sym: 'NSE:GAIL' },
+          { cid: 'NIFTYBEES', sym: 'NSE:NIFTYBEES' }
         ];
+        for (const s6Sym of (intradayEngine.NSE_INTRADAY_UNIVERSE || []).slice(0, 25)) {
+          if (!nseProxies.some(p => p.sym === `NSE:${s6Sym}`)) {
+            nseProxies.push({ cid: s6Sym, sym: `NSE:${s6Sym}` });
+          }
+        }
         for (const p of nseProxies) {
           instruments.push(p.sym);
           instToCid[p.sym] = p.cid;
@@ -2822,12 +2829,17 @@ const handleHttpRequest = async (req, res) => {
         const qData = qRes?.data || {};
         const tokens = [];
         const tokenMap = {};
+        const symRouteMap = {};
         for (const [inst, info] of Object.entries(qData)) {
           const tok = Number(info?.instrument_token);
           if (tok > 0) {
             tokens.push(tok);
             tokenMap[tok] = instToCid[inst] || inst;
+            if (inst.startsWith('NSE:')) symRouteMap[tok] = inst.slice(4);
           }
+        }
+        if (Object.keys(symRouteMap).length > 0 && typeof ticker.setTokenSymbolMap === 'function') {
+          ticker.setTokenSymbolMap(symRouteMap);
         }
         if (tokens.length > 0) {
           ticker.subscribe(tokens, ticker.MODE_FULL);
@@ -4909,11 +4921,12 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
         try {
           await intradayEngine.refreshLive15mArchive(db, { force: true }).catch(() => null);
           const delivRes = await syncNseDeliveryDays(db, 5).catch(() => null);
+          const foRes = await syncNseFoBhavcopyDays(db, 5).catch(() => null);
           await fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => null);
           const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
           const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
           intradayMl.loadIntradayMlModel(true);
-          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly Intraday ML synced ${syncRes.totalSamples} samples · Deliv +${delivRes?.daysSynced || 0}d · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
+          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly Intraday ML synced ${syncRes.totalSamples} samples · Deliv +${delivRes?.daysSynced || 0}d · F&O OI +${foRes?.daysSynced || 0}d · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
         } catch (e) {
           console.error('[Intraday ML Nightly] Error:', e.message);
         }

@@ -14,6 +14,7 @@
  *          storing exact institutional `DELIV_QTY` and `DELIV_PER` for all Nifty-50 stocks & ETFs!
  */
 const path = require('path');
+const zlib = require('zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { NIFTY_50_SYMBOLS } = require('./archive_daily_nse');
 const nseHolidays = require('../shared/nse_holidays');
@@ -54,7 +55,155 @@ function ensureDeliverySchema(db) {
       PRIMARY KEY (date_ist, symbol)
     );
     CREATE INDEX IF NOT EXISTS idx_deliv_sym_date ON nse_delivery_history(symbol, date_ist);
+    CREATE TABLE IF NOT EXISTS nse_fo_oi_history (
+      date_ist TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      fut_oi INTEGER DEFAULT 0,
+      fut_oi_chg INTEGER DEFAULT 0,
+      fut_oi_chg_pct REAL DEFAULT 0,
+      fut_vol INTEGER DEFAULT 0,
+      call_oi INTEGER DEFAULT 0,
+      put_oi INTEGER DEFAULT 0,
+      pcr REAL DEFAULT 1.0,
+      undrlyg_price REAL DEFAULT 0,
+      PRIMARY KEY (date_ist, symbol)
+    );
+    CREATE INDEX IF NOT EXISTS idx_fo_oi_sym_date ON nse_fo_oi_history(symbol, date_ist);
   `);
+}
+
+function ensureFoOiSchema(db) {
+  ensureDeliverySchema(db);
+}
+
+/**
+ * Pure Node zero-dependency extraction for single-entry PKZIP archives
+ * (reads Central Directory so streamed bit-3 ZIPs also inflate reliably).
+ */
+function extractFirstZipFileText(zipBuf) {
+  if (!Buffer.isBuffer(zipBuf) || zipBuf.length < 30) return null;
+  // Locate End of Central Directory signature 0x06054b50
+  const eocdSig = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+  const eocdOff = zipBuf.lastIndexOf(eocdSig);
+  if (eocdOff >= 0 && eocdOff + 22 <= zipBuf.length) {
+    const cdOffset = zipBuf.readUInt32LE(eocdOff + 16);
+    if (cdOffset + 46 <= zipBuf.length && zipBuf.readUInt32LE(cdOffset) === 0x02014b50) {
+      const compMethod = zipBuf.readUInt16LE(cdOffset + 10);
+      const compSize = zipBuf.readUInt32LE(cdOffset + 20);
+      const localHdrOff = zipBuf.readUInt32LE(cdOffset + 42);
+      if (localHdrOff + 30 <= zipBuf.length && zipBuf.readUInt32LE(localHdrOff) === 0x04034b50) {
+        const fnameLen = zipBuf.readUInt16LE(localHdrOff + 26);
+        const extraLen = zipBuf.readUInt16LE(localHdrOff + 28);
+        const dataStart = localHdrOff + 30 + fnameLen + extraLen;
+        const slice = zipBuf.subarray(dataStart, dataStart + compSize);
+        if (compMethod === 0) return slice.toString('utf8');
+        if (compMethod === 8) return zlib.inflateRawSync(slice).toString('utf8');
+      }
+    }
+  }
+  return null;
+}
+
+async function syncNseFoBhavcopyDays(db, lookbackCalendarDays = 135) {
+  ensureFoOiSchema(db);
+  const haveDates = new Set(db.prepare(`SELECT DISTINCT date_ist FROM nse_fo_oi_history`).all().map(r => r.date_ist));
+  const candidateDates = [];
+  const now = new Date();
+  for (let back = 1; back <= lookbackCalendarDays; back++) {
+    const d = new Date(now.getTime() - back * 86400000);
+    const ist = new Date(d.getTime() + 5.5 * 3600000);
+    const iso = ist.toISOString().slice(0, 10);
+    if (!nseHolidays.isNseTradingDay(iso) || haveDates.has(iso)) continue;
+    candidateDates.push({ iso, yyyymmdd: iso.replace(/-/g, '') });
+  }
+
+  const foTracked = new Set([...NSE_TRACKED_SET, 'NIFTY', 'BANKNIFTY', 'FINNIFTY']);
+  const ins = db.prepare(`
+    INSERT OR REPLACE INTO nse_fo_oi_history
+    (date_ist, symbol, fut_oi, fut_oi_chg, fut_oi_chg_pct, fut_vol, call_oi, put_oi, pcr, undrlyg_price)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  let daysSynced = 0, rowsInserted = 0;
+  for (let i = 0; i < candidateDates.length; i += 4) {
+    const batch = candidateDates.slice(i, i + 4);
+    const results = await Promise.all(batch.map(async item => {
+      try {
+        const url = `https://nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_${item.yyyymmdd}_F_0000.csv.zip`;
+        const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
+        if (!resp.ok) return { iso: item.iso, rows: [] };
+        const buf = Buffer.from(await resp.arrayBuffer());
+        const csvText = extractFirstZipFileText(buf);
+        if (!csvText) return { iso: item.iso, rows: [] };
+
+        const lines = csvText.split(/\r?\n/);
+        if (lines.length < 2) return { iso: item.iso, rows: [] };
+        const hdr = lines[0].split(',').map(x => x.trim());
+        const idxTp = hdr.indexOf('FinInstrmTp');
+        const idxSym = hdr.indexOf('TckrSymb');
+        const idxOpt = hdr.indexOf('OptnTp');
+        const idxUnd = hdr.indexOf('UndrlygPric');
+        const idxOi = hdr.indexOf('OpnIntrst');
+        const idxChg = hdr.indexOf('ChngInOpnIntrst');
+        const idxVol = hdr.indexOf('TtlTradgVol');
+        if (idxTp < 0 || idxSym < 0 || idxOi < 0) return { iso: item.iso, rows: [] };
+
+        const agg = new Map();
+        for (let l = 1; l < lines.length; l++) {
+          const line = lines[l];
+          if (!line) continue;
+          const cols = line.split(',');
+          const tp = (cols[idxTp] || '').trim();
+          if (tp !== 'STF' && tp !== 'STO' && tp !== 'IDF' && tp !== 'IDO') continue;
+          const sym = (cols[idxSym] || '').trim().toUpperCase();
+          if (!foTracked.has(sym)) continue;
+          let rec = agg.get(sym);
+          if (!rec) { rec = { futOi: 0, futChg: 0, futVol: 0, callOi: 0, putOi: 0, und: 0 }; agg.set(sym, rec); }
+          const oi = Number(cols[idxOi] || 0);
+          const chg = Number(cols[idxChg] || 0);
+          const vol = Number(cols[idxVol] || 0);
+          const und = Number(cols[idxUnd] || 0);
+          if (und > 0) rec.und = und;
+          if (tp === 'STF' || tp === 'IDF') {
+            rec.futOi += oi;
+            rec.futChg += chg;
+            rec.futVol += vol;
+          } else {
+            const optTp = (cols[idxOpt] || '').trim();
+            if (optTp === 'CE') rec.callOi += oi;
+            else if (optTp === 'PE') rec.putOi += oi;
+          }
+        }
+        const rows = [];
+        for (const [sym, r] of agg.entries()) {
+          if (r.futOi <= 0 && r.callOi <= 0 && r.putOi <= 0) continue;
+          const prevOi = r.futOi - r.futChg;
+          const chgPct = prevOi > 0 ? +((r.futChg / prevOi) * 100).toFixed(2) : 0;
+          const pcr = r.callOi > 0 ? +(r.putOi / r.callOi).toFixed(3) : 1.0;
+          rows.push([item.iso, sym, Math.round(r.futOi), Math.round(r.futChg), chgPct, Math.round(r.futVol), Math.round(r.callOi), Math.round(r.putOi), pcr, +r.und.toFixed(2)]);
+        }
+        return { iso: item.iso, rows };
+      } catch (_) {
+        return { iso: item.iso, rows: [] };
+      }
+    }));
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of results) {
+        if (r.rows.length > 0) daysSynced++;
+        for (const row of r.rows) {
+          ins.run(...row);
+          rowsInserted++;
+        }
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+  return { daysSynced, rowsInserted };
 }
 
 async function fetchYahoo(ticker, interval, range) {
@@ -246,9 +395,14 @@ async function main() {
   console.log(`✅ Archived ${total15.toLocaleString()} live 15m bars + ${resampledAug.toLocaleString()} Aug 2026 resampled 15m bars!`);
 
   // 3. Official NSE Delivery % & Turnover Archive (~90 trading days)
-  console.log(`📡 3/3 Archiving official NSE Delivery % (sec_bhavdata_full) over past 135 calendar days...`);
+  console.log(`📡 3/4 Archiving official NSE Delivery % (sec_bhavdata_full) over past 135 calendar days...`);
   const delivRes = await syncNseDeliveryDays(db, 135);
   console.log(`✅ NSE Delivery Archive synced ${delivRes.daysSynced} trading days (${delivRes.rowsInserted.toLocaleString()} EQ stock-day records)!`);
+
+  // 4. Official NSE F&O Bhavcopy (Futures OI, OI Change % & Stock Option PCR)
+  console.log(`📡 4/4 Archiving official NSE F&O Bhavcopy Futures OI & PCR over past 135 calendar days...`);
+  const foRes = await syncNseFoBhavcopyDays(db, 135);
+  console.log(`✅ NSE F&O OI Archive synced ${foRes.daysSynced} trading days (${foRes.rowsInserted.toLocaleString()} stock/index FO records)!`);
 
   db.close();
 }
@@ -257,4 +411,4 @@ if (require.main === module) {
   main().catch(err => { console.error(err); process.exit(1); });
 }
 
-module.exports = { ensureDeliverySchema, syncNseDeliveryDays };
+module.exports = { ensureDeliverySchema, ensureFoOiSchema, extractFirstZipFileText, syncNseDeliveryDays, syncNseFoBhavcopyDays };

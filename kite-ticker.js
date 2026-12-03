@@ -173,6 +173,126 @@ const sseClients = new Set();
 // last known tick per token for snapshot delivery to new SSE clients
 const tickCache = new Map();
 
+// Symbol routing & live 15m tick bar builder (cuts Yahoo 25s poll latency + measures live Bid/Ask spread!)
+const tokenToSymbol = new Map();
+const symbolToToken = new Map();
+const live15mBars = new Map(); // symbol -> { time, open, high, low, close, startDayVol, lastDayVol, volume, completed }
+const MAX_15M_AGE_SEC = 7 * 86400;
+
+function setTokenSymbolMap(mapObj = {}) {
+  for (const [tok, rawSym] of Object.entries(mapObj || {})) {
+    const t = Number(tok);
+    if (!(t > 0) || !rawSym) continue;
+    const sym = String(rawSym).replace(/^NSE:/i, '').replace(/\.NS$/i, '').toUpperCase().trim();
+    tokenToSymbol.set(t, sym);
+    symbolToToken.set(sym, t);
+  }
+}
+
+function processIncomingTick(tick) {
+  if (!tick || !tick.instrument_token) return;
+  tickCache.set(tick.instrument_token, tick);
+  const sym = tokenToSymbol.get(Number(tick.instrument_token));
+  const px = Number(tick.last_price || 0);
+  if (!sym || !(px > 0)) return;
+  const tsSec = Math.floor(Number(tick.timestamp || Date.now()) / 1000);
+  const bucketSec = Math.floor(tsSec / 900) * 900;
+  const dayVol = Number(tick.volume_traded || 0);
+
+  let state = live15mBars.get(sym);
+  if (!state) {
+    state = { completedBars: [], current: { symbol: sym, time: bucketSec, open: px, high: px, low: px, close: px, startDayVol: dayVol, lastDayVol: dayVol, volume: 0 } };
+    live15mBars.set(sym, state);
+    return;
+  }
+
+  const cur = state.current;
+  if (bucketSec > cur.time) {
+    state.completedBars.push({ ...cur });
+    if (state.completedBars.length > 40) state.completedBars.shift();
+    const prevVol = cur.lastDayVol || dayVol;
+    const deltaVol = dayVol >= prevVol ? (dayVol - prevVol) : 0;
+    state.current = {
+      symbol: sym,
+      time: bucketSec,
+      open: px,
+      high: px,
+      low: px,
+      close: px,
+      startDayVol: prevVol,
+      lastDayVol: dayVol,
+      volume: deltaVol
+    };
+  } else if (bucketSec === cur.time) {
+    cur.high = Math.max(cur.high, px);
+    cur.low = Math.min(cur.low, px);
+    cur.close = px;
+    if (dayVol > 0) {
+      cur.lastDayVol = Math.max(cur.lastDayVol, dayVol);
+      cur.volume = Math.max(0, cur.lastDayVol - cur.startDayVol);
+    }
+  }
+}
+
+/**
+ * Returns live bid-ask spread (bps) from cached MODE_FULL 5-level depth, or null if unavailable.
+ */
+function getLiveSpreadBySymbol(symbol) {
+  const sym = String(symbol || '').toUpperCase().trim();
+  const tok = symbolToToken.get(sym);
+  if (!tok) return null;
+  const tick = tickCache.get(tok);
+  if (!tick || !tick.depth || !Array.isArray(tick.depth.buy) || !Array.isArray(tick.depth.sell)) return null;
+  // Ignore stale quotes older than 90s
+  if (Date.now() - Number(tick.timestamp || 0) > 90000) return null;
+  const bestBid = Number(tick.depth.buy[0]?.price || 0);
+  const bestAsk = Number(tick.depth.sell[0]?.price || 0);
+  if (!(bestBid > 0 && bestAsk > 0 && bestAsk >= bestBid)) return null;
+  const mid = (bestBid + bestAsk) / 2;
+  const spreadBps = +(((bestAsk - bestBid) / mid) * 10000).toFixed(2);
+  return {
+    symbol: sym,
+    token: tok,
+    bestBid,
+    bestAsk,
+    mid: +mid.toFixed(2),
+    spreadBps,
+    halfSpreadBps: +(spreadBps / 2).toFixed(2)
+  };
+}
+
+/**
+ * Flushes completed & active live Kite 15m tick bars into SQLite `candles` (`interval='15m'`).
+ */
+function flushCompleted15mBarsToDb(db) {
+  if (!db || live15mBars.size === 0) return { flushed: 0 };
+  const ins = db.prepare(`INSERT OR REPLACE INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);
+  const nowSec = Math.floor(Date.now() / 1000);
+  let flushed = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const st of live15mBars.values()) {
+      for (const b of st.completedBars) {
+        if (nowSec - b.time <= MAX_15M_AGE_SEC && b.open > 0 && b.high >= b.low) {
+          ins.run(b.symbol, b.time, b.open, b.high, b.low, b.close, b.volume);
+          flushed++;
+        }
+      }
+      st.completedBars.length = 0;
+      const cur = st.current;
+      if (cur && cur.open > 0 && cur.high >= cur.low && nowSec - cur.time <= MAX_15M_AGE_SEC) {
+        ins.run(cur.symbol, cur.time, cur.open, cur.high, cur.low, cur.close, cur.volume);
+        flushed++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { flushed };
+}
+
 // ─────────────────────────────────────────────────────────────
 // 3. SSE CLIENT MANAGEMENT
 // ─────────────────────────────────────────────────────────────
@@ -320,9 +440,9 @@ function connect() {
     const ticks = parseBinaryMessage(data);
     if (ticks.length === 0) return;
 
-    // Update cache
+    // Update cache + build real-time 15m bars for subscribed NSE tokens
     for (const tick of ticks) {
-      tickCache.set(tick.instrument_token, tick);
+      processIncomingTick(tick);
     }
 
     broadcastTicks(ticks);
@@ -465,6 +585,10 @@ module.exports = {
   addSseClient,
   getStatus,
   getLastTick,
+  setTokenSymbolMap,
+  processIncomingTick,
+  getLiveSpreadBySymbol,
+  flushCompleted15mBarsToDb,
   MODE_LTP,
   MODE_QUOTE,
   MODE_FULL,

@@ -25,6 +25,8 @@ const intradayMl = require('./intraday_ml');
 const claudeDesk = require('./claude_desk');
 const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
 const { getEventRegimeForDate } = require('./market_regime_calendar');
+let kiteTicker = null;
+try { kiteTicker = require('../kite-ticker'); } catch (_) {}
 
 const PROOF_PATH = path.join(__dirname, '..', 'intraday_s6_proof.json');
 const RESEARCH_PATH = path.join(__dirname, '..', 'intraday_edge_research.json');
@@ -247,6 +249,23 @@ function loadStrictT1DailyContext(db, symbol, targetDate) {
   }
 }
 
+function loadStrictT1FoOi(db, symbol, targetDate) {
+  try {
+    const hasTbl = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='nse_fo_oi_history'`).get();
+    if (!hasTbl) return { futOiChgPct: null, pcr: null, futOi: null };
+    const r = db.prepare(`
+      SELECT fut_oi, fut_oi_chg_pct, pcr
+      FROM nse_fo_oi_history
+      WHERE symbol = ? AND date_ist < ?
+      ORDER BY date_ist DESC LIMIT 1
+    `).get(symbol, targetDate);
+    if (!r) return { futOiChgPct: null, pcr: null, futOi: null };
+    return { futOiChgPct: Number(r.fut_oi_chg_pct), pcr: Number(r.pcr), futOi: Number(r.fut_oi) };
+  } catch (_) {
+    return { futOiChgPct: null, pcr: null, futOi: null };
+  }
+}
+
 /**
  * Exact zero-assumption MIS position sizing & statutory fee-hurdle calculator.
  */
@@ -436,6 +455,8 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
     const sideForMl = trigger?.side || (orDirection === 'BEAR' ? 'SELL' : 'BUY');
     const persistedAudit = todayAuditsMap.get(`${sym}:${sideForMl}`) || todayAuditsMap.get(`${sym}:BUY`) || todayAuditsMap.get(`${sym}:SELL`) || null;
     const delivInfo = intradayMl.lookupPriorDelivRatio(delivMap, sym, targetDate);
+    const foOi = loadStrictT1FoOi(db, sym, targetDate);
+    const liveSpread = kiteTicker?.getLiveSpreadBySymbol ? kiteTicker.getLiveSpreadBySymbol(sym) : null;
     const mlScore = intradayMl.scoreIntradayCandidate({
       rvol,
       orRangePct,
@@ -470,6 +491,9 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
       delivRatio20: delivInfo.delivRatio20,
       delivAvgPct20: delivInfo.avgDelivPct20,
       delivDate: delivInfo.priorDate,
+      futOiChgPct: foOi.futOiChgPct,
+      pcr: foOi.pcr,
+      liveSpreadBps: liveSpread ? liveSpread.spreadBps : null,
       mlScore,
       catalystAudit: persistedAudit ? {
         verdict: persistedAudit.verdict,
@@ -492,13 +516,16 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
     } else if (trigger) {
       if (mlScore.gateActive && !mlScore.allowedByMl) {
         row.status = `BLOCKED_ML_PROB_${mlScore.probPct}PCT`;
+      } else if (liveSpread && liveSpread.spreadBps > 12.0) {
+        row.status = `BLOCKED_WIDE_SPREAD_${liveSpread.spreadBps}BPS`;
       } else {
         const plan = calculateMisTradePlan({
           symbol: sym,
           side: trigger.side,
           entryPrice: liveLtp,
           stopLoss: trigger.stopLoss,
-          capital
+          capital,
+          slipBps: Math.max(S6_CONFIG.defaultSlipBps, liveSpread?.halfSpreadBps || S6_CONFIG.defaultSlipBps)
         });
         row.trigger = trigger;
         row.plan = plan;
@@ -1074,11 +1101,19 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
  */
 let _last15mRefreshMs = 0;
 async function refreshLive15mArchive(db, { force = false } = {}) {
+  // Always flush zero-latency Kite WebSocket tick 15m bars into SQLite first when connected!
+  let tickFlushed = 0;
+  try {
+    if (kiteTicker?.flushCompleted15mBarsToDb) {
+      tickFlushed = kiteTicker.flushCompleted15mBarsToDb(db)?.flushed || 0;
+    }
+  } catch (_) {}
+
   const now = Date.now();
   const istNow = getNowIst();
   // Poll every 25s during critical 09:25–10:22 IST S6 window; every 120s otherwise
   const ttlMs = (istNow.isWeekday && istNow.mins >= 9 * 60 + 25 && istNow.mins <= 10 * 60 + 22) ? 25000 : 120000;
-  if (!force && now - _last15mRefreshMs < ttlMs) return { refreshed: false, cached: true };
+  if (!force && now - _last15mRefreshMs < ttlMs) return { refreshed: tickFlushed > 0, tickFlushed, cached: true };
   _last15mRefreshMs = now;
   const syms = [...NSE_INTRADAY_UNIVERSE, BENCHMARK_SYM];
   const ins = db.prepare(`INSERT OR REPLACE INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);

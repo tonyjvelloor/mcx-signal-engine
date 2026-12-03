@@ -4980,6 +4980,7 @@ function renderIntradayS6Desk(d, capital) {
       <td>₹${w.ltp}</td>
       <td style="color:${w.dayChangePct >= 0 ? 'var(--grn)' : 'var(--red)'}">${w.dayChangePct >= 0 ? '+' : ''}${w.dayChangePct}%</td>
       <td>${w.delivPct != null ? `<span style="color:${w.delivRatio20 >= 1.1 ? 'var(--grn)' : 'var(--txd)'}">${w.delivPct}% <span style="font-size:8px">(${w.delivRatio20}×)</span></span>` : '<span style="color:var(--txm)">—</span>'}</td>
+      <td>${w.futOiChgPct != null ? `<span style="color:${w.futOiChgPct >= 0 ? 'var(--cya)' : 'var(--amb)'}">${w.futOiChgPct >= 0 ? '+' : ''}${w.futOiChgPct}%</span> <span style="font-size:8px;color:var(--txd)">PCR ${w.pcr ?? '—'}</span>` : '<span style="color:var(--txm)">—</span>'}</td>
       <td>₹${w.orLow}–₹${w.orHigh} <span style="color:var(--txd)">(${w.orRangePct}%)</span></td>
       <td style="color:${mlCol};font-weight:600">${mlProb}</td>
       <td>${catBadgeHtml(w.catalystAudit)}</td>
@@ -5117,8 +5118,8 @@ function renderIntradayS6Desk(d, capital) {
       </div>
       <div style="overflow-x:auto">
         <table class="jtbl">
-          <thead><tr><th>Symbol</th><th>Open RVOL</th><th>T-1 Fuel</th><th>LTP</th><th>Day %</th><th>T-1 Deliv %</th><th>09:15–09:30 OR</th><th>ML Prob</th><th>Claude Catalyst</th><th>S6 v2 Status</th><th>Action</th></tr></thead>
-          <tbody>${boardRows || '<tr><td colspan="11" class="j-empty">No clean 15m data available. Click Live 15m Scan.</td></tr>'}</tbody>
+          <thead><tr><th>Symbol</th><th>Open RVOL</th><th>T-1 Fuel</th><th>LTP</th><th>Day %</th><th>T-1 Deliv %</th><th>T-1 Fut OI · PCR</th><th>09:15–09:30 OR</th><th>ML Prob</th><th>Claude Catalyst</th><th>S6 v2 Status</th><th>Action</th></tr></thead>
+          <tbody>${boardRows || '<tr><td colspan="12" class="j-empty">No clean 15m data available. Click Live 15m Scan.</td></tr>'}</tbody>
         </table>
       </div>
     </div>

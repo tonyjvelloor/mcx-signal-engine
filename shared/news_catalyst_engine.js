@@ -52,6 +52,7 @@ const SYMBOL_ALIASES = {
   ADANIPORTS: ['adani ports', 'adaniports'],
   ADANIENT: ['adani enterprises', 'adani group'],
   TATASTEEL: ['tata steel'],
+  TMPV: ['tata motors', 'tmpv'],
   TATAMOTORS: ['tata motors'],
   TATACONSUM: ['tata consumer'],
   JSWSTEEL: ['jsw steel'],
