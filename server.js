@@ -4032,6 +4032,7 @@ setInterval(() => {
             spawnBackgroundScript('scripts/replay_historical_signals.js', 'EOD-SIGNAL-REPLAY');
             spawnBackgroundScript('scripts/model_proof_suite.js', 'EOD-MODEL-PROOF');
             spawnBackgroundScript('scripts/train_trading_brain.js', 'EOD-ML-BRAIN-TRAIN');
+            spawnBackgroundScript('scripts/stress_test_intraday_s6.js', 'EOD-S6-PROOF');
             console.log(`🧠 [EOD BRAIN ${kt.dateStr} · ${pm.source}] Regime: ${pm.regime} | ExecScore: ${pm.executionScore}/100 | Day P&L: ₹${pm.netPnlDay} | Champions: ${bt.provenChampionsCount} | Backup: ${bk.ok ? bk.file : 'skipped'}`);
           } catch (e) {
             console.error('Scheduler EOD Brain pipeline error:', e.message);
@@ -4040,17 +4041,21 @@ setInterval(() => {
       }
     }
 
-    // 2. Secondary Gap-Fill Run: 08:30 IST next morning (5m candles + Official NSE Daily Bhavcopy EOD bar)
+    // 2. Secondary Gap-Fill Run: 08:30 IST next morning (5m candles + Official NSE Daily Bhavcopy + T-1 Delivery % & F&O OI!)
     if (kt.hour === 8 && kt.minute >= 30) {
       if (lastArchivedMorningDate !== kt.dateStr) {
         lastArchivedMorningDate = kt.dateStr;
-        console.log(`⏰ [SCHEDULER 08:30 IST] Running morning 5m + NSE Bhavcopy daily catch-up for ${kt.dateStr}...`);
+        console.log(`⏰ [SCHEDULER 08:30 IST] Running morning 5m + NSE Bhavcopy + Delivery/F&O OI catch-up for ${kt.dateStr}...`);
         const { catchUpMissingSessions } = require('./scripts/archive_candles');
         catchUpMissingSessions(db).catch(e => console.error('Scheduler morning catch-up error:', e.message));
         try {
           const { archiveDailyNseHistory } = require('./scripts/archive_daily_nse');
           archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 250 })
-            .then(() => console.log(`📊 [SCHEDULER 08:30 IST] Daily Bhavcopy sync complete before 09:20 All-Weather rebalance.`))
+            .then(async () => {
+              await syncNseDeliveryDays(db, 4).catch(() => null);
+              await syncNseFoBhavcopyDays(db, 4).catch(() => null);
+              console.log(`📊 [SCHEDULER 08:30 IST] Daily Bhavcopy + T-1 Delivery % + F&O OI sync complete before 09:15 market open.`);
+            })
             .catch(e => console.error('Scheduler morning Bhavcopy sync error:', e.message));
         } catch (_) {}
       }
