@@ -19,6 +19,8 @@
 const fs = require('fs');
 const path = require('path');
 const riskEngine = require('../risk');
+const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
+const { getEventRegimeForDate } = require('./market_regime_calendar');
 
 const MODEL_PATH = path.join(__dirname, '..', 'trained_intraday_ml.json');
 const FEATURE_NAMES = [
@@ -28,7 +30,8 @@ const FEATURE_NAMES = [
   'daily_20dma_aligned',
   'nifty_20dma_aligned',
   'is_short',
-  'breakout_bar'
+  'breakout_bar',
+  'deliv_ratio_20'
 ];
 
 const ML_GATES = {
@@ -38,13 +41,7 @@ const ML_GATES = {
   l2Lambda: 8.0
 };
 
-const NSE_30 = [
-  'RELIANCE', 'SBIN', 'HDFCBANK', 'ICICIBANK', 'AXISBANK', 'KOTAKBANK',
-  'INFY', 'TCS', 'HCLTECH', 'WIPRO', 'TECHM', 'LT', 'BHARTIARTL',
-  'MARUTI', 'M&M', 'BAJFINANCE', 'BAJAJFINSV', 'SUNPHARMA', 'CIPLA',
-  'TATASTEEL', 'HINDALCO', 'JSWSTEEL', 'NTPC', 'ONGC', 'POWERGRID',
-  'ITC', 'TITAN', 'TRENT', 'ADANIENT', 'ADANIPORTS'
-];
+const INTRADAY_UNIVERSE = NIFTY_50_SYMBOLS;
 
 function ensureTrainingSchema(db) {
   if (!db) return;
@@ -60,6 +57,9 @@ function ensureTrainingSchema(db) {
       nifty_20dma_aligned INTEGER NOT NULL,
       is_short INTEGER NOT NULL,
       breakout_bar INTEGER NOT NULL,
+      deliv_ratio_20 REAL DEFAULT 1.0,
+      is_earnings_season INTEGER DEFAULT 0,
+      is_expiry_week INTEGER DEFAULT 0,
       signal_price REAL NOT NULL,
       fill_price REAL NOT NULL,
       measured_slip_bps REAL DEFAULT 4.0,
@@ -76,6 +76,11 @@ function ensureTrainingSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_intraday_train_date ON intraday_training_samples(date_ist);
   `);
+  // Idempotent migration for existing DBs
+  const cols = new Set(db.prepare(`PRAGMA table_info(intraday_training_samples)`).all().map(c => c.name));
+  if (!cols.has('deliv_ratio_20')) db.exec(`ALTER TABLE intraday_training_samples ADD COLUMN deliv_ratio_20 REAL DEFAULT 1.0;`);
+  if (!cols.has('is_earnings_season')) db.exec(`ALTER TABLE intraday_training_samples ADD COLUMN is_earnings_season INTEGER DEFAULT 0;`);
+  if (!cols.has('is_expiry_week')) db.exec(`ALTER TABLE intraday_training_samples ADD COLUMN is_expiry_week INTEGER DEFAULT 0;`);
 }
 
 function toIst(unixSec) {
@@ -101,7 +106,8 @@ function featuresToVector(f) {
     Number(f.daily20DmaAligned ?? f.daily_20dma_aligned ? 1 : 0),
     Number(f.nifty20DmaAligned ?? f.nifty_20dma_aligned ? 1 : 0),
     Number((f.side === 'SELL' || f.isShort || f.is_short) ? 1 : 0),
-    Number(f.breakoutBar ?? f.breakout_bar ?? 1)
+    Number(f.breakoutBar ?? f.breakout_bar ?? 1),
+    Math.min(2.5, Math.max(0.3, Number(f.delivRatio20 ?? f.deliv_ratio_20 ?? 1.0)))
   ];
 }
 
@@ -166,15 +172,56 @@ function computePf(rows) {
   return gl > 0 ? +(gw / gl).toFixed(2) : (gw > 0 ? 9.99 : 0);
 }
 
+function getPriorDeliveryStatsMap(db, symbols) {
+  const map = new Map();
+  if (!db) return map;
+  try {
+    const hasTbl = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='nse_delivery_history'`).get();
+    if (!hasTbl) return map;
+    const stmt = db.prepare(`SELECT date_ist, deliv_per, deliv_qty, ttl_trd_qnty FROM nse_delivery_history WHERE symbol = ? ORDER BY date_ist ASC`);
+    for (const sym of symbols) {
+      map.set(sym, stmt.all(sym).map(r => ({
+        date: r.date_ist,
+        pct: Number(r.deliv_per || 0),
+        qty: Number(r.deliv_qty || 0),
+        vol: Number(r.ttl_trd_qnty || 0)
+      })));
+    }
+  } catch (_) {}
+  return map;
+}
+
+function lookupPriorDelivRatio(delivMap, sym, dateStr) {
+  const rows = delivMap.get(sym);
+  if (!rows || rows.length === 0) return { delivRatio20: 1.0, delivPct: null, avgDelivPct20: null, priorDate: null };
+  let idx = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i].date < dateStr) { idx = i; break; }
+  }
+  if (idx < 0) return { delivRatio20: 1.0, delivPct: null, avgDelivPct20: null, priorDate: null };
+  const start = Math.max(0, idx - 19);
+  const slice = rows.slice(start, idx + 1);
+  const avg = slice.reduce((s, r) => s + r.pct, 0) / slice.length;
+  const pct = rows[idx].pct;
+  const ratio = (idx >= 5 && avg > 0) ? +(pct / avg).toFixed(3) : 1.0;
+  return {
+    delivRatio20: ratio,
+    delivPct: +pct.toFixed(1),
+    avgDelivPct20: +avg.toFixed(1),
+    priorDate: rows[idx].date
+  };
+}
+
 /**
  * Syncs all clean labeled RVOL >= 1.4x intraday setups from local SQLite 15m archive into
  * `intraday_training_samples` (NEVER overwrites live forward fills recorded in `LIVE_SHADOW_FORWARD`).
  */
 function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
   ensureTrainingSchema(db);
+  const delivMap = getPriorDeliveryStatsMap(db, INTRADAY_UNIVERSE);
   // Load T-1 daily context (20-DMA & prevRangeRatio)
   const daily = {};
-  for (const sym of [...NSE_30, 'NIFTYBEES']) {
+  for (const sym of [...INTRADAY_UNIVERSE, 'NIFTYBEES']) {
     const rows = db.prepare(`SELECT date, open, high, low, close FROM daily_candles WHERE symbol = ? ORDER BY date ASC`).all(sym);
     const m = new Map();
     for (let i = 20; i < rows.length; i++) {
@@ -195,7 +242,7 @@ function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
 
   // Load clean 15m bars per day
   const d15 = {}, dSet = new Set();
-  for (const sym of [...NSE_30, 'NIFTYBEES']) {
+  for (const sym of [...INTRADAY_UNIVERSE, 'NIFTYBEES']) {
     const rows = db.prepare(`SELECT time, open, high, low, close, volume FROM candles WHERE symbol = ? AND interval = '15m' ORDER BY time ASC`).all(sym);
     const m = new Map();
     for (const r of rows) {
@@ -214,7 +261,7 @@ function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
   const days = [...dSet].sort();
 
   const openV = {};
-  for (const s of NSE_30) {
+  for (const s of INTRADAY_UNIVERSE) {
     openV[s] = new Map();
     const vh = [];
     for (const d of days) {
@@ -229,12 +276,14 @@ function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
     INSERT INTO intraday_training_samples (
       date_ist, symbol, side, rvol, or_range_pct, prev_range_ratio,
       daily_20dma_aligned, nifty_20dma_aligned, is_short, breakout_bar,
+      deliv_ratio_20, is_earnings_season, is_expiry_week,
       signal_price, fill_price, measured_slip_bps, stop_loss, exit_price, exit_reason,
       net_pnl, r_multiple, win, was_executed, source, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'HISTORICAL_15M', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'HISTORICAL_15M', ?)
     ON CONFLICT(date_ist, symbol, side) DO UPDATE SET
       rvol = excluded.rvol, or_range_pct = excluded.or_range_pct, prev_range_ratio = excluded.prev_range_ratio,
       daily_20dma_aligned = excluded.daily_20dma_aligned, nifty_20dma_aligned = excluded.nifty_20dma_aligned,
+      deliv_ratio_20 = excluded.deliv_ratio_20, is_earnings_season = excluded.is_earnings_season, is_expiry_week = excluded.is_expiry_week,
       exit_price = excluded.exit_price, exit_reason = excluded.exit_reason,
       net_pnl = excluded.net_pnl, r_multiple = excluded.r_multiple, win = excluded.win, updated_at = excluded.updated_at
     WHERE intraday_training_samples.source != 'LIVE_SHADOW_FORWARD'
@@ -249,7 +298,8 @@ function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
       const nbR = d15['NIFTYBEES'].get(d);
       const nb = nbR && nbR.length >= 15 ? addVwap(nbR) : null;
       const nd = daily['NIFTYBEES']?.get(d);
-      for (const s of NSE_30) {
+      const ev = getEventRegimeForDate(d);
+      for (const s of INTRADAY_UNIVERSE) {
         const raw = d15[s].get(d), avgV = openV[s]?.get(d), sd = daily[s]?.get(d);
         if (!raw || raw.length < 18 || !avgV || !sd) continue;
         // Require complete session up to >= 15:00 IST so labels are final (no incomplete partial-day labels!)
@@ -293,10 +343,12 @@ function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
           const rMult = riskRs > 0 ? +(netPnl / riskRs).toFixed(2) : 0;
           const dailyAligned = (side === 'BUY' ? sd.above20 : !sd.above20) ? 1 : 0;
           const niftyAligned = (side === 'BUY' ? (nd?.above20 ?? true) : !(nd?.above20 ?? false)) ? 1 : 0;
+          const delivInfo = lookupPriorDelivRatio(delivMap, s, d);
 
           upsert.run(
             d, s, side, rvol, orRngPct, +sd.prevRangeRatio.toFixed(2),
             dailyAligned, niftyAligned, side === 'SELL' ? 1 : 0, i,
+            delivInfo.delivRatio20, ev.isEarningsSeason ? 1 : 0, ev.isMonthlyExpiryWeek ? 1 : 0,
             +sigPx.toFixed(2), +fillE.toFixed(2), 4.0, +sl.toFixed(2), +fillEx.toFixed(2), reason,
             netPnl, rMult, netPnl > 0 ? 1 : 0, nowIso
           );
@@ -321,15 +373,18 @@ function syncTrainingSamplesFromArchive(db, { minRvol = 1.4 } = {}) {
  */
 function recordLiveForwardSample(db, sample) {
   ensureTrainingSchema(db);
+  const ev = sample.dateIst ? getEventRegimeForDate(sample.dateIst) : { isEarningsSeason: false, isMonthlyExpiryWeek: false };
   db.prepare(`
     INSERT INTO intraday_training_samples (
       date_ist, symbol, side, rvol, or_range_pct, prev_range_ratio,
       daily_20dma_aligned, nifty_20dma_aligned, is_short, breakout_bar,
+      deliv_ratio_20, is_earnings_season, is_expiry_week,
       signal_price, fill_price, measured_slip_bps, stop_loss, exit_price, exit_reason,
       net_pnl, r_multiple, win, was_executed, source, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'LIVE_SHADOW_FORWARD', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'LIVE_SHADOW_FORWARD', ?)
     ON CONFLICT(date_ist, symbol, side) DO UPDATE SET
       fill_price = excluded.fill_price, measured_slip_bps = excluded.measured_slip_bps,
+      deliv_ratio_20 = excluded.deliv_ratio_20, is_earnings_season = excluded.is_earnings_season, is_expiry_week = excluded.is_expiry_week,
       exit_price = excluded.exit_price, exit_reason = excluded.exit_reason,
       net_pnl = excluded.net_pnl, r_multiple = excluded.r_multiple, win = excluded.win,
       was_executed = 1, source = 'LIVE_SHADOW_FORWARD', updated_at = excluded.updated_at
@@ -338,6 +393,9 @@ function recordLiveForwardSample(db, sample) {
     Number(sample.orRangePct || 1.0), Number(sample.prevRangeRatio ?? 1.0),
     sample.daily20DmaAligned ? 1 : 0, sample.nifty20DmaAligned ? 1 : 0,
     sample.side === 'SELL' ? 1 : 0, Number(sample.breakoutBar || 1),
+    Number(sample.delivRatio20 ?? 1.0),
+    (sample.isEarningsSeason !== undefined ? (sample.isEarningsSeason ? 1 : 0) : (ev.isEarningsSeason ? 1 : 0)),
+    (sample.isMonthlyExpiryWeek !== undefined ? (sample.isMonthlyExpiryWeek ? 1 : 0) : (ev.isMonthlyExpiryWeek ? 1 : 0)),
     Number(sample.signalPrice || sample.fillPrice), Number(sample.fillPrice),
     Number(sample.measuredSlipBps || 4.0), Number(sample.stopLoss),
     Number(sample.exitPrice), String(sample.exitReason || 'EOD_1508_CAS'),
@@ -480,7 +538,10 @@ function scoreIntradayCandidate(features, modelOverride = null) {
 module.exports = {
   FEATURE_NAMES,
   ML_GATES,
+  INTRADAY_UNIVERSE,
   ensureTrainingSchema,
+  getPriorDeliveryStatsMap,
+  lookupPriorDelivRatio,
   syncTrainingSamplesFromArchive,
   recordLiveForwardSample,
   trainWalkForwardIntradayModel,

@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "generatedAt": "2026-12-02T09:46:16.586Z",
-  "runtimeMs": 450,
+  "generatedAt": "2026-12-02T11:02:22.867Z",
+  "runtimeMs": 1022,
   "overallVerdict": "HISTORICALLY_PROVEN_AWAITING_FORWARD_SAMPLE",
   "passedGates": 5,
   "totalGates": 7,
@@ -215,22 +215,22 @@
     },
     "shadowSignals": {
       "total": 188,
-      "graded": 141,
+      "graded": 168,
       "executedGraded": 0,
-      "blockedGraded": 141,
-      "shieldSavedRs": 588.59,
-      "wins": 36,
-      "losses": 105,
-      "winRate": 26,
-      "profitFactor": 0.6,
-      "netPnlRs": -588.59,
+      "blockedGraded": 168,
+      "shieldSavedRs": 694.58,
+      "wins": 42,
+      "losses": 126,
+      "winRate": 25,
+      "profitFactor": 0.56,
+      "netPnlRs": -694.58,
       "targetSamples": 60,
       "progressPct": 100
     }
   },
   "filterAttribution": {
     "ok": true,
-    "generatedAt": "2026-12-02T09:46:16.575Z",
+    "generatedAt": "2026-12-02T11:02:22.816Z",
     "fullRange": "2020-09-29 → 2026-12-01",
     "oosRange": "2024-02-07 → 2026-12-01",
     "championId": "6_PLUS_LTCG_BUF",
@@ -657,7 +657,7 @@
       "id": "clean_forward",
       "label": "Clean-Room v3.1 Live Forward Proof (2026-12-01+ · ≥60 Graded)",
       "passed": false,
-      "detail": "141/60 graded shadows (Shield saved +₹589 across 141 blocked) · 1 closed / 4 open v3.1 trades (Net ₹-81.58)"
+      "detail": "168/60 graded shadows (Shield saved +₹695 across 168 blocked) · 1 closed / 4 open v3.1 trades (Net ₹-81.58)"
     }
   ]
 }

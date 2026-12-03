@@ -46,6 +46,7 @@ const taxOptimizer = require('./shared/tax_optimizer');
 const intradayEngine = require('./shared/intraday_engine');
 const intradayMl = require('./shared/intraday_ml');
 const opsGuard = require('./shared/ops_guard');
+const { syncNseDeliveryDays } = require('./scripts/backfill_realworld_data');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -2027,6 +2028,7 @@ const handleHttpRequest = async (req, res) => {
 
     if (pathname === '/api/intraday/train' && req.method === 'POST') {
       try {
+        await syncNseDeliveryDays(db, 5).catch(() => null);
         const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
         const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
         intradayMl.loadIntradayMlModel(true); // refresh RAM cache
@@ -4899,17 +4901,19 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
         console.error('[S6 Intraday Shadow] Error:', e.message);
       }
     }
-    // Nightly post-market (15:35–16:05 IST) permanent 15m archive sync & Walk-Forward Intraday ML retraining (once per IST day)
+    // Nightly post-market (15:35+ IST) permanent 15m archive sync, NSE Delivery %, Macro History & Walk-Forward Intraday ML retraining (once per IST day)
     if (db) {
       const nowIstMl = intradayEngine.getNowIst();
       if (nowIstMl.isWeekday && nowIstMl.mins >= (15 * 60 + 35) && autoPilotState.lastIntradayMlDate !== nowIstMl.date) {
         autoPilotState.lastIntradayMlDate = nowIstMl.date;
         try {
           await intradayEngine.refreshLive15mArchive(db, { force: true }).catch(() => null);
+          const delivRes = await syncNseDeliveryDays(db, 5).catch(() => null);
+          await fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => null);
           const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
           const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
           intradayMl.loadIntradayMlModel(true);
-          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly Intraday ML synced ${syncRes.totalSamples} samples · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
+          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly Intraday ML synced ${syncRes.totalSamples} samples · Deliv +${delivRes?.daysSynced || 0}d · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
         } catch (e) {
           console.error('[Intraday ML Nightly] Error:', e.message);
         }

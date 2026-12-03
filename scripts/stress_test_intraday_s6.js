@@ -15,17 +15,12 @@ const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const riskEngine = require('../risk');
+const { NIFTY_50_SYMBOLS } = require('./archive_daily_nse');
 
 const DB_PATH = path.join(__dirname, '..', 'market_data.db');
 const OUT_FILE = path.join(__dirname, '..', 'intraday_s6_proof.json');
 
-const NSE_30 = [
-  'RELIANCE', 'SBIN', 'HDFCBANK', 'ICICIBANK', 'AXISBANK', 'KOTAKBANK',
-  'INFY', 'TCS', 'HCLTECH', 'WIPRO', 'TECHM', 'LT', 'BHARTIARTL',
-  'MARUTI', 'M&M', 'BAJFINANCE', 'BAJAJFINSV', 'SUNPHARMA', 'CIPLA',
-  'TATASTEEL', 'HINDALCO', 'JSWSTEEL', 'NTPC', 'ONGC', 'POWERGRID',
-  'ITC', 'TITAN', 'TRENT', 'ADANIENT', 'ADANIPORTS'
-];
+const NSE_30 = NIFTY_50_SYMBOLS;
 const NSE_12 = ['SBIN', 'RELIANCE', 'AXISBANK', 'HDFCBANK', 'ITC', 'KOTAKBANK', 'INFY', 'MARUTI', 'BHARTIARTL', 'LT', 'TCS', 'ICICIBANK'];
 
 function toIst(unixSec) {

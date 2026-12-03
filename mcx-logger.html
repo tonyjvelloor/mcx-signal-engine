@@ -590,7 +590,26 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
-  <!-- ══ TABBED LEDGER SECTION (PAPER TRADES · SIGNAL ACCURACY · OLYMP · EDGE FINDER · AUTO SIGNALS) ══ -->
+  <!-- ══ S6 v2 INTRADAY SHADOW TRADES LIVE STRIP ══ -->
+  <div id="s6-shadow-strip" class="scard" style="padding:.95rem 1.25rem;margin-bottom:1.1rem;border-color:rgba(245,197,66,.35)">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="scard-title" style="margin-bottom:0;color:var(--gold)">⚡ S6 v2 Intraday Shadow Trades (CAS-Safe 15:08 IST)</span>
+        <span id="s6-strip-gate" class="badge b-open">0 / 40 SHADOW</span>
+        <span id="s6-strip-slip" class="badge b-t1">— bps slip</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;font-family:var(--fm);font-size:10px">
+        <span id="s6-strip-pnl" style="color:var(--txd)">Loading S6 ledger...</span>
+        <button type="button" class="btn-sm" onclick="switchLogTab('s6', true)" style="border-color:rgba(245,197,66,.5);color:var(--gold)">Inspect S6 Table</button>
+        <a href="mcx-beginner.html?mode=intraday" class="btn-sm" style="text-decoration:none;border-color:var(--cya);color:var(--cya)">Open S6 Desk →</a>
+      </div>
+    </div>
+    <div id="s6-strip-list" style="display:flex;flex-wrap:wrap;gap:8px;font-family:var(--fm);font-size:10px;color:var(--txd)">
+      Loading live Intraday S6 shadow trades...
+    </div>
+  </div>
+
+  <!-- ══ TABBED LEDGER SECTION (PAPER TRADES · INTRADAY S6 · SIGNAL ACCURACY · OLYMP · EDGE FINDER · AUTO SIGNALS) ══ -->
   <div id="log-ledger-section">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
       <div>
@@ -599,6 +618,7 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
       </div>
       <div class="ltab-bar">
         <button type="button" data-log-tab="paper" onclick="switchLogTab('paper', false)" class="ltab-btn active">📝 Zerodha Paper</button>
+        <button type="button" data-log-tab="s6" onclick="switchLogTab('s6', false)" class="ltab-btn">⚡ Intraday S6</button>
         <button type="button" data-log-tab="accuracy" onclick="switchLogTab('accuracy', false)" class="ltab-btn">🎯 Signal Accuracy</button>
         <button type="button" data-log-tab="olymp" onclick="switchLogTab('olymp', false)" class="ltab-btn">🌐 Olymp Trade</button>
         <button type="button" data-log-tab="edge" onclick="switchLogTab('edge', false)" class="ltab-btn">🏆 Edge Finder</button>
@@ -754,6 +774,10 @@ const LOG_TAB_META = {
     title: '📝 Zerodha Paper Trade Ledger (SQLite)',
     desc: 'Live & closed paper trades with realistic brokerage, taxes, MFE/MAE & learned lessons'
   },
+  s6: {
+    title: '⚡ S6 v2 Intraday Shadow Trades (Nifty-50 MIS · 15:08 IST CAS Exit)',
+    desc: 'Forward shadow proving ledger (40 trades gate) with live slippage bps, Claude catalyst verdicts & 0.025% MIS fees'
+  },
   accuracy: {
     title: '🎯 Signal Accuracy & Shadow Audit Log (30D)',
     desc: 'Every BUY/SELL setup (executed, skipped, blocked & Claude-vetoed) graded forward net of fees'
@@ -829,10 +853,91 @@ async function loadLogs() {
       if (sub) sub.textContent = `Capital: ₹${Number(acc.capital||10000).toLocaleString('en-IN')} · Max Risk: ₹${acc.maxRiskPerTrade||125}/trade · Daily Circuit Breaker: ₹${acc.dailyLossLimit||300}`;
     }
   } catch (_) {}
+  try {
+    const s6Res = await fetch('/api/intraday/desk?capital=15000&refresh=0');
+    if (s6Res.ok) {
+      const s6d = await s6Res.json();
+      const led = s6d.ledger || {};
+      const gate = led.promotionGate || {};
+      const slip = led.slippageAudit || {};
+      const gEl = document.getElementById('s6-strip-gate');
+      const slEl = document.getElementById('s6-strip-slip');
+      const pEl = document.getElementById('s6-strip-pnl');
+      const lEl = document.getElementById('s6-strip-list');
+      if (gEl) gEl.textContent = `${gate.tradesDone || 0} / ${gate.tradesRequired || 40} · ${gate.status || 'SHADOW_PROVING'}`;
+      if (slEl) slEl.textContent = `${slip.avgEntrySlipBps || 0} bps slip (≤ 8.0)`;
+      const s6Pnl = Number(led.netPnl || 0);
+      if (pEl) {
+        pEl.innerHTML = `Closed: <strong style="color:var(--tx)">${led.closedCount || 0}</strong> · Open: <strong style="color:var(--amb)">${led.openCount || 0}</strong> · Net: <strong style="color:${s6Pnl >= 0 ? 'var(--grn)' : 'var(--red)'}">${s6Pnl >= 0 ? '+₹' : '-₹'}${Math.abs(s6Pnl).toFixed(2)}</strong>`;
+      }
+      if (lEl) {
+        const items = [...(led.openTrades || []).map(t => ({ ...t, _isOpen: true })), ...(led.recentClosed || [])];
+        lEl.innerHTML = items.length
+          ? items.slice(0, 8).map(t => {
+              const p = Number(t.net_pnl || 0);
+              const col = t._isOpen ? 'var(--amb)' : (p >= 0 ? 'var(--grn)' : 'var(--red)');
+              const cl = t.claude_verdict ? ` · Claude:${t.claude_verdict}` : '';
+              return `<span style="background:var(--bg3);border:1px solid var(--br);border-radius:5px;padding:4px 8px"><strong>#${t.id} ${t.symbol}</strong> <span style="color:${t.side === 'BUY' ? 'var(--grn)' : 'var(--red)'}">${t.side}</span> · ${t.date_ist} · <span style="color:${col};font-weight:700">${t._isOpen ? 'OPEN' : ((p >= 0 ? '+₹' : '-₹') + Math.abs(p).toFixed(2))}</span> <span style="color:var(--txm)">(${t.measured_slip_bps || 4}bp${cl})</span></span>`;
+            }).join('')
+          : '<span style="color:var(--txm)">No S6 v2 shadow intraday trades logged yet. Auto-trades 09:30–10:15 IST when RVOL ≥ 1.8× triggers.</span>';
+      }
+    }
+  } catch (_) {}
+
   if (mySeq !== _logLoadSeq || activeLogTab !== tabAtStart) return;
 
   const thead = document.getElementById('log-thead');
   const tbody = document.getElementById('log-body');
+
+  if (activeLogTab === 's6') {
+    thead.innerHTML = '<tr><th>ID / Date</th><th>Symbol</th><th>Side / RVOL</th><th>Qty</th><th>Entry → Exit</th><th>Stop Loss</th><th>Slip (bps)</th><th>Claude Verdict</th><th>Fees ₹</th><th>Status / Exit</th><th>Net P&amp;L (R)</th></tr>';
+    document.getElementById('st-total-sub').textContent = 'SQLite intraday_paper_trades';
+    document.getElementById('st-wr-sub').textContent = 'S6 v2 MIS win rate';
+    document.getElementById('st-pnl-title').textContent = 'S6 Shadow Net (₹)';
+    document.getElementById('st-pnl-sub').textContent = '0.025% MIS STT + slippage';
+    document.getElementById('st-open-sub').textContent = 'Squares off 15:08 IST';
+
+    let d = null;
+    try {
+      const res = await fetch('/api/intraday/desk?capital=15000&refresh=0');
+      if (res.ok) d = await res.json();
+    } catch (_) {}
+    if (mySeq !== _logLoadSeq || activeLogTab !== 's6') return;
+
+    const led = d?.ledger || {};
+    const rows = [...(led.openTrades || []).map(t => ({ ...t, _open: true })), ...(led.recentClosed || [])];
+    document.getElementById('st-total').textContent = (led.openCount || 0) + (led.closedCount || 0);
+    document.getElementById('st-wr').textContent = (led.winRatePct || 0) + '%';
+    const pnlEl = document.getElementById('st-pnl');
+    const netVal = Number(led.netPnl || 0);
+    pnlEl.textContent = (netVal >= 0 ? '+₹' : '-₹') + Math.abs(netVal).toFixed(2);
+    pnlEl.style.color = netVal > 0 ? 'var(--grn)' : netVal < 0 ? 'var(--red)' : 'var(--tx)';
+    document.getElementById('st-open').textContent = led.openCount || 0;
+
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><span style="font-size:32px;display:block;margin-bottom:1rem">⚡</span>No S6 v2 Intraday Shadow trades recorded yet. Open Intraday S6 Desk to inspect live scanner triggers.</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(r => {
+      const net = Number(r.net_pnl || 0);
+      const col = net >= 0 ? 'var(--grn)' : 'var(--red)';
+      const stBadge = r._open ? '<span class="badge b-open">OPEN</span>' : `<span class="badge ${net >= 0 ? 'b-t1' : 'b-sl'}">${r.exit_reason || 'CLOSED'}</span>`;
+      return `<tr>
+        <td><div>#${r.id}</div><div style="font-size:9px;color:var(--txd)">${r.date_ist}</div></td>
+        <td><strong style="color:var(--gold)">${r.symbol}</strong></td>
+        <td><span class="badge ${r.side === 'BUY' ? 'b-buy' : 'b-sell'}">${r.side}</span><div style="font-size:8.5px;color:var(--txd)">RVOL ${r.rvol}×</div></td>
+        <td>${r.qty}</td>
+        <td>₹${r.entry_price} → ${r._open ? 'LIVE' : '₹' + r.exit_price}</td>
+        <td style="color:var(--red)">₹${r.stop_loss}</td>
+        <td>${r.measured_slip_bps || 4} bps</td>
+        <td><span style="font-size:9px">${r.claude_verdict || 'UNVERIFIED'}${r.claude_confidence ? ' ' + r.claude_confidence + '%' : ''}</span></td>
+        <td>₹${Number(r.fees_rs || 0).toFixed(2)}</td>
+        <td>${stBadge}</td>
+        <td style="color:${r._open ? 'var(--amb)' : col};font-weight:700">${r._open ? 'LIVE' : `${net >= 0 ? '+' : ''}₹${net.toFixed(2)} (${r.r_multiple}R)`}</td>
+      </tr>`;
+    }).join('');
+    return;
+  }
 
   if (activeLogTab === 'paper') {
     thead.innerHTML = '<tr><th>ID / Time / Dur</th><th>Symbol &amp; Bucket</th><th>Side / Conf</th><th>Qty</th><th>Entry → Exit (SL/T1)</th><th>Gross / Fees</th><th>MFE / MAE</th><th>Status / DNA</th><th>Net P&amp;L ₹</th><th>Learned Lesson</th><th>Act</th></tr>';

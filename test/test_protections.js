@@ -2219,5 +2219,45 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(closedBarScan.topSignals.length, 1, 'Completed 09:30-09:45 bar MUST trigger S6 SELL cleanly at 09:45:05 IST');
   assert.strictEqual(closedBarScan.topSignals[0].trigger.side, 'SELL');
 
-  console.log('✓ Test 42 Passed: Ops Keep-Awake Guard, Alert Dedupe, Completed-Bar Parity Guard & Gate-Locked Live MIS Bracket verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 42 Passed: Ops Keep-Awake Guard, Alert Dedupe, Completed-Bar Parity Guard & Gate-Locked Live MIS Bracket verified.');
+
+  // =========================================================================
+  // 43. Real-World Microstructure, 50-Stock S6 Universe, Calendar & Macro History
+  // =========================================================================
+  const regimeCal = require('../shared/market_regime_calendar');
+  const { ensureDeliverySchema } = require('../scripts/backfill_realworld_data');
+  const fundMod43 = require('../shared/fundamentals_engine');
+
+  // 43a. Deterministic SEBI Expiry Calendar (Thursday pre-Sep-2025 -> Tuesday Sep-2025+)
+  assert.strictEqual(regimeCal.getMonthlyExpiryDateIso('2024-12-10'), '2024-12-26', 'Pre-Sep-2025 monthly expiry must be Thursday');
+  assert.strictEqual(regimeCal.getMonthlyExpiryDateIso('2026-12-10'), '2026-12-29', 'Post-Sep-2025 monthly expiry must be last Tuesday');
+  const evOct = regimeCal.getEventRegimeForDate('2026-10-20');
+  assert.strictEqual(evOct.isEarningsSeason, true, 'Mid-Oct must flag EARNINGS_SEASON');
+  const evDecExp = regimeCal.getEventRegimeForDate('2026-12-29');
+  assert.strictEqual(evDecExp.isMonthlyExpiryDay, true, 'Monthly expiry Tuesday must flag MONTHLY_EXPIRY_DAY');
+
+  // 43b. Strictly T-1 NSE Delivery Ratio lookup (never peeks at targetDate's post-close CSV!)
+  const realDb43 = new DatabaseSync(':memory:');
+  ensureDeliverySchema(realDb43);
+  intradayMlMod.ensureTrainingSchema(realDb43);
+  const insDel = realDb43.prepare(`INSERT INTO nse_delivery_history (date_ist, symbol, deliv_per, deliv_qty, ttl_trd_qnty) VALUES (?, 'TRENT', ?, 1000, 2000)`);
+  for (let d = 1; d <= 10; d++) insDel.run(`2026-11-${String(d).padStart(2, '0')}`, 40.0);
+  insDel.run('2026-11-12', 60.0); // T-1 before 2026-11-13
+  insDel.run('2026-11-13', 95.0); // Same-day post-close (MUST be ignored on 2026-11-13!)
+  const dMap43 = intradayMlMod.getPriorDeliveryStatsMap(realDb43, ['TRENT']);
+  const dRes43 = intradayMlMod.lookupPriorDelivRatio(dMap43, 'TRENT', '2026-11-13');
+  assert.strictEqual(dRes43.priorDate, '2026-11-12', 'Delivery lookup MUST strictly use date_ist < targetDate');
+  assert.strictEqual(dRes43.delivPct, 60.0);
+  assert(dRes43.delivRatio20 > 1.3 && dRes43.delivRatio20 < 1.6);
+
+  // 43c. Fundamentals time-series history schema + 50-stock S6 universe + VETO bucket
+  fundMod43.ensureFundamentalsSchema(realDb43);
+  const tbls43 = realDb43.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all().map(r => r.name);
+  assert(tbls43.includes('macro_daily_history'), 'macro_daily_history table must exist');
+  assert(tbls43.includes('index_valuations_history'), 'index_valuations_history table must exist');
+  assert.strictEqual(intradayMod.NSE_INTRADAY_UNIVERSE.length, 50, 'S6 v2 must scan all 50 Nifty-50 constituents');
+  const led43 = intradayMod.getPaperLedgerSummary(misDb42, 15000);
+  assert(led43.byClaudeVerdict && led43.byClaudeVerdict.VETO !== undefined, 'byClaudeVerdict must expose VETO bucket');
+
+  console.log('✓ Test 43 Passed: Expiry Calendar, T-1 NSE Delivery Ratio, Macro Time-Series & 50-Stock S6 verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

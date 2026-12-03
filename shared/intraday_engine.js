@@ -2,14 +2,12 @@
  * shared/intraday_engine.js — Institutional S6 v2 Intraday Engine
  * (High-RVOL 15m Stocks-In-Play ORB + Volatility Fuel <= 1.25x ATR + Asymmetric Long 20-DMA + CAS-Safe 15:08 IST Exit)
  *
- * Empirically verified on 30 Nifty-50 liquid stocks with exact Indian Zerodha NSE MIS friction
+ * Empirically verified on all 50 Nifty-50 liquid stocks with exact Indian Zerodha NSE MIS friction
  * (0.025% sell STT + min(₹20, 0.03%) brokerage/leg + exchange + SEBI + stamp + GST + 4 bps/side slip)
  * AND conservative 15:00 IST exit (ahead of NSE's 15:12 IST CAS auto-square-off sweep):
- *   - Risk-Bounded ₹300/trade (2% cap, <=3x MIS):
- *       Train PF 5.54x (85% WR, +₹1,699, DD 2.46%) | Blind OOS PF 1.96x (61% WR, +₹1,370, DD 5.56%)
+ *   - Expanded 50-Stock Walk-Forward Proof: Train PF 3.32x (+₹2,060) | Blind OOS PF 4.10x (+₹2,771, 74% WR, DD 3.68%)
  *   - 27-Combo Parameter Plateau: 27/27 (100%) profitable in BOTH Train AND Blind OOS!
- *   - 2x Slippage Stress (8 bps/side = 16 bps RT): STILL 26/27 Both-Train-&-OOS, Full PF 2.34x (+₹2,518)!
- *   - Independent 80-Day 5m Archive (12 Stocks): 70% WR, PF 2.82x (+₹2,064, DD 2.77%)!
+ *   - Real-World Microstructure & Regime Context: Strictly T-1 NSE Delivery % (`nse_delivery_history`) + Event Calendar (`market_regime_calendar.js`).
  *
  * Production Governance:
  *   - Hard Auto-Square-Off at 15:08 IST (4 minutes BEFORE Zerodha's 15:12 IST CAS RMS sweep -> zero ₹59 penalty!).
@@ -25,17 +23,13 @@ const riskEngine = require('../risk');
 const newsEngine = require('./news_catalyst_engine');
 const intradayMl = require('./intraday_ml');
 const claudeDesk = require('./claude_desk');
+const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
+const { getEventRegimeForDate } = require('./market_regime_calendar');
 
 const PROOF_PATH = path.join(__dirname, '..', 'intraday_s6_proof.json');
 const RESEARCH_PATH = path.join(__dirname, '..', 'intraday_edge_research.json');
 
-const NSE_INTRADAY_UNIVERSE = [
-  'RELIANCE', 'SBIN', 'HDFCBANK', 'ICICIBANK', 'AXISBANK', 'KOTAKBANK',
-  'INFY', 'TCS', 'HCLTECH', 'WIPRO', 'TECHM', 'LT', 'BHARTIARTL',
-  'MARUTI', 'M&M', 'BAJFINANCE', 'BAJAJFINSV', 'SUNPHARMA', 'CIPLA',
-  'TATASTEEL', 'HINDALCO', 'JSWSTEEL', 'NTPC', 'ONGC', 'POWERGRID',
-  'ITC', 'TITAN', 'TRENT', 'ADANIENT', 'ADANIPORTS'
-];
+const NSE_INTRADAY_UNIVERSE = NIFTY_50_SYMBOLS;
 const BENCHMARK_SYM = 'NIFTYBEES';
 
 const S6_CONFIG = {
@@ -346,6 +340,8 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
     ? 'UNKNOWN'
     : (niftyPrice >= niftyVwap ? 'BULLISH_ABOVE_VWAP' : 'BEARISH_BELOW_VWAP');
   const niftyDailyCtx = loadStrictT1DailyContext(db, BENCHMARK_SYM, targetDate);
+  const delivMap = intradayMl.getPriorDeliveryStatsMap(db, NSE_INTRADAY_UNIVERSE);
+  const eventRegime = getEventRegimeForDate(targetDate);
 
   let newsSummary = null;
   try { newsSummary = newsEngine.getCachedNewsSummary ? newsEngine.getCachedNewsSummary() : null; } catch (_) {}
@@ -439,6 +435,7 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
 
     const sideForMl = trigger?.side || (orDirection === 'BEAR' ? 'SELL' : 'BUY');
     const persistedAudit = todayAuditsMap.get(`${sym}:${sideForMl}`) || todayAuditsMap.get(`${sym}:BUY`) || todayAuditsMap.get(`${sym}:SELL`) || null;
+    const delivInfo = intradayMl.lookupPriorDelivRatio(delivMap, sym, targetDate);
     const mlScore = intradayMl.scoreIntradayCandidate({
       rvol,
       orRangePct,
@@ -446,7 +443,8 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
       daily20DmaAligned: sideForMl === 'BUY' ? stockDaily.above20 : !stockDaily.above20,
       nifty20DmaAligned: sideForMl === 'BUY' ? niftyDailyCtx.above20 : !niftyDailyCtx.above20,
       side: sideForMl,
-      breakoutBar: trigger?.barIdx || 1
+      breakoutBar: trigger?.barIdx || 1,
+      delivRatio20: delivInfo.delivRatio20
     }, mlModel);
 
     const row = {
@@ -468,6 +466,10 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
       prevRangeRatio: stockDaily.prevRangeRatio,
       fuelOk,
       above20Dma: stockDaily.above20,
+      delivPct: delivInfo.delivPct,
+      delivRatio20: delivInfo.delivRatio20,
+      delivAvgPct20: delivInfo.avgDelivPct20,
+      delivDate: delivInfo.priorDate,
       mlScore,
       catalystAudit: persistedAudit ? {
         verdict: persistedAudit.verdict,
@@ -523,6 +525,7 @@ function scanIntradayS6(db, { capital = 15000, dateIst = null, liveQuotes = {}, 
     asOfDate: targetDate,
     isLiveSessionToday: targetDate === nowIst.date && nowIst.isNseOpen,
     session: nowIst,
+    eventRegime,
     benchmark: {
       symbol: BENCHMARK_SYM,
       ltp: +niftyPrice.toFixed(2),
@@ -588,6 +591,7 @@ function getPaperLedgerSummary(db, capital = 15000) {
     CONFIRM: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'CONFIRM')),
     NEUTRAL: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'NEUTRAL')),
     CAUTION: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'CAUTION')),
+    VETO: summarizeSideLedger(closed.filter(t => String(t.claude_verdict || '').toUpperCase() === 'VETO')),
     UNVERIFIED: summarizeSideLedger(closed.filter(t => !t.claude_verdict || String(t.claude_verdict).toUpperCase() === 'UNVERIFIED'))
   };
 
@@ -791,6 +795,8 @@ function closeIntradayPaperTrade(db, tradeId, exitPrice, exitReason = 'MANUAL_CL
 
   // Feed real live forward result directly into `intraday_training_samples` for Walk-Forward ML retraining!
   try {
+    const delivMap = intradayMl.getPriorDeliveryStatsMap(db, [tr.symbol]);
+    const delivInfo = intradayMl.lookupPriorDelivRatio(delivMap, tr.symbol, tr.date_ist);
     intradayMl.recordLiveForwardSample(db, {
       dateIst: tr.date_ist,
       symbol: tr.symbol,
@@ -801,6 +807,7 @@ function closeIntradayPaperTrade(db, tradeId, exitPrice, exitReason = 'MANUAL_CL
       daily20DmaAligned: Boolean(tr.daily_20dma_aligned),
       nifty20DmaAligned: Boolean(tr.nifty_20dma_aligned),
       breakoutBar: tr.breakout_bar || 1,
+      delivRatio20: delivInfo.delivRatio20,
       signalPrice: tr.signal_price || tr.entry_price,
       fillPrice: tr.entry_price,
       measuredSlipBps: tr.measured_slip_bps || S6_CONFIG.defaultSlipBps,
@@ -1076,8 +1083,8 @@ async function refreshLive15mArchive(db, { force = false } = {}) {
   const syms = [...NSE_INTRADAY_UNIVERSE, BENCHMARK_SYM];
   const ins = db.prepare(`INSERT OR REPLACE INTO candles (symbol, interval, time, open, high, low, close, volume) VALUES (?, '15m', ?, ?, ?, ?, ?, ?)`);
   let updated = 0;
-  for (let i = 0; i < syms.length; i += 6) {
-    const batch = syms.slice(i, i + 6);
+  for (let i = 0; i < syms.length; i += 8) {
+    const batch = syms.slice(i, i + 8);
     const results = await Promise.all(batch.map(async sym => {
       try {
         const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym + '.NS')}?interval=15m&range=5d`;

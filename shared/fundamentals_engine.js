@@ -150,6 +150,42 @@ function ensureFundamentalsSchema(db) {
       summary TEXT,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE IF NOT EXISTS index_valuations_history (
+      date_ist TEXT NOT NULL,
+      index_name TEXT NOT NULL,
+      close_price REAL DEFAULT 0,
+      pe REAL DEFAULT 0,
+      pe_pct REAL DEFAULT 50,
+      pb REAL DEFAULT 0,
+      pb_pct REAL DEFAULT 50,
+      div_yield_pct REAL DEFAULT 0,
+      earnings_yield_pct REAL DEFAULT 0,
+      erp_pct REAL DEFAULT 0,
+      valuation_regime TEXT DEFAULT 'FAIR_VALUE',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (date_ist, index_name)
+    );
+    CREATE TABLE IF NOT EXISTS macro_daily_history (
+      date_ist TEXT PRIMARY KEY,
+      us10y REAL DEFAULT 0,
+      us10y_chg5d REAL DEFAULT 0,
+      dxy REAL DEFAULT 0,
+      dxy_chg5d REAL DEFAULT 0,
+      usdinr REAL DEFAULT 0,
+      usdinr_chg5d REAL DEFAULT 0,
+      india_vix REAL DEFAULT 0,
+      gold_usd REAL DEFAULT 0,
+      silver_usd REAL DEFAULT 0,
+      crude_wti REAL DEFAULT 0,
+      brent_usd REAL DEFAULT 0,
+      gold_silver_ratio REAL DEFAULT 0,
+      brent_wti_spread REAL DEFAULT 0,
+      gold_tailwind_score INTEGER DEFAULT 0,
+      crude_tailwind_score INTEGER DEFAULT 0,
+      equity_macro_score INTEGER DEFAULT 0,
+      summary TEXT,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 }
 
@@ -312,6 +348,18 @@ async function refreshFundamentalsSnapshot(db, {
         erp_pct = excluded.erp_pct, valuation_regime = excluded.valuation_regime,
         window_from = excluded.window_from, window_to = excluded.window_to, updated_at = excluded.updated_at
     `);
+    const upsertVHist = db.prepare(`
+      INSERT INTO index_valuations_history (
+        date_ist, index_name, close_price, pe, pe_pct, pb, pb_pct,
+        div_yield_pct, earnings_yield_pct, erp_pct, valuation_regime, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(date_ist, index_name) DO UPDATE SET
+        close_price = excluded.close_price, pe = excluded.pe, pe_pct = excluded.pe_pct,
+        pb = excluded.pb, pb_pct = excluded.pb_pct, div_yield_pct = excluded.div_yield_pct,
+        earnings_yield_pct = excluded.earnings_yield_pct, erp_pct = excluded.erp_pct,
+        valuation_regime = excluded.valuation_regime, updated_at = excluded.updated_at
+    `);
+    const todayIst = getKolkataTime().dateStr;
     for (const v of vals) {
       const pe = Number(v.pe?.current || 0);
       const peMed = Number(v.pe?.median || 0);
@@ -323,11 +371,14 @@ async function refreshFundamentalsSnapshot(db, {
       const ey = pe > 0 ? +(100 / pe).toFixed(2) : 0;
       const erp = +(ey - INDIA_10Y_GSEC_YIELD_PCT).toFixed(2);
       const regime = classifyValuationRegime(pe, pePct, pbPct, v.index);
+      const nowIso = new Date().toISOString();
+      const valDateIst = /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '')) ? v.date : (v.date ? parseNseDateToIso(v.date) : todayIst);
       upsertV.run(
         v.index, v.date || '', Number(v.close || 0), pe, peMed, pePct,
         pb, pbMed, pbPct, dy, ey, erp, regime,
-        v.window_from || '', v.window_to || '', new Date().toISOString()
+        v.window_from || '', v.window_to || '', nowIso
       );
+      upsertVHist.run(valDateIst, v.index, Number(v.close || 0), pe, pePct, pb, pbPct, dy, ey, erp, regime, nowIso);
     }
   }
 
@@ -371,6 +422,30 @@ async function refreshFundamentalsSnapshot(db, {
         summary = excluded.summary, updated_at = excluded.updated_at
     `).run(
       macro.us10y, macro.us10yChg5d, macro.dxy, macro.dxyChg5d, macro.usdinr, macro.usdinrChg5d,
+      macro.indiaVix, macro.goldUsd, macro.silverUsd, macro.crudeWti, macro.brentUsd,
+      macro.goldSilverRatio, macro.brentWtiSpread, macro.goldTailwindScore,
+      macro.crudeTailwindScore, macro.equityMacroScore, macro.summary, macro.updatedAt
+    );
+    db.prepare(`
+      INSERT INTO macro_daily_history (
+        date_ist, us10y, us10y_chg5d, dxy, dxy_chg5d, usdinr, usdinr_chg5d, india_vix,
+        gold_usd, silver_usd, crude_wti, brent_usd, gold_silver_ratio, brent_wti_spread,
+        gold_tailwind_score, crude_tailwind_score, equity_macro_score, summary, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(date_ist) DO UPDATE SET
+        us10y = excluded.us10y, us10y_chg5d = excluded.us10y_chg5d,
+        dxy = excluded.dxy, dxy_chg5d = excluded.dxy_chg5d,
+        usdinr = excluded.usdinr, usdinr_chg5d = excluded.usdinr_chg5d,
+        india_vix = excluded.india_vix, gold_usd = excluded.gold_usd,
+        silver_usd = excluded.silver_usd, crude_wti = excluded.crude_wti,
+        brent_usd = excluded.brent_usd, gold_silver_ratio = excluded.gold_silver_ratio,
+        brent_wti_spread = excluded.brent_wti_spread,
+        gold_tailwind_score = excluded.gold_tailwind_score,
+        crude_tailwind_score = excluded.crude_tailwind_score,
+        equity_macro_score = excluded.equity_macro_score,
+        summary = excluded.summary, updated_at = excluded.updated_at
+    `).run(
+      getKolkataTime().dateStr, macro.us10y, macro.us10yChg5d, macro.dxy, macro.dxyChg5d, macro.usdinr, macro.usdinrChg5d,
       macro.indiaVix, macro.goldUsd, macro.silverUsd, macro.crudeWti, macro.brentUsd,
       macro.goldSilverRatio, macro.brentWtiSpread, macro.goldTailwindScore,
       macro.crudeTailwindScore, macro.equityMacroScore, macro.summary, macro.updatedAt

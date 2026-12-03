@@ -250,13 +250,14 @@ function trainDailyTailRiskModels(db) {
   };
 
   const macroMaps = mlBrain.loadMacroSeriesByDate(db);
+  const niftyDates = nRows.map(r => r.date).filter(d => gByDate.has(d) && d >= '2010-01-04');
   const commonDates = nRows.map(r => r.date).filter(d => gByDate.has(d) && d >= '2020-09-29');
 
-  const buildRiskDataset = (sym, closes, byDate, volThreshold = 14.5, ddThreshold = 0.04, includeCrossAsset = false) => {
+  const buildRiskDataset = (sym, closes, byDate, volThreshold = 14.5, ddThreshold = 0.04, includeCrossAsset = false, dateList = commonDates) => {
     const rows = [];
-    for (let di = 0; di < commonDates.length - 20; di++) {
-      const d = commonDates[di];
-      const dPrev10 = commonDates[Math.max(0, di - 10)];
+    for (let di = 0; di < dateList.length - 20; di++) {
+      const d = dateList[di];
+      const dPrev10 = dateList[Math.max(0, di - 10)];
       const b = byDate.get(d);
       if (!b || b.idx < 200 || b.idx + 20 >= closes.length) continue;
       const macroCtx = includeCrossAsset ? {
@@ -294,8 +295,8 @@ function trainDailyTailRiskModels(db) {
   const splitDate = '2024-01-01';
 
   // Purged Expanding Walk-Forward: refits every 63 trading days strictly on past rows (with 20-day purge gap!)
-  const runExpandingWalkForward = (sym, closes, byDate, volThreshold, includeCrossAsset = false, l2Lambda = 0.20) => {
-    const data = buildRiskDataset(sym, closes, byDate, volThreshold, 0.04, includeCrossAsset);
+  const runExpandingWalkForward = (sym, closes, byDate, volThreshold, includeCrossAsset = false, l2Lambda = 0.20, dateList = commonDates) => {
+    const data = buildRiskDataset(sym, closes, byDate, volThreshold, 0.04, includeCrossAsset, dateList);
     const featureNames = Object.keys(data[0].feats);
     const oosRows = data.filter(r => r.date >= splitDate);
     const oosProbs = [];
@@ -361,8 +362,8 @@ function trainDailyTailRiskModels(db) {
     return { model: latestModel, oosProbByDate, oosAlertThreshByDate, trainRange: `${data[0].date} → ${data[data.length - 1].date}`, oosRange: `${oosRows[0].date} → ${oosRows[oosRows.length - 1].date}` };
   };
 
-  const niftyHead = runExpandingWalkForward('NIFTYBEES', nCloses, nByDate, 14.5, true, 0.80);
-  const goldHead = runExpandingWalkForward('GOLDBEES', gCloses, gByDate, 16.5, false, 0.20);
+  const niftyHead = runExpandingWalkForward('NIFTYBEES', nCloses, nByDate, 14.5, true, 0.80, niftyDates);
+  const goldHead = runExpandingWalkForward('GOLDBEES', gCloses, gByDate, 16.5, false, 0.20, commonDates);
 
   // Blind Out-Of-Sample Portfolio Proof (2024-01-01 → 2026-12-01, 718 trading days)
   const oosDates = commonDates.filter(d => d >= splitDate);
