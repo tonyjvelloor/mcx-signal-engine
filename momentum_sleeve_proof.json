@@ -1,11 +1,12 @@
 {
   "ok": true,
-  "generatedAt": "2026-12-07T17:40:05.274Z",
+  "generatedAt": "2026-12-07T17:49:49.266Z",
   "config": {
     "strategyId": "DUAL_MOMENTUM_ML_NIFTY100_V4",
     "name": "Nifty-100 Top-4 Purged Walk-Forward ML + Vol-Target 15% Dual-Momentum V4 (₹0 Brok CNC)",
     "universeName": "NIFTY_100",
     "topK": 4,
+    "keepRankBuffer": 6,
     "mlRankWeight": 0.35,
     "mlPurgeDays": 65,
     "mlMinWarmupSamples": 1000,
@@ -48,47 +49,47 @@
   },
   "train11Y": {
     "dateRange": "2011-01-17 → 2021-12-31",
-    "finalEquityRs": 139794,
-    "returnPct": 832,
-    "cagrPct": 23.2,
+    "finalEquityRs": 139066,
+    "returnPct": 827.1,
+    "cagrPct": 23.1,
     "niftyCagrPct": 11.7,
-    "alphaCagrPct": 11.5,
-    "maxDdPct": 15.1,
-    "calmar": 1.54,
-    "winMonthsPct": 66
-  },
-  "blindOos5Y": {
-    "dateRange": "2022-01-03 → 2026-12-07",
-    "finalEquityRs": 46205,
-    "returnPct": 208,
-    "cagrPct": 26.3,
-    "niftyCagrPct": 9.5,
-    "alphaCagrPct": 16.8,
+    "alphaCagrPct": 11.4,
     "maxDdPct": 15,
-    "calmar": 1.75,
-    "winMonthsPct": 59
-  },
-  "blindOos3Y": {
-    "dateRange": "2024-01-01 → 2026-12-07",
-    "finalEquityRs": 31078,
-    "returnPct": 107.2,
-    "cagrPct": 29,
-    "niftyCagrPct": 7.4,
-    "alphaCagrPct": 21.6,
-    "maxDdPct": 18.8,
     "calmar": 1.54,
     "winMonthsPct": 69
   },
+  "blindOos5Y": {
+    "dateRange": "2022-01-03 → 2026-12-07",
+    "finalEquityRs": 46667,
+    "returnPct": 211.1,
+    "cagrPct": 26.6,
+    "niftyCagrPct": 9.5,
+    "alphaCagrPct": 17.1,
+    "maxDdPct": 15,
+    "calmar": 1.77,
+    "winMonthsPct": 64
+  },
+  "blindOos3Y": {
+    "dateRange": "2024-01-01 → 2026-12-07",
+    "finalEquityRs": 31910,
+    "returnPct": 112.7,
+    "cagrPct": 30.2,
+    "niftyCagrPct": 7.4,
+    "alphaCagrPct": 22.8,
+    "maxDdPct": 17.8,
+    "calmar": 1.7,
+    "winMonthsPct": 71
+  },
   "full16Y": {
     "dateRange": "2011-01-17 → 2026-12-07",
-    "finalEquityRs": 338981,
-    "returnPct": 2159.9,
-    "cagrPct": 22.2,
+    "finalEquityRs": 306156,
+    "returnPct": 1941,
+    "cagrPct": 21.5,
     "niftyCagrPct": 11.1,
-    "alphaCagrPct": 11.1,
+    "alphaCagrPct": 10.4,
     "maxDdPct": 23,
-    "calmar": 0.96,
-    "winMonthsPct": 67
+    "calmar": 0.93,
+    "winMonthsPct": 69
   },
   "v3Comparison": {
     "train11Y": {

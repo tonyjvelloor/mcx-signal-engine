@@ -40,6 +40,7 @@ const MOMENTUM_CONFIG = {
   name: 'Nifty-100 Top-4 Purged Walk-Forward ML + Vol-Target 15% Dual-Momentum V4 (₹0 Brok CNC)',
   universeName: 'NIFTY_100',
   topK: 4,
+  keepRankBuffer: 6,        // V4.1 Rank-Hysteresis: Buy Top-4, hold until drops outside Top-6 (-15% turnover & tax!)
   mlRankWeight: 0.35,       // 65% V3 Multi-Horizon rank + 35% Purged 4F-ML rank (smooth 16Y/OOS plateau)
   mlPurgeDays: 65,          // Strict 65-trading-day purge gap before training cutoff (63d fwd label + 2d buffer)
   mlMinWarmupSamples: 1000, // Require >= 1,000 Nifty-100 stock-months before engaging ML weights
@@ -120,6 +121,34 @@ function computeVolTargetWeights({ hasEq, goldAbove35, niftyVol60d, goldVol60d }
   return { eqWt, gWt, cashWt };
 }
 
+function selectWithRankBuffer(ranked, topK, heldSymbols = [], keepRankBuffer = MOMENTUM_CONFIG.keepRankBuffer) {
+  if (!Array.isArray(ranked) || !ranked.length || topK <= 0) return [];
+  const heldSet = new Set(Array.isArray(heldSymbols) ? heldSymbols : [...heldSymbols]);
+  const bufLimit = Math.max(topK, Number(keepRankBuffer) || topK);
+  if (heldSet.size === 0 || bufLimit <= topK) {
+    return ranked.slice(0, topK).map(item => ({ ...item, retainedByBuffer: false }));
+  }
+  const keepPool = new Set(ranked.slice(0, bufLimit).map(item => item.symbol || item.s));
+  const selected = [];
+  const chosenSet = new Set();
+  for (let idx = 0; idx < ranked.length && selected.length < topK; idx++) {
+    const item = ranked[idx];
+    const sym = item.symbol || item.s;
+    if (heldSet.has(sym) && keepPool.has(sym)) {
+      selected.push({ ...item, retainedByBuffer: idx >= topK });
+      chosenSet.add(sym);
+    }
+  }
+  for (const item of ranked) {
+    if (selected.length >= topK) break;
+    const sym = item.symbol || item.s;
+    if (chosenSet.has(sym)) continue;
+    selected.push({ ...item, retainedByBuffer: false });
+    chosenSet.add(sym);
+  }
+  return selected;
+}
+
 function loadDailySeriesMap(db, symbol, minDate = '2009-01-01') {
   const rows = db.prepare(`
     SELECT date, close FROM daily_candles
@@ -150,7 +179,9 @@ function loadCachedMomentumProof() {
 function evaluateMomentumSleeve(db, {
   capital = 15000,
   topK = MOMENTUM_CONFIG.topK,
-  momentumWeight = null,   // If null, uses V3 Dynamic Vol-Target 15%; if number, uses explicit fixed weight
+  keepRankBuffer = MOMENTUM_CONFIG.keepRankBuffer,
+  currentHeldSymbols = null,
+  momentumWeight = null,   // If null, uses V3/V4 Dynamic Vol-Target 15%; if number, uses explicit fixed weight
   maxPricePerShareRs = MOMENTUM_CONFIG.maxPricePerShareRs,
   liveQuotes = {}
 } = {}) {
@@ -277,8 +308,18 @@ function evaluateMomentumSleeve(db, {
   const breadthOk = breadth50Ratio >= MOMENTUM_CONFIG.minBreadth50Pct;
   const riskOnOk = niftyAbove50 && breadthOk;
 
-  const selected = riskOnOk ? ranked.slice(0, topK) : [];
-  const runnerUps = ranked.slice(selected.length, selected.length + 7);
+  let heldList = Array.isArray(currentHeldSymbols) ? currentHeldSymbols : null;
+  if (heldList === null) {
+    try {
+      heldList = db.prepare(`SELECT symbol FROM momentum_shadow_positions WHERE status = 'OPEN' AND sleeve_role = 'MOMENTUM_LEADER'`).all().map(r => r.symbol);
+    } catch (_) {
+      heldList = [];
+    }
+  }
+
+  const selected = riskOnOk ? selectWithRankBuffer(ranked, topK, heldList, keepRankBuffer) : [];
+  const selectedSet = new Set(selected.map(s => s.symbol));
+  const runnerUps = ranked.filter(r => !selectedSet.has(r.symbol)).slice(0, 7);
 
   let activeMomWeight, activeGoldWeight, activeCashWeight;
   if (momentumWeight != null && Number.isFinite(Number(momentumWeight))) {
@@ -354,6 +395,7 @@ function evaluateMomentumSleeve(db, {
       active: Boolean(liveMlModel),
       universe: 'NIFTY_100',
       topK,
+      keepRankBuffer,
       maxPricePerShareRs,
       mlRankWeightPct: Math.round(MOMENTUM_CONFIG.mlRankWeight * 100),
       oosAuc: mlArtifact?.validation?.oosAuc ?? null,
@@ -664,7 +706,9 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
             } else {
               scored.sort((a, b) => b.score - a.score);
             }
-            nextSyms = scored.slice(0, topK);
+            nextSyms = useV4
+              ? selectWithRankBuffer(scored, topK, [...heldMap.keys()], MOMENTUM_CONFIG.keepRankBuffer)
+              : scored.slice(0, topK);
           }
         }
 
@@ -1034,6 +1078,7 @@ module.exports = {
   ML_FEATURE_NAMES,
   calcAnnualizedVol,
   computeVolTargetWeights,
+  selectWithRankBuffer,
   trainMomentumMlModel,
   loadCachedMomentumMlModel,
   evaluateMomentumSleeve,

@@ -2517,5 +2517,27 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(ev50.topLeaders[0].symbol, 'PNB', 'Strongest Nifty-100 leader must rank #1');
   assert.strictEqual(ev50.v4MlEngine.universe, 'NIFTY_100');
 
-  console.log('✓ Test 50 Passed: Dual-Momentum V4 (Nifty-100 Top-4 <=₹2,800 & Purged 4F-ML Hybrid Engine) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 50 Passed: Dual-Momentum V4 (Nifty-100 Top-4 <=₹2,800 & Purged 4F-ML Hybrid Engine) verified.');
+
+  // =========================================================================
+  // 51. Dual-Momentum V4.1 Keep-Top-6 Rank-Hysteresis Buffer (Churn & Tax Reduction)
+  // =========================================================================
+  assert.strictEqual(momMod46.MOMENTUM_CONFIG.keepRankBuffer, 6, 'V4.1 keepRankBuffer must be Top-6');
+  const mockRanked51 = [
+    { symbol: 'NEW1', score: 2.0 },
+    { symbol: 'NEW2', score: 1.9 },
+    { symbol: 'NEW3', score: 1.8 },
+    { symbol: 'NEW4', score: 1.7 },
+    { symbol: 'HELD_AT_5', score: 1.6 },
+    { symbol: 'HELD_AT_6', score: 1.5 },
+    { symbol: 'HELD_AT_7', score: 1.4 }
+  ];
+  const buffered51 = momMod46.selectWithRankBuffer(mockRanked51, 4, ['HELD_AT_5', 'HELD_AT_6', 'HELD_AT_7'], 6);
+  assert.strictEqual(buffered51.length, 4, 'Must select exactly Top-4 slots');
+  assert(buffered51.some(x => x.symbol === 'HELD_AT_5' && x.retainedByBuffer === true), 'Held stock at rank #5 must be retained by Top-6 buffer');
+  assert(buffered51.some(x => x.symbol === 'HELD_AT_6' && x.retainedByBuffer === true), 'Held stock at rank #6 must be retained by Top-6 buffer');
+  assert(!buffered51.some(x => x.symbol === 'HELD_AT_7'), 'Held stock falling to rank #7 must rotate out');
+  assert(buffered51.some(x => x.symbol === 'NEW1') && buffered51.some(x => x.symbol === 'NEW2'), 'Remaining 2 slots must fill from highest-ranked fresh leaders');
+
+  console.log('✓ Test 51 Passed: Dual-Momentum V4.1 Keep-Top-6 Rank-Hysteresis Buffer verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

@@ -1,5 +1,5 @@
 {
-  "trainedAt": "2026-12-07T10:55:16.007Z",
+  "trainedAt": "2026-12-07T17:47:50.553Z",
   "modelType": "RIDGE_LOGIT_L2_WALK_FORWARD",
   "l2Lambda": 15,
   "featureNames": [
