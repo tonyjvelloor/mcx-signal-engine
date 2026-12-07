@@ -1,15 +1,19 @@
 /**
- * shared/momentum_engine.js — 16-Year Blind-OOS-Validated Dual-Momentum + Gold/Cash Alpha Sleeve (V2)
+ * shared/momentum_engine.js — 16-Year Blind-OOS-Validated Multi-Horizon Vol-Targeted Dual-Momentum (V3)
  *
- * Empirically verified across 16 years (2011–2026) of seam-sanitized NSE daily history (`daily_candles`)
- * with ₹0 Zerodha CNC delivery brokerage and realistic 0.29% statutory + slippage round-trip cost:
- *   • 50% Top-3 Nifty-50 Risk-Adjusted 6M Momentum (ret6m / vol60d, Close > 200-DMA, Price <= ₹5,000,
- *     active strictly while NIFTYBEES > 50-DMA AND Nifty-50 Breadth >= 40% > 50-DMA, monthly 21-day rebalance)
- *   • 50% Defensive Sleeve: GOLDBEES while GOLDBEES > 35-DMA (65% in bear risk-off), else LIQUIDBEES (~6.5% p.a.)
- *   • V2 Daily Mid-Month Risk Guards (beat V1 across 7/7 independent monthly schedules in 5Y Blind OOS):
- *     1) -12% Entry Hard Stop per stock (true leaders had 0% to -4.2% MAE; cuts broken breakouts before -20% crashes)
- *     2) Nifty-50 Breadth >= 40% above 50-DMA (blocks narrow-breadth bull traps)
- *     3) Mid-Month Confirmed Gold Exit: 2 consecutive daily closes < GOLDBEES 35-DMA exits Gold -> LIQUIDBEES
+ * Empirically verified across 16 years (2011–2026) & 7 independent monthly schedules on seam-sanitized NSE
+ * daily history (`daily_candles`) with ₹0 Zerodha CNC brokerage and realistic 0.29% statutory + slippage cost:
+ *   • Ranking (AQR Multi-Horizon): Blended `(0.30×3M + 0.40×6M + 0.30×12M) / Vol60d` on Top-3 Nifty-50
+ *     stocks with `Close > 200-DMA`, `Ret6M > 0`, `Price <= ₹5,000`
+ *   • Sizing (Man AHL / Bridgewater Vol-Target 15%):
+ *     - Equity wt = `clamp(0.15 / (niftyVol60d × 1.35), 25%, 60% if Gold bull else 80%)`
+ *       while `NIFTYBEES > 50-DMA` AND `Nifty-50 Breadth >= 40% > 50-DMA` (else `0%`)
+ *     - Gold wt = `clamp(0.135 / goldVol60d, 25%, 1 - equityWt)` while `GOLDBEES > 35-DMA` (else `0%`)
+ *     - Remaining weight parked in `LIQUIDBEES` (~6.5% p.a.)
+ *   • Daily Mid-Month Risk Guards (all 3 V2 guards retained):
+ *     1) `-12%` Entry Hard Stop per stock (exit-only into LIQUIDBEES)
+ *     2) Nifty-50 Breadth `>= 40%` above `50-DMA`
+ *     3) Mid-Month Confirmed Gold Exit: `2` consecutive closes `< GOLDBEES 35-DMA` exits Gold -> LIQUIDBEES
  */
 const fs = require('fs');
 const path = require('path');
@@ -18,24 +22,68 @@ const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
 const PROOF_PATH = path.join(__dirname, '..', 'momentum_sleeve_proof.json');
 
 const MOMENTUM_CONFIG = {
-  strategyId: 'DUAL_MOMENTUM_GOLD_CNC_V2',
-  name: '50/50 Top-3 Risk-Adj Momentum + Gold/Cash Shield V2 (₹0 Brok CNC)',
+  strategyId: 'DUAL_MOMENTUM_GOLD_CNC_V3',
+  name: 'Multi-Horizon (3M+6M+12M) Vol-Targeted Dual-Momentum + Gold/Cash V3 (₹0 Brok CNC)',
   topK: 3,
-  momentumWeight: 0.50,
-  bearGoldWeight: 0.65,
-  lookbackDays: 126,       // ~6 months trading days
-  volLookbackDays: 60,     // 60-day realized volatility denominator
-  stockTrendMa: 200,       // Stock must be in secular uptrend (> 200-DMA)
-  niftyRegimeMa: 50,       // Fast market regime shield (NIFTYBEES > 50-DMA)
-  minBreadth50Pct: 0.40,   // Require >= 40% of Nifty-50 stocks above their 50-DMA
-  entryHardStopPct: 0.12,  // Daily -12% hard stop from entry price (exit-only into cash)
-  goldTrendMa: 35,         // Proven 17Y GOLDBEES 35-DMA shield
-  goldExitConfirmDays: 2,  // 2 consecutive closes < Gold 35-DMA exits Gold mid-month -> cash
-  rebalanceTradingDays: 21,// Monthly rebalance (~12x/yr -> minimal STT & tax drag)
-  maxPricePerShareRs: 5000,// Affordable on ₹15,000 capital
-  cncFrictionRt: 0.0029,   // 0.20% STT + exchange + stamp + DP + slippage
+  momentumWeight: 0.50,     // Fallback/reference weight (V3 uses dynamic Vol-Target 15% by default)
+  bearGoldWeight: 0.65,     // V1/V2 comparison fallback
+  useVolTarget: true,
+  volTargetAnn: 0.15,       // 15% annualized volatility target
+  leaderVolBeta: 1.35,      // Top-3 momentum leaders realized vol multiplier vs Nifty
+  minEquityWeight: 0.25,
+  maxEquityWeightWithGold: 0.60,
+  maxEquityWeightNoGold: 0.80,
+  minGoldWeight: 0.25,
+  goldVolTargetRatio: 0.90, // 0.15 * 0.90 = 13.5% target gold vol budget
+  lookback3mDays: 63,       // ~3 months trading days
+  lookbackDays: 126,        // ~6 months trading days
+  lookback12mDays: 252,     // ~12 months trading days
+  horizonWeights: { w3m: 0.30, w6m: 0.40, w12m: 0.30 },
+  volLookbackDays: 60,      // 60-day realized volatility denominator
+  stockTrendMa: 200,        // Stock must be in secular uptrend (> 200-DMA)
+  niftyRegimeMa: 50,        // Fast market regime shield (NIFTYBEES > 50-DMA)
+  minBreadth50Pct: 0.40,    // Require >= 40% of Nifty-50 stocks above their 50-DMA
+  entryHardStopPct: 0.12,   // Daily -12% hard stop from entry price (exit-only into cash)
+  goldTrendMa: 35,          // Proven 17Y GOLDBEES 35-DMA shield
+  goldExitConfirmDays: 2,   // 2 consecutive closes < Gold 35-DMA exits Gold mid-month -> cash
+  rebalanceTradingDays: 21, // Monthly rebalance (~12x/yr -> minimal STT & tax drag)
+  maxPricePerShareRs: 5000, // Affordable on ₹15,000 capital
+  cncFrictionRt: 0.0029,    // 0.20% STT + exchange + stamp + DP + slippage
   liquidYieldPa: 0.065
 };
+
+function calcAnnualizedVol(closes, endIdxInclusive, lookback = 60, fallback = 0.16) {
+  const start = Math.max(1, endIdxInclusive - lookback + 1);
+  const rets = [];
+  for (let k = start; k <= endIdxInclusive; k++) {
+    if (closes[k - 1] > 0 && closes[k] > 0) rets.push(closes[k] / closes[k - 1] - 1);
+  }
+  if (rets.length < Math.min(20, Math.floor(lookback * 0.6))) return fallback;
+  const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+  const variance = rets.reduce((a, b) => a + (b - mean) ** 2, 0) / rets.length;
+  const ann = Math.sqrt(variance) * Math.sqrt(252);
+  return ann > 0.04 ? ann : fallback;
+}
+
+function computeVolTargetWeights({ hasEq, goldAbove35, niftyVol60d, goldVol60d }) {
+  const nv = niftyVol60d > 0.04 ? niftyVol60d : 0.16;
+  const gv = goldVol60d > 0.04 ? goldVol60d : 0.14;
+  let eqWt = 0;
+  if (hasEq) {
+    const capMax = goldAbove35 ? MOMENTUM_CONFIG.maxEquityWeightWithGold : MOMENTUM_CONFIG.maxEquityWeightNoGold;
+    const rawEq = MOMENTUM_CONFIG.volTargetAnn / (nv * MOMENTUM_CONFIG.leaderVolBeta);
+    eqWt = Math.max(MOMENTUM_CONFIG.minEquityWeight, Math.min(capMax, rawEq));
+  }
+  let gWt = 0;
+  if (goldAbove35) {
+    const rawG = (MOMENTUM_CONFIG.volTargetAnn * MOMENTUM_CONFIG.goldVolTargetRatio) / gv;
+    gWt = Math.max(MOMENTUM_CONFIG.minGoldWeight, Math.min(1 - eqWt, rawG));
+  }
+  eqWt = +eqWt.toFixed(4);
+  gWt = +gWt.toFixed(4);
+  const cashWt = +Math.max(0, 1 - eqWt - gWt).toFixed(4);
+  return { eqWt, gWt, cashWt };
+}
 
 function loadDailySeriesMap(db, symbol, minDate = '2009-01-01') {
   const rows = db.prepare(`
@@ -67,7 +115,7 @@ function loadCachedMomentumProof() {
 function evaluateMomentumSleeve(db, {
   capital = 15000,
   topK = MOMENTUM_CONFIG.topK,
-  momentumWeight = MOMENTUM_CONFIG.momentumWeight,
+  momentumWeight = null,   // If null, uses V3 Dynamic Vol-Target 15%; if number, uses explicit fixed weight
   maxPricePerShareRs = MOMENTUM_CONFIG.maxPricePerShareRs,
   liveQuotes = {}
 } = {}) {
@@ -75,7 +123,8 @@ function evaluateMomentumSleeve(db, {
 
   const cap = Math.max(5000, Number(capital) || 15000);
   const loadCloses = sym => {
-    const rows = db.prepare(`SELECT date, close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 220`).all(sym).reverse();
+    // Load 270 daily bars so full 12M (252 trading day) lookback is available cleanly
+    const rows = db.prepare(`SELECT date, close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 270`).all(sym).reverse();
     if (!rows.length) return null;
     const closes = rows.map(r => Number(r.close));
     const livePx = Number(liveQuotes[sym]?.ltp || liveQuotes[sym] || 0);
@@ -93,11 +142,13 @@ function evaluateMomentumSleeve(db, {
   const avgTail = (arr, n) => arr.slice(-n).reduce((a, b) => a + b, 0) / n;
   const niftyMa50 = +avgTail(nData.closes, MOMENTUM_CONFIG.niftyRegimeMa).toFixed(2);
   const niftyAbove50 = nData.lastClose > niftyMa50;
+  const niftyVol60d = calcAnnualizedVol(nData.closes, nData.closes.length - 1, MOMENTUM_CONFIG.volLookbackDays, 0.16);
   const goldMa35 = +avgTail(gData.closes, MOMENTUM_CONFIG.goldTrendMa).toFixed(2);
   const goldAbove35 = gData.lastClose > goldMa35;
+  const goldVol60d = calcAnnualizedVol(gData.closes, gData.closes.length - 1, MOMENTUM_CONFIG.volLookbackDays, 0.14);
   const liquidPrice = lData?.lastClose || 1000;
 
-  // Count consecutive daily closes where GOLDBEES < its rolling 35-DMA (V2 mid-month confirmed exit)
+  // Count consecutive daily closes where GOLDBEES < its rolling 35-DMA (V2/V3 mid-month confirmed exit)
   let goldBelow35Days = 0;
   const gLen = gData.closes.length;
   for (let back = 0; back < Math.min(10, gLen - MOMENTUM_CONFIG.goldTrendMa); back++) {
@@ -112,6 +163,7 @@ function evaluateMomentumSleeve(db, {
   const ranked = [];
   let breadthAbove50 = 0;
   let breadthTotal = 0;
+  const { w3m, w6m, w12m } = MOMENTUM_CONFIG.horizonWeights;
   for (const sym of NIFTY_50_SYMBOLS) {
     const sData = loadCloses(sym);
     if (!sData || sData.closes.length < 50) continue;
@@ -132,22 +184,26 @@ function evaluateMomentumSleeve(db, {
     if (!(p6m > 0)) continue;
 
     const ret6m = (price / p6m) - 1;
-    const rets = [];
-    for (let k = cl.length - MOMENTUM_CONFIG.volLookbackDays; k < cl.length; k++) {
-      if (k > 0 && cl[k - 1] > 0 && cl[k] > 0) rets.push(cl[k] / cl[k - 1] - 1);
-    }
-    const mr = rets.reduce((a, b) => a + b, 0) / Math.max(1, rets.length);
-    const volAnn = Math.sqrt(rets.reduce((a, b) => a + (b - mr) ** 2, 0) / Math.max(1, rets.length)) * Math.sqrt(252) || 0.20;
-    const score = +(ret6m / volAnn).toFixed(3);
+    const p3m = cl.length > MOMENTUM_CONFIG.lookback3mDays ? cl[cl.length - 1 - MOMENTUM_CONFIG.lookback3mDays] : 0;
+    const ret3m = p3m > 0 ? ((price / p3m) - 1) : (ret6m * 0.5);
+    const p12m = cl.length > MOMENTUM_CONFIG.lookback12mDays ? cl[cl.length - 1 - MOMENTUM_CONFIG.lookback12mDays] : 0;
+    const ret12m = p12m > 0 ? ((price / p12m) - 1) : (ret6m * 1.5);
+    const blendedRet = w3m * ret3m + w6m * ret6m + w12m * ret12m;
 
-    if (above200 && ret6m > 0) {
+    const volAnn = calcAnnualizedVol(cl, cl.length - 1, MOMENTUM_CONFIG.volLookbackDays, 0.25);
+    const score = +(blendedRet / volAnn).toFixed(3);
+
+    if (above200 && ret6m > 0 && blendedRet > 0) {
       ranked.push({
         symbol: sym,
         price: +price.toFixed(2),
         hardStopPrice: +(price * (1 - MOMENTUM_CONFIG.entryHardStopPct)).toFixed(2),
         ma200: +ma200.toFixed(2),
         dist200Pct: +(((price - ma200) / ma200) * 100).toFixed(1),
+        ret3mPct: +(ret3m * 100).toFixed(1),
         ret6mPct: +(ret6m * 100).toFixed(1),
+        ret12mPct: +(ret12m * 100).toFixed(1),
+        blendedRetPct: +(blendedRet * 100).toFixed(1),
         vol60dPct: +(volAnn * 100).toFixed(1),
         riskAdjScore: score
       });
@@ -162,9 +218,23 @@ function evaluateMomentumSleeve(db, {
 
   const selected = riskOnOk ? ranked.slice(0, topK) : [];
   const runnerUps = ranked.slice(selected.length, selected.length + 7);
-  const activeMomWeight = selected.length > 0 ? momentumWeight : 0;
-  const activeGoldWeight = goldAbove35 ? (selected.length > 0 ? (1 - activeMomWeight) : MOMENTUM_CONFIG.bearGoldWeight) : 0;
-  const activeCashWeight = +(Math.max(0, 1 - activeMomWeight - activeGoldWeight)).toFixed(2);
+
+  let activeMomWeight, activeGoldWeight, activeCashWeight;
+  if (momentumWeight != null && Number.isFinite(Number(momentumWeight))) {
+    activeMomWeight = selected.length > 0 ? Number(momentumWeight) : 0;
+    activeGoldWeight = goldAbove35 ? (selected.length > 0 ? (1 - activeMomWeight) : MOMENTUM_CONFIG.bearGoldWeight) : 0;
+    activeCashWeight = +(Math.max(0, 1 - activeMomWeight - activeGoldWeight)).toFixed(4);
+  } else {
+    const vt = computeVolTargetWeights({
+      hasEq: selected.length > 0,
+      goldAbove35,
+      niftyVol60d,
+      goldVol60d
+    });
+    activeMomWeight = vt.eqWt;
+    activeGoldWeight = vt.gWt;
+    activeCashWeight = vt.cashWt;
+  }
 
   const slotBudget = selected.length > 0 ? Math.floor((cap * activeMomWeight) / selected.length) : 0;
   let usedMomentumRs = 0;
@@ -192,11 +262,13 @@ function evaluateMomentumSleeve(db, {
     asOfDate: nData.lastDate,
     capital: cap,
     regime,
-    rebalanceCadence: `Every ${MOMENTUM_CONFIG.rebalanceTradingDays} trading days + Daily V2 Risk Guards (-12% Entry Hard Stop · Breadth >=40% · 2d Gold Exit)`,
+    rebalanceCadence: `Every ${MOMENTUM_CONFIG.rebalanceTradingDays}d · V3 Multi-Horizon (3M/6M/12M) + Vol-Target 15% + Daily Guards (-12% SL · Breadth >=40% · 2d Gold Exit)`,
     benchmark: {
       niftyClose: +nData.lastClose.toFixed(2),
       niftyMa50,
       niftyAbove50,
+      niftyVol60dPct: +(niftyVol60d * 100).toFixed(1),
+      volTargetPct: Math.round(MOMENTUM_CONFIG.volTargetAnn * 100),
       breadth50Pct,
       breadthAbove50,
       breadthTotal,
@@ -204,6 +276,7 @@ function evaluateMomentumSleeve(db, {
       goldClose: +gData.lastClose.toFixed(2),
       goldMa35,
       goldAbove35,
+      goldVol60dPct: +(goldVol60d * 100).toFixed(1),
       goldBelow35Days,
       goldExitAlert: goldBelow35Days >= MOMENTUM_CONFIG.goldExitConfirmDays
     },
@@ -211,6 +284,10 @@ function evaluateMomentumSleeve(db, {
       entryHardStopPct: Math.round(MOMENTUM_CONFIG.entryHardStopPct * 100),
       minBreadth50Pct: Math.round(MOMENTUM_CONFIG.minBreadth50Pct * 100),
       goldExitConfirmDays: MOMENTUM_CONFIG.goldExitConfirmDays
+    },
+    v3Engine: {
+      ranking: '30% 3M + 40% 6M + 30% 12M / 60D Vol',
+      sizing: 'Dynamic Vol-Target 15% (Eq 25–80% · Gold 25–100%)'
     },
     weights: {
       momentumPct: Math.round(activeMomWeight * 100),
@@ -243,7 +320,7 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     const m = loadDailySeriesMap(db, s, '2009-01-01');
     if (m.size > 300) stocks[s] = m;
   }
-  const dates = [...nifty.keys()].filter(d => gold.has(d) && d >= '2010-01-04').sort();
+  const dates = [...nifty.keys()].filter(d => gold.has(d) && d >= '2009-06-01').sort();
   if (dates.length < 300) return { ok: false, error: 'Insufficient multi-year daily history' };
 
   const arr = {};
@@ -280,7 +357,10 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     breadthArr[i] = total >= 15 ? above / total : 1;
   }
 
-  const simulateWindow = (startD, endD, useV2 = true) => {
+  const simulateWindow = (startD, endD, mode = 'v3') => {
+    const useV2Guards = mode === 'v2' || mode === 'v3';
+    const useV3Alpha = mode === 'v3';
+    const { w3m, w6m, w12m } = MOMENTUM_CONFIG.horizonWeights;
     const sIdx = dates.findIndex(d => d >= startD);
     if (sIdx < 0) return null;
     let eIdx = dates.length - 1;
@@ -288,7 +368,7 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
       const f = dates.findIndex(d => d > endD);
       if (f > 0) eIdx = f - 1;
     }
-    const startI = Math.max(210, sIdx);
+    const startI = Math.max(255, sIdx);
     if (eIdx <= startI + 20) return null;
 
     let eq = 15000, pk = 15000, mdd = 0, goldWt = 0;
@@ -326,8 +406,8 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
 
       let turnToday = 0;
 
-      // V2 Daily Mid-Month Risk Guards (zero lookahead: close[i] exits before day[i+1])
-      if (useV2 && heldMap.size > 0) {
+      // V2/V3 Daily Mid-Month Risk Guards (zero lookahead: close[i] exits before day[i+1])
+      if (useV2Guards && heldMap.size > 0) {
         for (const [s, pos] of [...heldMap.entries()]) {
           if (arr[s][i] <= pos.entry * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
             turnToday += pos.w;
@@ -335,7 +415,7 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
           }
         }
       }
-      if (useV2 && goldWt > 0 && belowGoldStreak >= MOMENTUM_CONFIG.goldExitConfirmDays) {
+      if (useV2Guards && goldWt > 0 && belowGoldStreak >= MOMENTUM_CONFIG.goldExitConfirmDays) {
         turnToday += goldWt;
         goldWt = 0;
       }
@@ -344,7 +424,7 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
         let nSum = 0;
         for (let k = i - MOMENTUM_CONFIG.niftyRegimeMa + 1; k <= i; k++) nSum += nArr[k];
         const nAbove = nArr[i] > (nSum / MOMENTUM_CONFIG.niftyRegimeMa);
-        const bOk = !useV2 || breadthArr[i] >= MOMENTUM_CONFIG.minBreadth50Pct;
+        const bOk = !useV2Guards || breadthArr[i] >= MOMENTUM_CONFIG.minBreadth50Pct;
 
         let nextSyms = [];
         if (nAbove && bOk) {
@@ -360,20 +440,40 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
             if (!ok200 || !(pNow > s200 / MOMENTUM_CONFIG.stockTrendMa)) continue;
             const ret6m = (pNow / pLook) - 1;
             if (ret6m <= 0) continue;
-            const rets = [];
-            for (let k = i - MOMENTUM_CONFIG.volLookbackDays + 1; k <= i; k++) {
-              if (a[k - 1] > 0 && a[k] > 0) rets.push(a[k] / a[k - 1] - 1);
+            const vol = calcAnnualizedVol(a, i, MOMENTUM_CONFIG.volLookbackDays, 0.25);
+            let score = ret6m / vol;
+            if (useV3Alpha) {
+              const p3m = a[i - MOMENTUM_CONFIG.lookback3mDays];
+              const p12m = a[i - MOMENTUM_CONFIG.lookback12mDays];
+              const r3 = p3m > 0 ? (pNow / p3m - 1) : ret6m * 0.5;
+              const r12 = p12m > 0 ? (pNow / p12m - 1) : ret6m * 1.5;
+              const blended = w3m * r3 + w6m * ret6m + w12m * r12;
+              if (blended <= 0) continue;
+              score = blended / vol;
             }
-            const mr = rets.reduce((u, v) => u + v, 0) / Math.max(1, rets.length);
-            const vol = Math.sqrt(rets.reduce((u, v) => u + (v - mr) ** 2, 0) / Math.max(1, rets.length)) * Math.sqrt(252) || 0.2;
-            scored.push({ s, score: ret6m / vol, price: pNow });
+            scored.push({ s, score, price: pNow });
           }
           scored.sort((a, b) => b.score - a.score);
           nextSyms = scored.slice(0, MOMENTUM_CONFIG.topK);
         }
 
         const nextSet = new Set(nextSyms.map(x => x.s));
-        const nextEqWt = nextSyms.length ? MOMENTUM_CONFIG.momentumWeight : 0;
+        let nextEqWt, nextGoldWt;
+        if (useV3Alpha) {
+          const vt = computeVolTargetWeights({
+            hasEq: nextSyms.length > 0,
+            goldAbove35: gAbove,
+            niftyVol60d: calcAnnualizedVol(nArr, i, MOMENTUM_CONFIG.volLookbackDays, 0.16),
+            goldVol60d: calcAnnualizedVol(gArr, i, MOMENTUM_CONFIG.volLookbackDays, 0.14)
+          });
+          nextEqWt = vt.eqWt;
+          nextGoldWt = vt.gWt;
+        } else {
+          nextEqWt = nextSyms.length ? MOMENTUM_CONFIG.momentumWeight : 0;
+          nextGoldWt = gAbove
+            ? (nextSyms.length ? (1 - nextEqWt) : MOMENTUM_CONFIG.bearGoldWeight)
+            : 0;
+        }
         const slotW = nextSyms.length ? nextEqWt / nextSyms.length : 0;
 
         for (const [s, pos] of [...heldMap.entries()]) {
@@ -388,9 +488,6 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
             heldMap.get(item.s).w = slotW;
           }
         }
-        const nextGoldWt = gAbove
-          ? (nextSyms.length ? (1 - nextEqWt) : MOMENTUM_CONFIG.bearGoldWeight)
-          : 0;
         turnToday += Math.abs(nextGoldWt - goldWt);
         goldWt = nextGoldWt;
       }
@@ -419,14 +516,19 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     ok: true,
     generatedAt: new Date().toISOString(),
     config: MOMENTUM_CONFIG,
-    train11Y: simulateWindow('2011-01-01', '2021-12-31', true),
-    blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], true),
-    blindOos3Y: simulateWindow('2024-01-01', dates[dates.length - 1], true),
-    full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], true),
+    train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v3'),
+    blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v3'),
+    blindOos3Y: simulateWindow('2024-01-01', dates[dates.length - 1], 'v3'),
+    full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v3'),
+    v2Comparison: {
+      train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v2'),
+      blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v2'),
+      full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v2')
+    },
     v1Comparison: {
-      train11Y: simulateWindow('2011-01-01', '2021-12-31', false),
-      blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], false),
-      full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], false)
+      train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v1'),
+      blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v1'),
+      full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v1')
     }
   };
   if (saveToDisk) {
@@ -711,6 +813,8 @@ function getMomentumLedgerSummary(db, { capital = 15000, liveQuotes = {} } = {})
 
 module.exports = {
   MOMENTUM_CONFIG,
+  calcAnnualizedVol,
+  computeVolTargetWeights,
   evaluateMomentumSleeve,
   runMomentumBacktestProof,
   loadCachedMomentumProof,

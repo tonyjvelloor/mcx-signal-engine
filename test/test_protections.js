@@ -2448,5 +2448,51 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   // 48c. Mid-Month 2-Day Confirmed Gold Exit (< 35-DMA for 2 consecutive closes)
   assert.strictEqual(narrowEval48.benchmark.goldExitAlert, true, 'Falling GOLDBEES (< 35-DMA for >= 2 closes) must trigger goldExitAlert=true');
 
-  console.log('✓ Test 48 Passed: Dual-Momentum V2 Guards (-12% Entry Hard Stop, Breadth >= 40%, 2d Gold Exit) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 48 Passed: Dual-Momentum V2 Guards (-12% Entry Hard Stop, Breadth >= 40%, 2d Gold Exit) verified.');
+
+  // =========================================================================
+  // 49. Dual-Momentum V3: Multi-Horizon (3M+6M+12M) & Vol-Target 15% Dynamic Sizing
+  // =========================================================================
+  // 49a. Calm bull + Gold dead -> scales equity UP to 80% (no 50% idle cash drag!)
+  const vtCalmNoGold = momMod46.computeVolTargetWeights({ hasEq: true, goldAbove35: false, niftyVol60d: 0.10, goldVol60d: 0.14 });
+  assert.strictEqual(vtCalmNoGold.eqWt, 0.80, 'Calm bull (10% vol) with Gold dead must scale equity up to 80%');
+  assert.strictEqual(vtCalmNoGold.gWt, 0);
+  assert.strictEqual(vtCalmNoGold.cashWt, 0.20);
+
+  // 49b. Calm bull + Gold bull -> equity capped at 60%, remaining 40% to Gold (zero idle cash)
+  const vtCalmBoth = momMod46.computeVolTargetWeights({ hasEq: true, goldAbove35: true, niftyVol60d: 0.10, goldVol60d: 0.14 });
+  assert.strictEqual(vtCalmBoth.eqWt, 0.60, 'Calm bull with Gold active must cap equity at 60%');
+  assert.strictEqual(vtCalmBoth.gWt, 0.40, 'Remaining 40% allocates to active Gold shield');
+  assert.strictEqual(vtCalmBoth.cashWt, 0);
+
+  // 49c. High-vol storm (40% Nifty vol) -> automatically shrinks equity down to ~28% BEFORE crash
+  const vtStorm = momMod46.computeVolTargetWeights({ hasEq: true, goldAbove35: false, niftyVol60d: 0.40, goldVol60d: 0.20 });
+  assert(vtStorm.eqWt >= 0.25 && vtStorm.eqWt <= 0.30, `High-vol 40% storm must auto-shrink equity to ~28% (got ${vtStorm.eqWt})`);
+  assert(vtStorm.cashWt >= 0.70, 'Storm mode must park freed risk in LIQUIDBEES cash');
+
+  // 49d. Multi-horizon (3M+6M+12M) live evaluation contract on 270-day synthetic series
+  const momDb49 = new DatabaseSync(':memory:');
+  momDb49.exec(`CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, turnover REAL, source TEXT, PRIMARY KEY(symbol, date))`);
+  const ins49 = momDb49.prepare(`INSERT INTO daily_candles VALUES (?, ?, ?, ?, ?, ?, 100000, 0, 'TEST')`);
+  for (let d = 0; d < 270; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1) + d * 86400000).toISOString().slice(0, 10);
+    const osc = d % 2 === 0 ? 1.003 : 0.997; // ~10% annualized calm vol
+    const nPx = +(200 * Math.pow(1.0005, d) * osc).toFixed(2);
+    const gPx = +(100 - d * 0.05).toFixed(2); // Gold downtrend
+    const leaderPx = +(100 * Math.pow(1.0025, d) * osc).toFixed(2);
+    const medPx = +(300 * Math.pow(1.001, d) * osc).toFixed(2);
+    ins49.run('NIFTYBEES', dt, nPx, nPx, nPx, nPx);
+    ins49.run('GOLDBEES', dt, gPx, gPx, gPx, gPx);
+    ins49.run('LIQUIDBEES', dt, 1000, 1000, 1000, 1000);
+    ins49.run('ETERNAL', dt, leaderPx, leaderPx, leaderPx, leaderPx);
+    ins49.run('ICICIBANK', dt, medPx, medPx, medPx, medPx);
+  }
+  const ev49 = momMod46.evaluateMomentumSleeve(momDb49, { capital: 15000 });
+  assert.strictEqual(ev49.ok, true);
+  assert.strictEqual(ev49.strategyId, 'DUAL_MOMENTUM_GOLD_CNC_V3');
+  assert.strictEqual(ev49.benchmark.volTargetPct, 15);
+  assert(ev49.weights.momentumPct >= 70 && ev49.weights.momentumPct <= 80, `Calm V3 bull + Gold dead must deploy 70–80% into equity (got ${ev49.weights.momentumPct}%)`);
+  assert(ev49.topLeaders[0].ret3mPct > 0 && ev49.topLeaders[0].ret6mPct > 0 && ev49.topLeaders[0].ret12mPct > 0, 'V3 leaders must expose 3M, 6M, and 12M horizon returns');
+
+  console.log('✓ Test 49 Passed: Dual-Momentum V3 (Multi-Horizon 3M+6M+12M & Vol-Target 15% Dynamic Sizing) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

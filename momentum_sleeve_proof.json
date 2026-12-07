@@ -1,13 +1,28 @@
 {
   "ok": true,
-  "generatedAt": "2026-12-07T11:51:43.260Z",
+  "generatedAt": "2026-12-07T13:18:58.460Z",
   "config": {
-    "strategyId": "DUAL_MOMENTUM_GOLD_CNC_V2",
-    "name": "50/50 Top-3 Risk-Adj Momentum + Gold/Cash Shield V2 (₹0 Brok CNC)",
+    "strategyId": "DUAL_MOMENTUM_GOLD_CNC_V3",
+    "name": "Multi-Horizon (3M+6M+12M) Vol-Targeted Dual-Momentum + Gold/Cash V3 (₹0 Brok CNC)",
     "topK": 3,
     "momentumWeight": 0.5,
     "bearGoldWeight": 0.65,
+    "useVolTarget": true,
+    "volTargetAnn": 0.15,
+    "leaderVolBeta": 1.35,
+    "minEquityWeight": 0.25,
+    "maxEquityWeightWithGold": 0.6,
+    "maxEquityWeightNoGold": 0.8,
+    "minGoldWeight": 0.25,
+    "goldVolTargetRatio": 0.9,
+    "lookback3mDays": 63,
     "lookbackDays": 126,
+    "lookback12mDays": 252,
+    "horizonWeights": {
+      "w3m": 0.3,
+      "w6m": 0.4,
+      "w12m": 0.3
+    },
     "volLookbackDays": 60,
     "stockTrendMa": 200,
     "niftyRegimeMa": 50,
@@ -21,60 +36,95 @@
     "liquidYieldPa": 0.065
   },
   "train11Y": {
-    "dateRange": "2011-01-03 → 2021-12-31",
-    "finalEquityRs": 42880,
-    "returnPct": 185.9,
-    "cagrPct": 10.3,
-    "niftyCagrPct": 10.8,
-    "alphaCagrPct": -0.5,
-    "maxDdPct": 13.3,
-    "calmar": 0.77,
-    "winMonthsPct": 60
+    "dateRange": "2011-01-17 → 2021-12-31",
+    "finalEquityRs": 99116,
+    "returnPct": 560.8,
+    "cagrPct": 19.3,
+    "niftyCagrPct": 11.7,
+    "alphaCagrPct": 7.6,
+    "maxDdPct": 14.8,
+    "calmar": 1.31,
+    "winMonthsPct": 69
   },
   "blindOos5Y": {
     "dateRange": "2022-01-03 → 2026-12-07",
-    "finalEquityRs": 34954,
-    "returnPct": 133,
-    "cagrPct": 19.2,
+    "finalEquityRs": 37445,
+    "returnPct": 149.6,
+    "cagrPct": 20.9,
     "niftyCagrPct": 9.5,
-    "alphaCagrPct": 9.7,
-    "maxDdPct": 12.7,
-    "calmar": 1.51,
-    "winMonthsPct": 66
+    "alphaCagrPct": 11.4,
+    "maxDdPct": 17.9,
+    "calmar": 1.17,
+    "winMonthsPct": 64
   },
   "blindOos3Y": {
     "dateRange": "2024-01-01 → 2026-12-07",
-    "finalEquityRs": 27920,
-    "returnPct": 86.1,
-    "cagrPct": 24.3,
+    "finalEquityRs": 31120,
+    "returnPct": 107.5,
+    "cagrPct": 29.1,
     "niftyCagrPct": 7.4,
-    "alphaCagrPct": 16.9,
-    "maxDdPct": 19.2,
-    "calmar": 1.26,
+    "alphaCagrPct": 21.7,
+    "maxDdPct": 23.6,
+    "calmar": 1.23,
     "winMonthsPct": 66
   },
   "full16Y": {
-    "dateRange": "2011-01-03 → 2026-12-07",
-    "finalEquityRs": 111612,
-    "returnPct": 644.1,
-    "cagrPct": 13.8,
-    "niftyCagrPct": 10.5,
-    "alphaCagrPct": 3.3,
-    "maxDdPct": 16.1,
-    "calmar": 0.85,
-    "winMonthsPct": 64
+    "dateRange": "2011-01-17 → 2026-12-07",
+    "finalEquityRs": 280555,
+    "returnPct": 1770.4,
+    "cagrPct": 20.8,
+    "niftyCagrPct": 11.1,
+    "alphaCagrPct": 9.7,
+    "maxDdPct": 19.8,
+    "calmar": 1.05,
+    "winMonthsPct": 70
+  },
+  "v2Comparison": {
+    "train11Y": {
+      "dateRange": "2011-01-17 → 2021-12-31",
+      "finalEquityRs": 55588,
+      "returnPct": 270.6,
+      "cagrPct": 13,
+      "niftyCagrPct": 11.7,
+      "alphaCagrPct": 1.3,
+      "maxDdPct": 12.1,
+      "calmar": 1.08,
+      "winMonthsPct": 63
+    },
+    "blindOos5Y": {
+      "dateRange": "2022-01-03 → 2026-12-07",
+      "finalEquityRs": 34954,
+      "returnPct": 133,
+      "cagrPct": 19.2,
+      "niftyCagrPct": 9.5,
+      "alphaCagrPct": 9.7,
+      "maxDdPct": 12.7,
+      "calmar": 1.51,
+      "winMonthsPct": 66
+    },
+    "full16Y": {
+      "dateRange": "2011-01-17 → 2026-12-07",
+      "finalEquityRs": 126677,
+      "returnPct": 744.5,
+      "cagrPct": 14.7,
+      "niftyCagrPct": 11.1,
+      "alphaCagrPct": 3.6,
+      "maxDdPct": 17.6,
+      "calmar": 0.83,
+      "winMonthsPct": 67
+    }
   },
   "v1Comparison": {
     "train11Y": {
-      "dateRange": "2011-01-03 → 2021-12-31",
-      "finalEquityRs": 38355,
-      "returnPct": 155.7,
-      "cagrPct": 9.1,
-      "niftyCagrPct": 10.8,
-      "alphaCagrPct": -1.7,
-      "maxDdPct": 14.7,
-      "calmar": 0.62,
-      "winMonthsPct": 59
+      "dateRange": "2011-01-17 → 2021-12-31",
+      "finalEquityRs": 64132,
+      "returnPct": 327.5,
+      "cagrPct": 14.5,
+      "niftyCagrPct": 11.7,
+      "alphaCagrPct": 2.8,
+      "maxDdPct": 12.6,
+      "calmar": 1.15,
+      "winMonthsPct": 66
     },
     "blindOos5Y": {
       "dateRange": "2022-01-03 → 2026-12-07",
@@ -88,15 +138,15 @@
       "winMonthsPct": 69
     },
     "full16Y": {
-      "dateRange": "2011-01-03 → 2026-12-07",
-      "finalEquityRs": 97890,
-      "returnPct": 552.6,
-      "cagrPct": 12.8,
-      "niftyCagrPct": 10.5,
-      "alphaCagrPct": 2.3,
-      "maxDdPct": 18.9,
-      "calmar": 0.68,
-      "winMonthsPct": 62
+      "dateRange": "2011-01-17 → 2026-12-07",
+      "finalEquityRs": 127681,
+      "returnPct": 751.2,
+      "cagrPct": 14.8,
+      "niftyCagrPct": 11.1,
+      "alphaCagrPct": 3.7,
+      "maxDdPct": 28,
+      "calmar": 0.53,
+      "winMonthsPct": 69
     }
   }
 }
