@@ -967,15 +967,15 @@ async function loadMomentumReconcileDesk(silent = false) {
           : `<div style="color:var(--grn);font-size:10px;padding:6px">✅ Zerodha Demat is already 100% aligned with V4.1 targets — ₹0 turnover required!</div>`);
 
     const holdsHtml = holds.length
-      ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-size:9.5px">${holds.map(h => `<span style="padding:2px 7px;background:var(--bg2);border:1px solid var(--br);border-radius:4px;color:var(--txm)">✔ <strong>${h.symbol}</strong> ×${h.heldQty} (${h.status})</span>`).join('')}</div>`
+      ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-size:9.5px">${holds.map(h => `<span style="padding:2px 7px;background:var(--bg2);border:1px solid var(--br);border-radius:4px;color:#A8A6C0">✔ <strong>${h.symbol}</strong> ×${h.heldQty} (${h.status})</span>`).join('')}</div>`
       : '';
     const legHtml = (p.ignoredLegacyHoldings || []).length
-      ? `<div style="margin-top:5px;font-size:9px;color:var(--txd)">🛡️ Preserved personal Demat holdings (never auto-sold): ${p.ignoredLegacyHoldings.map(h => `${h.symbol}×${h.qty}`).join(', ')}</div>`
+      ? `<div style="margin-top:5px;font-size:9px;color:#9C9AB3">🛡️ Preserved personal Demat holdings (never auto-sold): ${p.ignoredLegacyHoldings.map(h => `${h.symbol}×${h.qty}`).join(', ')}</div>`
       : '';
 
     box.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:10px;color:var(--txm)">
-        <span>Actionable Orders: <strong style="color:var(--tx)">${orders.length}</strong> · Est Buy: <strong>₹${Math.round(p.estBuyNotionalRs || 0).toLocaleString('en-IN')}</strong> · Est Sell: <strong>₹${Math.round(p.estSellNotionalRs || 0).toLocaleString('en-IN')}</strong> · Est Statutory Fees: <strong>₹${Number(p.estTotalFeesRs || 0).toFixed(2)}</strong></span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:10px;color:#A8A6C0">
+        <span>Actionable Orders: <strong style="color:var(--tx)">${orders.length}</strong> · Est Buy: <strong style="color:var(--tx)">₹${Math.round(p.estBuyNotionalRs || 0).toLocaleString('en-IN')}</strong> · Est Sell: <strong style="color:var(--tx)">₹${Math.round(p.estSellNotionalRs || 0).toLocaleString('en-IN')}</strong> · Est Statutory Fees: <strong style="color:var(--tx)">₹${Number(p.estTotalFeesRs || 0).toFixed(2)}</strong></span>
       </div>
       ${warnHtml}
       ${ordersHtml}
@@ -1036,16 +1036,16 @@ function renderMomentumV42Desk(m) {
             <span style="font-size:12px;font-weight:700;color:var(--tx)">₹${l.price} <span style="font-size:9.5px;color:var(--txd)">×${l.qty}</span></span>
             <span style="font-size:9px;color:var(--red)">SL ₹${l.hardStopPrice}</span>
           </div>
-          <div style="font-size:9px;color:var(--txm);margin-top:4px;display:flex;justify-content:space-between">
+          <div style="font-size:9px;color:#9C9AB3;margin-top:4px;display:flex;justify-content:space-between">
             <span>3M <strong style="color:var(--grn)">${l.ret3mPct >= 0 ? '+' : ''}${l.ret3mPct}%</strong></span>
             <span>6M <strong style="color:var(--grn)">+${l.ret6mPct}%</strong></span>
             <span>12M <strong style="color:var(--cya)">${l.ret12mPct >= 0 ? '+' : ''}${l.ret12mPct}%</strong></span>
           </div>
-          <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.06);display:flex;justify-content:space-between;align-items:center;font-size:9px">
-            <span>ML <strong style="color:var(--cya)">${l.mlProbPct != null ? l.mlProbPct + '%' : '—'}</strong> · V3 <strong>${l.v3Score}</strong></span>
+          <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.06);display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#A8A6C0">
+            <span>ML <strong style="color:var(--cya)">${l.mlProbPct != null ? l.mlProbPct + '%' : '—'}</strong> · V3 <strong style="color:var(--tx)">${l.v3Score}</strong></span>
             <span style="font-weight:700;color:${qColor(l.qualityGrade)}">Q:${l.qScore ?? '—'} (${l.qualityGrade || '—'})</span>
           </div>
-          <div style="margin-top:3px;display:flex;justify-content:space-between;align-items:center;font-size:8.5px;color:var(--txd)">
+          <div style="margin-top:3px;display:flex;justify-content:space-between;align-items:center;font-size:8.5px;color:#9C9AB3">
             <span>${l.sector || 'NSE'} · ${l.qualityTier || '—'}</span>
             <span>${l.retainedByBuffer ? '<span style="color:var(--gold)">🛡️ KEEP-TOP-6</span>' : (l.corpActionBlocked ? '<span style="color:var(--red)">⚠️ CORP ACT</span>' : '🛡️ Clear')}</span>
           </div>
@@ -1054,8 +1054,8 @@ function renderMomentumV42Desk(m) {
     : `<div style="grid-column:1/-1;padding:12px;background:var(--bg3);border:1px solid var(--br);border-radius:6px;color:var(--amb);font-family:var(--fm);font-size:10px">🛡️ Defensive Regime Active (${m.regime}) — Equity leaders paused until NIFTYBEES > 50-DMA & Breadth ≥ 40%.</div>`;
 
   const runnersHtml = runners.slice(0, 4).map((r, i) =>
-    `<span style="padding:2px 7px;background:var(--bg3);border:1px solid ${i < 2 ? 'rgba(245,197,66,.35)' : 'var(--br)'};border-radius:4px;font-size:9px">
-      <strong style="color:${i < 2 ? 'var(--gold)' : 'var(--txm)'}">#${leaders.length + i + 1} ${r.symbol}</strong> ₹${r.price} · ML ${r.mlProbPct ?? '—'}% · Q:${r.qScore ?? '—'}(${r.qualityGrade || '—'})${i < 2 ? ' <span style="color:var(--gold)">[Top-6 Keep]</span>' : ''}
+    `<span style="padding:2px 7px;background:var(--bg3);border:1px solid ${i < 2 ? 'rgba(245,197,66,.35)' : 'var(--brl)'};border-radius:4px;font-size:9px;color:#B8B6CE">
+      <strong style="color:${i < 2 ? 'var(--gold)' : 'var(--tx)'}">#${leaders.length + i + 1} ${r.symbol}</strong> ₹${r.price} · ML ${r.mlProbPct ?? '—'}% · Q:${r.qScore ?? '—'}(${r.qualityGrade || '—'})${i < 2 ? ' <span style="color:var(--gold)">[Top-6 Keep]</span>' : ''}
     </span>`
   ).join('');
 
@@ -1069,7 +1069,7 @@ function renderMomentumV42Desk(m) {
           <span style="color:var(--cya);font-weight:700;font-size:10.5px">⚖️ Vol-Target 15% Allocator &amp; 4F-ML Brain</span>
           <span class="badge b-t1">KEEP-TOP-${ml4.keepRankBuffer || 6}</span>
         </div>
-        <div style="font-size:10px;color:var(--txm);margin-bottom:6px">Regime: <strong style="color:var(--gold)">${m.regime}</strong> · Eligible: <strong>${m.eligibleCount}/100</strong></div>
+        <div style="font-size:10px;color:#A8A6C0;margin-bottom:6px">Regime: <strong style="color:var(--gold)">${m.regime}</strong> · Eligible: <strong style="color:var(--tx)">${m.eligibleCount}/100</strong></div>
         <div style="display:flex;height:14px;border-radius:6px;overflow:hidden;border:1px solid var(--br);background:var(--bg3);margin-bottom:6px">
           <div style="width:${wt.momentumPct || 0}%;background:var(--cya)" title="Equity ${wt.momentumPct}%"></div>
           <div style="width:${wt.goldPct || 0}%;background:var(--gold)" title="Gold ${wt.goldPct}%"></div>
@@ -1081,16 +1081,16 @@ function renderMomentumV42Desk(m) {
           <span style="color:var(--grn)">■ Cash <strong>${wt.cashPct ?? 0}%</strong></span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:9.5px;margin-bottom:10px">
-          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:var(--txd);font-size:8.5px">Nifty 60D Vol</div><div style="font-weight:700;color:var(--tx)">${bm.niftyVol60dPct ?? '—'}%</div></div>
-          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:var(--txd);font-size:8.5px">N50 Breadth</div><div style="font-weight:700;color:${bm.breadthOk ? 'var(--grn)' : 'var(--red)'}">${bm.breadth50Pct ?? '—'}% (${bm.breadthAbove50}/${bm.breadthTotal})</div></div>
-          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:var(--txd);font-size:8.5px">Gold 35-DMA</div><div style="font-weight:700;color:${bm.goldAbove35 ? 'var(--grn)' : 'var(--amb)'}">${bm.goldAbove35 ? 'BULL' : `BEAR (${bm.goldBelow35Days}d)`}</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">Nifty 60D Vol</div><div style="font-weight:700;color:var(--tx)">${bm.niftyVol60dPct ?? '—'}%</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">N50 Breadth</div><div style="font-weight:700;color:${bm.breadthOk ? 'var(--grn)' : 'var(--red)'}">${bm.breadth50Pct ?? '—'}% (${bm.breadthAbove50}/${bm.breadthTotal})</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">Gold 35-DMA</div><div style="font-weight:700;color:${bm.goldAbove35 ? 'var(--grn)' : 'var(--amb)'}">${bm.goldAbove35 ? 'BULL' : `BEAR (${bm.goldBelow35Days}d)`}</div></div>
         </div>
         <div style="background:var(--bg3);padding:7px 9px;border-radius:5px;border:1px solid var(--br);font-size:9px">
-          <div style="display:flex;justify-content:space-between;color:var(--txm);margin-bottom:4px">
+          <div style="display:flex;justify-content:space-between;color:#B8B6CE;margin-bottom:4px">
             <span>🧠 Purged 4F-ML (${ml4.mlRankWeightPct || 35}% Blend · 65d Purge)</span>
             <strong style="color:var(--grn)">OOS AUC ${ml4.oosAuc ?? '—'}</strong>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;color:var(--txd)">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;color:#9C9AB3">
             ${featWts.map(f => `<span>${f.feature}: <strong style="color:${Number(f.weight) >= 0 ? 'var(--grn)' : 'var(--amb)'}">${Number(f.weight) >= 0 ? '+' : ''}${Number(f.weight).toFixed(3)}</strong></span>`).join('') || '<span>Warming up ML weights...</span>'}
             <span style="margin-left:auto">${(ml4.totalSamples || 0).toLocaleString('en-IN')} stock-mos</span>
           </div>
