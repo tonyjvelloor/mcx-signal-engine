@@ -2408,5 +2408,45 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   const mtm47 = momMod46.getMomentumLedgerSummary(momDb46, { capital: 15000, liveQuotes: { ETERNAL: { ltp: 760 } } });
   assert(mtm47.unrealizedPnlRs > 0, 'Live MTM unrealized P&L must reflect higher live leader price');
 
-  console.log('✓ Test 47 Passed: Daily Macro Sync, Factual NSE Corp-Action Hard-Veto, Kite 1006 Backoff & Dual-Momentum Shadow Ledger verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 47 Passed: Daily Macro Sync, Factual NSE Corp-Action Hard-Veto, Kite 1006 Backoff & Dual-Momentum Shadow Ledger verified.');
+
+  // =========================================================================
+  // 48. Dual-Momentum V2 Blind-OOS Risk Guards (-12% Hard Stop, Breadth >= 40%, 2d Gold Exit)
+  // =========================================================================
+  // 48a. -12% Entry Hard Stop exits broken leader mid-month & merges proceeds into LIQUIDBEES without duplicate open rows
+  const openBefore48 = momMod46.getMomentumLedgerSummary(momDb46, { capital: 15000 }).openPositions;
+  const eternalPos48 = openBefore48.find(p => p.symbol === 'ETERNAL');
+  assert(eternalPos48 && eternalPos48.hardStopPrice > 0, 'Open momentum leader must compute -12% hardStopPrice');
+  const crashPx48 = +(eternalPos48.entry_price * 0.85).toFixed(2); // -15% drop triggers -12% hard stop
+  const guardStopRes = momMod46.syncMomentumShadowRebalance(momDb46, {
+    capital: 15000,
+    dateIso: '2026-08-06',
+    liveQuotes: { ETERNAL: { ltp: crashPx48 } }
+  });
+  assert.strictEqual(guardStopRes.rebalanced, false, 'Mid-month hard stop must NOT trigger a full monthly rebalance');
+  assert.strictEqual(guardStopRes.midMonthGuardExits.length, 1, 'Broken leader (-15%) must trigger V2_HARD_STOP_12PCT exit');
+  assert.strictEqual(guardStopRes.midMonthGuardExits[0].symbol, 'ETERNAL');
+  assert.strictEqual(guardStopRes.midMonthGuardExits[0].reason, 'V2_HARD_STOP_12PCT');
+  const liqRows48 = momDb46.prepare(`SELECT COUNT(*) AS n FROM momentum_shadow_positions WHERE symbol = 'LIQUIDBEES' AND status = 'OPEN'`).get();
+  assert.strictEqual(liqRows48.n, 1, 'Freed cash from mid-month guard must merge into single open LIQUIDBEES row');
+
+  // 48b. Breadth < 40% blocks Risk-On Momentum even when NIFTYBEES > 50-DMA (narrow-breadth bull trap shield)
+  // Add 3 weak Nifty-50 stocks (< 50-DMA) to momDb46 -> 2 above / 6 total = 33% < 40%
+  for (let d = 0; d < 220; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1) + d * 86400000).toISOString().slice(0, 10);
+    const weakPx = +(500 - d * 0.8 + (d % 2 === 0 ? 1 : -1)).toFixed(2);
+    insMom46.run('TCS', dt, weakPx, weakPx, weakPx, weakPx);
+    insMom46.run('INFY', dt, weakPx, weakPx, weakPx, weakPx);
+    insMom46.run('WIPRO', dt, weakPx, weakPx, weakPx, weakPx);
+  }
+  const narrowEval48 = momMod46.evaluateMomentumSleeve(momDb46, { capital: 15000 });
+  assert.strictEqual(narrowEval48.benchmark.niftyAbove50, true, 'NIFTYBEES is still > 50-DMA');
+  assert.strictEqual(narrowEval48.benchmark.breadthOk, false, 'Breadth 33% (< 40%) must flag breadthOk=false');
+  assert.strictEqual(narrowEval48.topLeaders.length, 0, 'Narrow breadth (< 40%) must hold 0 momentum equities');
+  assert.strictEqual(narrowEval48.weights.momentumPct, 0);
+
+  // 48c. Mid-Month 2-Day Confirmed Gold Exit (< 35-DMA for 2 consecutive closes)
+  assert.strictEqual(narrowEval48.benchmark.goldExitAlert, true, 'Falling GOLDBEES (< 35-DMA for >= 2 closes) must trigger goldExitAlert=true');
+
+  console.log('✓ Test 48 Passed: Dual-Momentum V2 Guards (-12% Entry Hard Stop, Breadth >= 40%, 2d Gold Exit) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

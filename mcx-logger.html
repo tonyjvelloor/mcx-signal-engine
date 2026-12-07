@@ -954,11 +954,11 @@ async function loadLogs() {
 
   if (activeLogTab === 'momentum') {
     thead.innerHTML = '<tr><th>ID / Cycle</th><th>Symbol</th><th>Sleeve Role</th><th>Qty</th><th>Entry ₹</th><th>Live / Exit ₹</th><th>Invested ₹</th><th>Score</th><th>Fees ₹</th><th>Status</th><th>Net / MTM P&amp;L</th></tr>';
-    document.getElementById('st-total-sub').textContent = 'Dual-Momentum CNC positions';
-    document.getElementById('st-wr-sub').textContent = '5Y Blind OOS: 68% Win Months';
+    document.getElementById('st-total-sub').textContent = 'Dual-Momentum V2 CNC';
+    document.getElementById('st-wr-sub').textContent = '5Y OOS: 19.2% CAGR · 12.7% DD';
     document.getElementById('st-pnl-title').textContent = 'Momentum Net+MTM (₹)';
-    document.getElementById('st-pnl-sub').textContent = '₹0 Brok CNC (0.29% STT/slip)';
-    document.getElementById('st-open-sub').textContent = 'Monthly 21-day rebalance';
+    document.getElementById('st-pnl-sub').textContent = '₹0 Brok CNC (-12% Hard Stop)';
+    document.getElementById('st-open-sub').textContent = '21d Reb + Daily V2 Guards';
 
     let m = null;
     try {
@@ -968,9 +968,13 @@ async function loadLogs() {
     if (mySeq !== _logLoadSeq || activeLogTab !== 'momentum') return;
 
     const led = m?.ledger || {};
+    const bm = m?.benchmark || {};
+    if (bm.breadth50Pct != null) {
+      document.getElementById('st-open-sub').textContent = `Breadth ${bm.breadth50Pct}% (${bm.breadthOk ? 'OK' : 'SHIELD'}) · Next ${led.nextRebalanceInDays ?? 21}d`;
+    }
     const rows = [...(led.openPositions || []).map(p => ({ ...p, _open: true })), ...(led.recentClosed || [])];
     document.getElementById('st-total').textContent = (led.openCount || 0) + (led.closedCount || 0);
-    document.getElementById('st-wr').textContent = (led.closedCount ? led.closedWinRatePct : (m?.proof?.blindOos5Y?.winMonthsPct || 68)) + '%';
+    document.getElementById('st-wr').textContent = (led.closedCount ? led.closedWinRatePct : (m?.proof?.blindOos5Y?.winMonthsPct || 66)) + '%';
     const pnlEl = document.getElementById('st-pnl');
     const netVal = Number(led.totalPnlRs || 0);
     pnlEl.textContent = (netVal >= 0 ? '+₹' : '-₹') + Math.abs(netVal).toFixed(2);
@@ -985,12 +989,13 @@ async function loadLogs() {
       const p = r._open ? Number(r.unrealizedPnlRs || 0) : Number(r.net_pnl || 0);
       const col = p >= 0 ? 'var(--grn)' : 'var(--red)';
       const roleCol = r.sleeve_role === 'MOMENTUM_LEADER' ? 'var(--cya)' : (r.sleeve_role === 'GOLD_SHIELD' ? 'var(--gold)' : 'var(--grn)');
+      const slLine = r._open && r.hardStopPrice ? `<div style="font-size:9px;color:var(--red)">SL ₹${r.hardStopPrice}</div>` : '';
       return `<tr>
         <td><div>#${r.id}</div><div style="font-size:9px;color:var(--txd)">${r.rebalance_date}</div></td>
         <td><strong style="color:var(--gold)">${r.symbol}</strong></td>
         <td><span style="color:${roleCol};font-weight:700;font-size:9px">${r.sleeve_role}</span></td>
         <td>${r.qty}</td>
-        <td>₹${r.entry_price}</td>
+        <td><div>₹${r.entry_price}</div>${slLine}</td>
         <td>₹${r._open ? r.ltp : r.exit_price}</td>
         <td>₹${Math.round(r.entry_price * r.qty)}</td>
         <td>${r.risk_adj_score || '—'}</td>

@@ -367,10 +367,22 @@ async function main() {
   for (let i = 0; i < dailyJobs.length; i += 8) {
     const batch = dailyJobs.slice(i, i + 8);
     const res = await Promise.all(batch.map(async j => ({ sym: j.symbol, rows: await fetchYahoo(j.ticker, '1d', '20y').catch(() => []) })));
+    const firstCanonMap = new Map(
+      db.prepare(`
+        SELECT symbol, MIN(date) AS min_d
+        FROM daily_candles
+        WHERE source IN ('NSE_BHAVCOPY_MCP', 'YAHOO_7Y_ETF')
+        GROUP BY symbol
+        HAVING COUNT(*) >= 100
+      `).all().map(r => [r.symbol, r.min_d])
+    );
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const item of res) {
+        const canonCutoff = item.sym === 'TMPV' ? null : (firstCanonMap.get(item.sym) || null);
         for (const r of item.rows) {
+          // Never sandwich Yahoo adjClose rows inside NSE_BHAVCOPY_MCP / YAHOO_7Y_ETF dates
+          if (canonCutoff && r.date >= canonCutoff) continue;
           // Adjust daily OHLC proportionally if dividend/split adjusted close differs slightly? Keep clean split-adjusted Yahoo OHLC!
           const ratio = r.close > 0 ? r.adjClose / r.close : 1;
           const adjOk = ratio > 0.2 && ratio < 5.0;
