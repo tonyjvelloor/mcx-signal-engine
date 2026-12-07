@@ -163,6 +163,9 @@ let isConnected = false;
 let reconnectTimer = null;
 let reconnectDelay = 1000; // ms, doubles on each failure, capped at 60s
 const MAX_RECONNECT_DELAY = 60000;
+let consecutiveImmediate1006 = 0;
+let tierPausedReason = null;
+const MAX_IMMEDIATE_1006_RETRIES = 3;
 
 // instruments to subscribe: Map<token(number), mode(string)>
 const subscriptions = new Map();
@@ -412,9 +415,13 @@ function connect() {
     return;
   }
 
+  let openedThisAttempt = false;
   ws.onopen = () => {
+    openedThisAttempt = true;
     isConnected = true;
     reconnectDelay = 1000; // reset backoff on success
+    consecutiveImmediate1006 = 0;
+    tierPausedReason = null;
     console.log('✅ [TICKER] Kite WebSocket connected.');
     broadcastStatus({ connected: true, time: new Date().toISOString() });
     resubscribeAll();
@@ -455,6 +462,17 @@ function connect() {
   ws.onclose = (event) => {
     isConnected = false;
     ws = null;
+    if (!openedThisAttempt && Number(event.code) === 1006) {
+      consecutiveImmediate1006++;
+      if (consecutiveImmediate1006 >= MAX_IMMEDIATE_1006_RETRIES) {
+        tierPausedReason = 'KITE_WS_FORBIDDEN_1006_PAUSED';
+        console.warn(`ℹ️ [TICKER] WebSocket rejected ${consecutiveImmediate1006}x immediately (code=1006 — Kite free tier / market-data add-on not active). Pausing reconnect loop until next Kite login; hybrid NSE MCP + Yahoo feed active.`);
+        broadcastStatus({ connected: false, reason: 'tier_paused_1006', code: 1006 });
+        return;
+      }
+    } else if (openedThisAttempt) {
+      consecutiveImmediate1006 = 0;
+    }
     console.warn(`[TICKER] WebSocket closed (code=${event.code}). Reconnecting...`);
     broadcastStatus({ connected: false, reason: 'disconnected', code: event.code });
     scheduleReconnect();
@@ -551,6 +569,7 @@ function setMode(tokens, mode) {
 function getStatus() {
   return {
     connected: isConnected,
+    pausedReason: tierPausedReason,
     subscriptions: [...subscriptions.entries()].map(([t, m]) => ({ token: t, mode: m })),
     sseClients: sseClients.size,
     cachedTicks: tickCache.size,
@@ -567,10 +586,13 @@ function getLastTick(token) {
 }
 
 /**
- * Start the ticker. Called once from server.js after boot.
+ * Start the ticker. Called once from server.js after boot or on fresh Kite OAuth login.
  * Connects only if there's an active Kite session.
  */
 function start() {
+  consecutiveImmediate1006 = 0;
+  tierPausedReason = null;
+  reconnectDelay = 1000;
   console.log('[TICKER] Starting Kite WebSocket ticker...');
   connect();
 }

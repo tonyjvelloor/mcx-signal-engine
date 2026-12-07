@@ -2376,5 +2376,37 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(mEval46.topLeaders[0].symbol, 'ETERNAL', 'Highest risk-adjusted momentum stock must rank #1');
   assert(!mEval46.topLeaders.some(l => l.symbol === 'SBIN'), 'Downtrending stock (<200D) must be excluded from momentum leaders');
 
-  console.log('✓ Test 46 Passed: Causal Direction-Neutral ML, Soft-VETO 0.5x Sizing & Dual-Momentum + Gold/Cash Sleeve verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 46 Passed: Causal Direction-Neutral ML, Soft-VETO 0.5x Sizing & Dual-Momentum + Gold/Cash Sleeve verified.');
+
+  // =========================================================================
+  // 47. Daily Macro Sync Export, Factual NSE Corp-Action Hard-Veto & Dual-Momentum Shadow Ledger
+  // =========================================================================
+  const { syncDailyMacroSeries } = require('../scripts/backfill_realworld_data');
+  assert.strictEqual(typeof syncDailyMacroSeries, 'function', 'syncDailyMacroSeries must be exported for daily VIX/FX/US10Y updates');
+  assert('pausedReason' in tickerMod44.getStatus(), 'kite-ticker status must expose pausedReason for clean code=1006 tier backoff');
+
+  // 47a. Factual Official NSE Corporate Action Override must trigger instant ₹0 hardVeto=true (EX_DATE_MECHANICAL)
+  const caDb47 = new DatabaseSync(':memory:');
+  intradayMod.ensureIntradaySchema(caDb47);
+  const caHit47 = await intradayMod.verifySymbolCatalyst(caDb47, {
+    symbol: 'ULTRACEMCO', side: 'SELL', rvol: 2.5,
+    headlinesOverride: ['Ultratech Cement shares dip in morning trade'],
+    corpActionOverride: { blocked: true, upcomingEvent: { exDate: '2026-12-07', purpose: 'Interim Dividend ₹70/sh' } }
+  });
+  assert.strictEqual(caHit47.hardVeto, true, 'Confirmed official NSE ex-date must fire factual hardVeto=true');
+  assert.strictEqual(caHit47.catalystType, 'EX_DATE_MECHANICAL');
+  assert.strictEqual(caHit47.source, 'OFFICIAL_NSE_CORP_ACTION_SHIELD');
+  assert.strictEqual(caHit47.costInr, 0);
+
+  // 47b. Dual-Momentum Shadow Rebalance Ledger: Day-1 init, 21-day cooldown lock, and MTM valuation
+  const reb1 = momMod46.syncMomentumShadowRebalance(momDb46, { capital: 15000, dateIso: '2026-08-03' });
+  assert.strictEqual(reb1.ok, true);
+  assert.strictEqual(reb1.rebalanced, true, 'Initial Day-1 Dual-Momentum rebalance must open Top Leaders + Cash Reserve');
+  assert(reb1.ledger.openCount >= 2, 'Initial rebalance must open momentum leaders + LIQUIDBEES reserve');
+  const rebSkip = momMod46.syncMomentumShadowRebalance(momDb46, { capital: 15000, dateIso: '2026-08-05' });
+  assert.strictEqual(rebSkip.rebalanced, false, 'Rebalance must NOT fire again inside 21-trading-day monthly cadence');
+  const mtm47 = momMod46.getMomentumLedgerSummary(momDb46, { capital: 15000, liveQuotes: { ETERNAL: { ltp: 760 } } });
+  assert(mtm47.unrealizedPnlRs > 0, 'Live MTM unrealized P&L must reflect higher live leader price');
+
+  console.log('✓ Test 47 Passed: Daily Macro Sync, Factual NSE Corp-Action Hard-Veto, Kite 1006 Backoff & Dual-Momentum Shadow Ledger verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

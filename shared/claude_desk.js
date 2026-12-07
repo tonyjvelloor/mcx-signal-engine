@@ -571,6 +571,7 @@ async function verifyIntradayCatalystWithClaude({
   prevRangeRatio = 1.0,
   niftyTape = 'UNKNOWN',
   headlines = [],
+  corpActionConfirmed = false,
   forceFresh = false
 } = {}) {
   const sym = String(symbol || '').toUpperCase().trim();
@@ -613,6 +614,7 @@ async function verifyIntradayCatalystWithClaude({
     chgPct: dayChangePct,
     t1Fuel: prevRangeRatio,
     tape: niftyTape,
+    officialCorpAction: corpActionConfirmed ? 'CONFIRMED_EX_DATE' : 'NONE',
     news: cleanHeadlines.map(h => h.slice(0, 140))
   };
 
@@ -623,15 +625,25 @@ async function verifyIntradayCatalystWithClaude({
       apiKey,
       maxTokens: 160,
       timeoutMs: 6500,
-      system: 'Indian NSE institutional intraday desk analyst checking if an opening RVOL>=1.8x breakout is a durable institutional catalyst (CONFIRM: earnings/guidance/order win/USFDA/RBI/M&A/brokerage re-rating) vs a one-off fake-volume liquidity trap (VETO: block/bulk deal, promoter OFS, ex-dividend/bonus/split mechanical drop, MSCI/FTSE rebalance, SEBI/fraud halt) vs unclear (NEUTRAL/CAUTION). Strict JSON: {"verdict":"CONFIRM"|"NEUTRAL"|"CAUTION"|"VETO","catalystType":"EARNINGS_GUIDANCE"|"ORDER_CONTRACT"|"REGULATORY_MACRO"|"ANALYST_RE_RATE"|"BLOCK_DEAL_TRAP"|"EX_DATE_MECHANICAL"|"GOVERNANCE_HALT"|"RUMOR_SPIKE"|"NO_SPECIFIC_NEWS","confidence":0-100,"reason":"<max 14 words>"}',
+      system: 'Indian NSE institutional intraday desk analyst checking if an opening RVOL>=1.8x breakout is a durable institutional catalyst (CONFIRM: earnings/guidance/order win/USFDA/RBI/M&A/brokerage re-rating) vs a one-off fake-volume liquidity trap (VETO: block/bulk deal, promoter OFS, ex-dividend/bonus/split mechanical drop, MSCI/FTSE rebalance, SEBI/fraud halt) vs unclear (NEUTRAL/CAUTION). NEVER guess EX_DATE_MECHANICAL unless officialCorpAction is CONFIRMED_EX_DATE or a headline explicitly states ex-dividend/bonus/split/record date. Strict JSON: {"verdict":"CONFIRM"|"NEUTRAL"|"CAUTION"|"VETO","catalystType":"EARNINGS_GUIDANCE"|"ORDER_CONTRACT"|"REGULATORY_MACRO"|"ANALYST_RE_RATE"|"BLOCK_DEAL_TRAP"|"EX_DATE_MECHANICAL"|"GOVERNANCE_HALT"|"RUMOR_SPIKE"|"NO_SPECIFIC_NEWS","confidence":0-100,"reason":"<max 14 words>"}',
       userContent: JSON.stringify(ctx)
     });
     const parsed = parseJsonSafe(resp.text);
-    const verdict = ['CONFIRM', 'NEUTRAL', 'CAUTION', 'VETO'].includes(String(parsed.verdict || '').toUpperCase())
+    let verdict = ['CONFIRM', 'NEUTRAL', 'CAUTION', 'VETO'].includes(String(parsed.verdict || '').toUpperCase())
       ? String(parsed.verdict).toUpperCase()
       : fallback.verdict;
-    const catalystType = String(parsed.catalystType || fallback.catalystType).toUpperCase().slice(0, 32);
-    const confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence ?? 65))));
+    let catalystType = String(parsed.catalystType || fallback.catalystType).toUpperCase().slice(0, 32);
+    let confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence ?? 65))));
+    let reason = String(parsed.reason || fallback.reason).slice(0, 160);
+
+    // Guard against hallucinated EX_DATE_MECHANICAL when official NSE corp-action check is NONE and no headline states an ex-date!
+    const hasExplicitExDateHeadline = /\b(ex-dividend|ex dividend|ex-bonus|ex bonus|ex-split|ex split|record date)\b/i.test(cleanHeadlines.join(' '));
+    if (catalystType === 'EX_DATE_MECHANICAL' && !corpActionConfirmed && !hasExplicitExDateHeadline) {
+      verdict = 'NEUTRAL';
+      catalystType = 'NO_SPECIFIC_NEWS';
+      confidence = 50;
+      reason = `No official NSE ex-date or ex-dividend headline confirmed for ${sym}; deferring to S6 v2 price/RVOL.`;
+    }
     // Hard-veto ONLY objective factual traps at >= 80% confidence so vague sentiment never starves proven S6 alpha!
     const hardVeto = verdict === 'VETO' && confidence >= 80 && HARD_VETO_CATALYST_TYPES.has(catalystType);
 
@@ -643,7 +655,7 @@ async function verifyIntradayCatalystWithClaude({
       catalystType,
       confidence,
       hardVeto,
-      reason: String(parsed.reason || fallback.reason).slice(0, 160),
+      reason,
       headlinesCount: cleanHeadlines.length,
       headlinesSample: cleanHeadlines.slice(0, 3),
       source: 'CLAUDE_HAIKU_S6_CATALYST',

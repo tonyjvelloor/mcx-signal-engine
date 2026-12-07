@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generatedAt": "2026-12-07T10:52:54.501Z",
+  "generatedAt": "2026-12-07T11:05:14.180Z",
   "config": {
     "strategyId": "DUAL_MOMENTUM_GOLD_CNC_V1",
     "name": "50/50 Top-3 Risk-Adj Momentum + Gold/Cash Shield (₹0 Brok CNC)",

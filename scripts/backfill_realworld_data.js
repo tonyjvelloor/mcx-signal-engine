@@ -301,6 +301,53 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
   return { daysSynced, rowsInserted };
 }
 
+/**
+ * Syncs recent daily closes for global macro & benchmark symbols (^INDIAVIX, INR=X, ^TNX, GC=F, SI=F, CL=F, DX-Y.NYB,
+ * ^NSEI, ^NSEBANK, NIFTYBEES, GOLDBEES, LIQUIDBEES, BANKBEES) into `daily_candles` so the 17-Year Tail-Risk ML model
+ * NEVER runs on stale VIX / USDINR / US10Y / Gold macro features.
+ */
+async function syncDailyMacroSeries(db, range = '15d') {
+  if (!db) return { ok: false, updatedRows: 0 };
+  const macroSyms = new Set(['INDIAVIX', 'USDINR', 'US10Y', 'DXY', 'GOLD_USD', 'SILVER_USD', 'CRUDE_USD', 'NIFTY_INDEX', 'BANKNIFTY_INDEX']);
+  const insReplace = db.prepare(`
+    INSERT OR REPLACE INTO daily_candles (symbol, date, open, high, low, close, volume, turnover, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'YAHOO_MACRO_DAILY')
+  `);
+  const insIgnore = db.prepare(`
+    INSERT OR IGNORE INTO daily_candles (symbol, date, open, high, low, close, volume, turnover, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'YAHOO_ETF_FALLBACK')
+  `);
+
+  let updatedRows = 0;
+  const results = await Promise.all(EXTRA_DAILY_20Y.map(async j => ({
+    sym: j.symbol,
+    isMacro: macroSyms.has(j.symbol),
+    rows: await fetchYahoo(j.ticker, '1d', range).catch(() => [])
+  })));
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const item of results) {
+      const stmt = item.isMacro ? insReplace : insIgnore;
+      for (const r of item.rows) {
+        const ratio = r.close > 0 ? r.adjClose / r.close : 1;
+        const adjOk = ratio > 0.2 && ratio < 5.0;
+        const o = adjOk ? +(r.open * ratio).toFixed(2) : +r.open.toFixed(2);
+        const h = adjOk ? +(r.high * ratio).toFixed(2) : +r.high.toFixed(2);
+        const l = adjOk ? +(r.low * ratio).toFixed(2) : +r.low.toFixed(2);
+        const c = adjOk ? +r.adjClose.toFixed(2) : +r.close.toFixed(2);
+        const info = stmt.run(item.sym, r.date, o, h, l, c, r.volume);
+        updatedRows += Number(info.changes || 0);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { ok: true, updatedRows, symbolsChecked: EXTRA_DAILY_20Y.length };
+}
+
 async function main() {
   const db = new DatabaseSync(DB_PATH);
   db.exec('PRAGMA busy_timeout = 15000;');
@@ -411,4 +458,4 @@ if (require.main === module) {
   main().catch(err => { console.error(err); process.exit(1); });
 }
 
-module.exports = { ensureDeliverySchema, ensureFoOiSchema, extractFirstZipFileText, syncNseDeliveryDays, syncNseFoBhavcopyDays };
+module.exports = { ensureDeliverySchema, ensureFoOiSchema, extractFirstZipFileText, syncNseDeliveryDays, syncNseFoBhavcopyDays, syncDailyMacroSeries };

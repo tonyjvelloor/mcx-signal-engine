@@ -1,14 +1,14 @@
 {
-  "generatedAt": "2026-12-04T12:03:35.347Z",
+  "generatedAt": "2026-12-07T11:05:15.386Z",
   "strategyId": "S6_V2_RVOL15_FUEL_CAS",
   "name": "S6 v2 High-RVOL 15m Stocks-In-Play ORB (Fuel<=1.25x + Asym 20-DMA + CAS 15:08 Safe Exit)",
   "casSquareOffNote": "Backtested conservatively at 15:00 IST exit; live engine squares off at 15:08 IST (4m ahead of Zerodha 15:12 CAS RMS sweep -> zero ₹59 penalty)",
   "datasetA": {
     "stocks": 50,
-    "days": 82,
+    "days": 83,
     "first": "2026-08-06",
     "split": "2026-10-16",
-    "last": "2026-12-04"
+    "last": "2026-12-07"
   },
   "riskBounded": {
     "train": {
@@ -587,11 +587,11 @@
     "simTradesPerPath": 120,
     "probProfitPct": 100,
     "probRuin50Pct": 0,
-    "p5Net": 9611,
-    "medianNet": 13331,
-    "p95Net": 16947,
-    "medianMaxDdPct": 3.26,
-    "p95MaxDdPct": 5.91
+    "p5Net": 9594,
+    "medianNet": 13388,
+    "p95Net": 16984,
+    "medianMaxDdPct": 3.24,
+    "p95MaxDdPct": 5.99
   },
   "sampleTrades": [
     {

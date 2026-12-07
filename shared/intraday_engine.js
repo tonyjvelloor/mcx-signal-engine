@@ -25,6 +25,8 @@ const intradayMl = require('./intraday_ml');
 const claudeDesk = require('./claude_desk');
 const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
 const { getEventRegimeForDate } = require('./market_regime_calendar');
+let nseMcpClient = null;
+try { nseMcpClient = require('./nse_mcp_client'); } catch (_) {}
 let kiteTicker = null;
 try { kiteTicker = require('../kite-ticker'); } catch (_) {}
 
@@ -914,7 +916,7 @@ async function fetchSymbolCatalystHeadlines(symbol, { forceFresh = false } = {})
 async function verifySymbolCatalyst(db, {
   symbol, side = 'BUY', rvol = 0, orRangePct = 1.0, dayChangePct = 0, prevRangeRatio = 1.0,
   niftyTape = 'UNKNOWN', entryPrice = 0, stopLoss = 0, qty = 0, apiKey = '',
-  headlinesOverride = null, forceFresh = false, dateIst = null
+  headlinesOverride = null, corpActionOverride = null, forceFresh = false, dateIst = null
 } = {}) {
   ensureIntradaySchema(db);
   const sym = String(symbol || '').toUpperCase().trim();
@@ -924,9 +926,32 @@ async function verifySymbolCatalyst(db, {
     ? headlinesOverride
     : await fetchSymbolCatalystHeadlines(sym, { forceFresh });
 
-  const verdictObj = await claudeDesk.verifyIntradayCatalystWithClaude({
-    db, apiKey, symbol: sym, side: dir, rvol, orRangePct, dayChangePct, prevRangeRatio, niftyTape, headlines, forceFresh
-  });
+  // Fact-check official NSE corporate actions (ex-dividend/bonus/split) BEFORE calling Claude
+  const corpShield = corpActionOverride !== null
+    ? corpActionOverride
+    : (nseMcpClient?.getCorporateActionShield
+        ? await nseMcpClient.getCorporateActionShield(sym).catch(() => ({ blocked: false, upcomingEvent: null }))
+        : { blocked: false, upcomingEvent: null });
+
+  const verdictObj = corpShield?.blocked
+    ? {
+        symbol: sym,
+        side: dir,
+        dateIst: dt,
+        verdict: 'VETO',
+        catalystType: 'EX_DATE_MECHANICAL',
+        confidence: 95,
+        hardVeto: true,
+        reason: `Official NSE Corporate Action (${corpShield.upcomingEvent?.purpose || 'Ex-Date'} on ${corpShield.upcomingEvent?.exDate || dt}) — factual mechanical drop.`,
+        headlinesCount: headlines.length,
+        source: 'OFFICIAL_NSE_CORP_ACTION_SHIELD',
+        costInr: 0,
+        verifiedAt: new Date().toISOString()
+      }
+    : await claudeDesk.verifyIntradayCatalystWithClaude({
+        db, apiKey, symbol: sym, side: dir, rvol, orRangePct, dayChangePct, prevRangeRatio, niftyTape, headlines,
+        corpActionConfirmed: false, forceFresh
+      });
 
   db.prepare(`
     INSERT INTO intraday_catalyst_audits (

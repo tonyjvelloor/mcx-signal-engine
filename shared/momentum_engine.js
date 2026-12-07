@@ -326,9 +326,222 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
   return proof;
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+// DUAL-MOMENTUM FORWARD SHADOW LEDGER (ISOLATED FROM CORE SPLIT_AUTO & S6!)
+// ───────────────────────────────────────────────────────────────────────────
+function ensureMomentumLedgerSchema(db) {
+  if (!db) return;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS momentum_shadow_positions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rebalance_date TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      sleeve_role TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      entry_price REAL NOT NULL,
+      exit_price REAL,
+      exit_date TEXT,
+      fees_rs REAL DEFAULT 0,
+      net_pnl REAL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      risk_adj_score REAL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS momentum_rebalance_log (
+      rebalance_date TEXT PRIMARY KEY,
+      regime TEXT NOT NULL,
+      capital_rs REAL NOT NULL,
+      turnover_rs REAL DEFAULT 0,
+      fees_rs REAL DEFAULT 0,
+      holdings_json TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
+function getLatestPrice(db, symbol, liveQuotes = {}) {
+  const q = Number(liveQuotes[symbol]?.ltp || liveQuotes[symbol] || 0);
+  if (q > 0) return q;
+  try {
+    const r = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 1`).get(symbol);
+    if (Number(r?.close) > 0) return Number(r.close);
+  } catch (_) {}
+  return symbol === 'LIQUIDBEES' ? 1000 : 0;
+}
+
+/**
+ * Computes how many trading days elapsed between two ISO dates using NIFTYBEES daily_candles.
+ */
+function tradingDaysElapsed(db, fromDateIso, toDateIso) {
+  if (!fromDateIso || !toDateIso) return 999;
+  try {
+    const r = db.prepare(`SELECT COUNT(*) n FROM daily_candles WHERE symbol = 'NIFTYBEES' AND date > ? AND date <= ?`).get(fromDateIso, toDateIso);
+    const cnt = Number(r?.n || 0);
+    if (cnt > 0) return cnt;
+  } catch (_) {}
+  const diffDays = Math.floor((new Date(toDateIso).getTime() - new Date(fromDateIso).getTime()) / 86400000);
+  return Math.max(0, Math.round(diffDays * 5 / 7));
+}
+
+/**
+ * Executes a monthly (21-trading-day) or initial Day-1 shadow rebalance for Dual-Momentum + Gold/Cash.
+ * Applies realistic 0.145%/side (0.29% round-trip) CNC statutory+slippage friction on changed slots.
+ */
+function syncMomentumShadowRebalance(db, { capital = 15000, forceRebalance = false, liveQuotes = {}, dateIso = null } = {}) {
+  if (!db) return { ok: false, error: 'Database unavailable' };
+  ensureMomentumLedgerSchema(db);
+  const evalRes = evaluateMomentumSleeve(db, { capital, liveQuotes });
+  if (!evalRes.ok) return evalRes;
+
+  const todayIso = dateIso || new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const lastLog = db.prepare(`SELECT rebalance_date FROM momentum_rebalance_log ORDER BY rebalance_date DESC LIMIT 1`).get();
+  const elapsed = lastLog ? tradingDaysElapsed(db, lastLog.rebalance_date, todayIso) : 999;
+
+  if (!forceRebalance && lastLog && elapsed < MOMENTUM_CONFIG.rebalanceTradingDays) {
+    return {
+      ok: true,
+      rebalanced: false,
+      reason: `Next monthly rebalance in ${MOMENTUM_CONFIG.rebalanceTradingDays - elapsed} trading days (last: ${lastLog.rebalance_date}).`,
+      lastRebalanceDate: lastLog.rebalance_date,
+      daysRemaining: MOMENTUM_CONFIG.rebalanceTradingDays - elapsed,
+      ledger: getMomentumLedgerSummary(db, { capital, liveQuotes })
+    };
+  }
+
+  // Build desired target holdings map: symbol -> { role, qty, price, score }
+  const desired = new Map();
+  for (const l of (evalRes.topLeaders || [])) {
+    if (l.qty > 0) desired.set(l.symbol, { role: 'MOMENTUM_LEADER', qty: l.qty, price: l.price, score: l.riskAdjScore });
+  }
+  if (evalRes.defensiveAllocation?.goldBeesQty > 0) {
+    desired.set('GOLDBEES', { role: 'GOLD_SHIELD', qty: evalRes.defensiveAllocation.goldBeesQty, price: evalRes.benchmark.goldClose, score: 0 });
+  }
+  if (evalRes.defensiveAllocation?.liquidBeesQty > 0) {
+    const lp = getLatestPrice(db, 'LIQUIDBEES', liveQuotes) || 1000;
+    desired.set('LIQUIDBEES', { role: 'CASH_RESERVE', qty: evalRes.defensiveAllocation.liquidBeesQty, price: lp, score: 0 });
+  }
+
+  const openPos = db.prepare(`SELECT * FROM momentum_shadow_positions WHERE status = 'OPEN'`).all();
+  const openMap = new Map(openPos.map(p => [p.symbol, p]));
+  const oneWayCostRate = MOMENTUM_CONFIG.cncFrictionRt / 2; // 0.145% per side
+  const nowIso = new Date().toISOString();
+  let turnoverRs = 0, totalFees = 0;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // 1. Close positions removed or whose target qty changed materially
+    for (const p of openPos) {
+      const target = desired.get(p.symbol);
+      if (target && target.qty === p.qty) continue; // Keep untouched -> ₹0 turnover!
+      const exitPx = getLatestPrice(db, p.symbol, liveQuotes) || p.entry_price;
+      const exitNotional = exitPx * p.qty;
+      const exitFee = +(exitNotional * oneWayCostRate).toFixed(2);
+      const totalTradeFee = +(Number(p.fees_rs || 0) + exitFee).toFixed(2);
+      const gross = (exitPx - p.entry_price) * p.qty;
+      const net = +(gross - totalTradeFee).toFixed(2);
+      turnoverRs += exitNotional;
+      totalFees += exitFee;
+      db.prepare(`
+        UPDATE momentum_shadow_positions
+        SET status = 'CLOSED', exit_price = ?, exit_date = ?, fees_rs = ?, net_pnl = ?
+        WHERE id = ?
+      `).run(+exitPx.toFixed(2), todayIso, totalTradeFee, net, p.id);
+      openMap.delete(p.symbol);
+    }
+
+    // 2. Open new target positions
+    const insPos = db.prepare(`
+      INSERT INTO momentum_shadow_positions
+      (rebalance_date, symbol, sleeve_role, qty, entry_price, fees_rs, net_pnl, status, risk_adj_score, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0, 'OPEN', ?, ?)
+    `);
+    for (const [sym, t] of desired.entries()) {
+      if (openMap.has(sym)) continue;
+      const entryNotional = t.price * t.qty;
+      const entryFee = +(entryNotional * oneWayCostRate).toFixed(2);
+      turnoverRs += entryNotional;
+      totalFees += entryFee;
+      insPos.run(todayIso, sym, t.role, t.qty, +t.price.toFixed(2), entryFee, t.score, nowIso);
+    }
+
+    db.prepare(`
+      INSERT OR REPLACE INTO momentum_rebalance_log
+      (rebalance_date, regime, capital_rs, turnover_rs, fees_rs, holdings_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      todayIso, evalRes.regime, evalRes.capital, +turnoverRs.toFixed(2), +totalFees.toFixed(2),
+      JSON.stringify([...desired.entries()].map(([sym, t]) => ({ symbol: sym, role: t.role, qty: t.qty, price: t.price }))),
+      nowIso
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return {
+    ok: true,
+    rebalanced: true,
+    rebalanceDate: todayIso,
+    regime: evalRes.regime,
+    turnoverRs: +turnoverRs.toFixed(2),
+    feesRs: +totalFees.toFixed(2),
+    ledger: getMomentumLedgerSummary(db, { capital, liveQuotes })
+  };
+}
+
+function getMomentumLedgerSummary(db, { capital = 15000, liveQuotes = {} } = {}) {
+  ensureMomentumLedgerSchema(db);
+  const openRaw = db.prepare(`SELECT * FROM momentum_shadow_positions WHERE status = 'OPEN' ORDER BY id ASC`).all();
+  const closed = db.prepare(`SELECT * FROM momentum_shadow_positions WHERE status = 'CLOSED' ORDER BY exit_date DESC, id DESC LIMIT 40`).all();
+  const logs = db.prepare(`SELECT * FROM momentum_rebalance_log ORDER BY rebalance_date DESC LIMIT 12`).all();
+
+  let investedRs = 0, marketValueRs = 0, unrealizedPnlRs = 0;
+  const openPositions = openRaw.map(p => {
+    const ltp = getLatestPrice(db, p.symbol, liveQuotes) || p.entry_price;
+    const inv = +(p.entry_price * p.qty).toFixed(2);
+    const val = +(ltp * p.qty).toFixed(2);
+    const mtm = +(val - inv - Number(p.fees_rs || 0)).toFixed(2);
+    const mtmPct = inv > 0 ? +((mtm / inv) * 100).toFixed(2) : 0;
+    investedRs += inv;
+    marketValueRs += val;
+    unrealizedPnlRs += mtm;
+    return { ...p, ltp: +ltp.toFixed(2), investedRs: inv, marketValueRs: val, unrealizedPnlRs: mtm, mtmPct };
+  });
+
+  const realizedPnlRs = +closed.reduce((s, r) => s + Number(r.net_pnl || 0), 0).toFixed(2);
+  const totalPnlRs = +(realizedPnlRs + unrealizedPnlRs).toFixed(2);
+  const wins = closed.filter(r => Number(r.net_pnl) > 0).length;
+  const lastRebalanceDate = logs[0]?.rebalance_date || null;
+  const todayIso = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const elapsed = lastRebalanceDate ? tradingDaysElapsed(db, lastRebalanceDate, todayIso) : 0;
+
+  return {
+    initialized: logs.length > 0,
+    lastRebalanceDate,
+    tradingDaysSinceRebalance: elapsed,
+    nextRebalanceInDays: lastRebalanceDate ? Math.max(0, MOMENTUM_CONFIG.rebalanceTradingDays - elapsed) : 0,
+    rebalanceCount: logs.length,
+    openCount: openPositions.length,
+    closedCount: closed.length,
+    closedWinRatePct: closed.length ? Math.round((wins / closed.length) * 100) : 0,
+    investedRs: +investedRs.toFixed(2),
+    marketValueRs: +marketValueRs.toFixed(2),
+    realizedPnlRs,
+    unrealizedPnlRs: +unrealizedPnlRs.toFixed(2),
+    totalPnlRs,
+    openPositions,
+    recentClosed: closed.slice(0, 15),
+    rebalanceHistory: logs
+  };
+}
+
 module.exports = {
   MOMENTUM_CONFIG,
   evaluateMomentumSleeve,
   runMomentumBacktestProof,
-  loadCachedMomentumProof
+  loadCachedMomentumProof,
+  ensureMomentumLedgerSchema,
+  syncMomentumShadowRebalance,
+  getMomentumLedgerSummary
 };

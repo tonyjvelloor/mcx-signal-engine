@@ -47,7 +47,7 @@ const intradayEngine = require('./shared/intraday_engine');
 const intradayMl = require('./shared/intraday_ml');
 const momentumEngine = require('./shared/momentum_engine');
 const opsGuard = require('./shared/ops_guard');
-const { syncNseDeliveryDays, syncNseFoBhavcopyDays } = require('./scripts/backfill_realworld_data');
+const { syncNseDeliveryDays, syncNseFoBhavcopyDays, syncDailyMacroSeries } = require('./scripts/backfill_realworld_data');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -1930,7 +1930,9 @@ const handleHttpRequest = async (req, res) => {
         const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
         const desk = intradayEngine.getFullIntradayDesk(db, { capital, liveQuotes });
         desk.opsStatus = opsGuard.getOpsStatus();
-        desk.momentumSleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes });
+        const momSleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes });
+        if (momSleeve.ok) momSleeve.ledger = momentumEngine.getMomentumLedgerSummary(db, { capital, liveQuotes });
+        desk.momentumSleeve = momSleeve;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(desk));
       } catch (err) {
@@ -1945,8 +1947,24 @@ const handleHttpRequest = async (req, res) => {
         const capital = Number(query.capital || acc.capital || 15000);
         const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
         const sleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes });
+        if (sleeve.ok) sleeve.ledger = momentumEngine.getMomentumLedgerSummary(db, { capital, liveQuotes });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(sleeve));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/momentum/rebalance' && req.method === 'POST') {
+      try {
+        const acc = getAccountProfile();
+        const capital = Number(query.capital || acc.capital || 15000);
+        const force = query.force === '1';
+        const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
+        const r = momentumEngine.syncMomentumShadowRebalance(db, { capital, forceRebalance: force, liveQuotes });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(r));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -4025,6 +4043,8 @@ setInterval(() => {
           try {
             const { archiveDailyNseHistory } = require('./scripts/archive_daily_nse');
             await archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 300 });
+            // Refresh daily global macro closes (INDIAVIX, USDINR, US10Y, GOLD_USD) BEFORE 17Y ML Brain retrain!
+            await syncDailyMacroSeries(db, '15d').catch(() => null);
             const bt = swingBacktest.loadCachedSwingBacktest() || swingBacktest.runMultiYearSwingBacktest(db, { saveToFile: true });
             const awBt = allWeatherEngine.loadCachedAllWeatherBacktest() || allWeatherEngine.runAllWeatherBacktest(db, { saveToFile: true });
             const ov = await nseMcpClient.getLiveMarketOverview(true).catch(() => autoPilotState.nseMcpOverview);
@@ -4095,9 +4115,10 @@ setInterval(() => {
           const { archiveDailyNseHistory } = require('./scripts/archive_daily_nse');
           archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 250 })
             .then(async () => {
+              await syncDailyMacroSeries(db, '15d').catch(() => null);
               await syncNseDeliveryDays(db, 4).catch(() => null);
               await syncNseFoBhavcopyDays(db, 4).catch(() => null);
-              console.log(`📊 [SCHEDULER 08:30 IST] Daily Bhavcopy + T-1 Delivery % + F&O OI sync complete before 09:15 market open.`);
+              console.log(`📊 [SCHEDULER 08:30 IST] Daily Bhavcopy + Macro VIX/FX + T-1 Delivery % + F&O OI sync complete before 09:15 market open.`);
             })
             .catch(e => console.error('Scheduler morning Bhavcopy sync error:', e.message));
         } catch (_) {}
@@ -4136,6 +4157,13 @@ setInterval(() => {
             for (const cl of (awRes.closed || [])) {
               logAutoPilotEvent('ALL_WEATHER_CLOSE', `[All-Weather] Closed ${cl.symbol} @ ₹${cl.exitPrice} via ${cl.exitReason} | Net P&L: ₹${cl.netPnl}`, cl);
             }
+            // Also check monthly (21-trading-day) Dual-Momentum + Gold/Cash shadow rebalance (isolated table, zero Core interference!)
+            try {
+              const momReb = momentumEngine.syncMomentumShadowRebalance(db, { capital: acc.capital || 15000, liveQuotes });
+              if (momReb?.rebalanced) {
+                logAutoPilotEvent('DUAL_MOMENTUM_REBALANCE', `🚀 Dual-Momentum Shadow Rebalanced (${momReb.regime}) · Turnover ₹${momReb.turnoverRs} · Fees ₹${momReb.feesRs}`, momReb);
+              }
+            } catch (_) {}
             // Live Broker Bridge: SEMI_AUTO (1-click all), SPLIT_AUTO (AUTO ETF Core/Dip-Buy + 1-click stocks), AUTO_LIVE
             const liveCfg = liveExecutor.getLiveConfig(db);
             if (liveCfg.mode === 'SEMI_AUTO' || liveCfg.mode === 'SPLIT_AUTO' || liveCfg.mode === 'AUTO_LIVE') {
@@ -4968,13 +4996,14 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
         autoPilotState.lastIntradayMlDate = nowIstMl.date;
         try {
           await intradayEngine.refreshLive15mArchive(db, { force: true }).catch(() => null);
+          const macroRes = await syncDailyMacroSeries(db, '15d').catch(() => null);
           const delivRes = await syncNseDeliveryDays(db, 5).catch(() => null);
           const foRes = await syncNseFoBhavcopyDays(db, 5).catch(() => null);
           await fundamentalsEngine.refreshFundamentalsSnapshot(db).catch(() => null);
           const syncRes = intradayMl.syncTrainingSamplesFromArchive(db);
           const trainRes = intradayMl.trainWalkForwardIntradayModel(db, { saveToDisk: true });
           intradayMl.loadIntradayMlModel(true);
-          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly Intraday ML synced ${syncRes.totalSamples} samples · Deliv +${delivRes?.daysSynced || 0}d · F&O OI +${foRes?.daysSynced || 0}d · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
+          logAutoPilotEvent('INTRADAY_ML_RETRAIN', `🧠 Nightly ML synced ${syncRes.totalSamples} samples · Macro +${macroRes?.updatedRows || 0} · Deliv +${delivRes?.daysSynced || 0}d · F&O OI +${foRes?.daysSynced || 0}d · OOS AUC ${trainRes.validation?.oosAuc || 0.5} · Status ${trainRes.status}`);
         } catch (e) {
           console.error('[Intraday ML Nightly] Error:', e.message);
         }
