@@ -172,6 +172,15 @@ function runRepair(dbPath = DB_PATH) {
       report.demergerFixes.push({ sym: 'TMPV', cutoff: '2025-10-14', mult: +mult.toFixed(5), rows: n });
     }
 
+    // D3b. VEDL 2026-04-30 Vedanta demerger continuity
+    const vedlPre = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'VEDL' AND date = '2026-04-29'`).get();
+    const vedlPost = db.prepare(`SELECT open, close FROM daily_candles WHERE symbol = 'VEDL' AND date = '2026-04-30'`).get();
+    if (vedlPre && vedlPost && vedlPre.close > 0 && vedlPost.close / vedlPre.close < 0.65) {
+      const mult = vedlPost.close / vedlPre.close;
+      const n = scaleRows(db, 'VEDL', `date < '2026-04-30'`, [], mult);
+      report.demergerFixes.push({ sym: 'VEDL', cutoff: '2026-04-30', mult: +mult.toFixed(5), rows: n });
+    }
+
     // D4. BAJAJFINSV 2008-03-14 & 2008-05-26 Bajaj Auto demerger splits
     for (const [dPre, dPost] of [['2008-05-23', '2008-05-26'], ['2008-03-13', '2008-03-14']]) {
       const bPre = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'BAJAJFINSV' AND date = ?`).get(dPre);

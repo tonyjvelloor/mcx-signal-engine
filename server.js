@@ -4095,7 +4095,12 @@ setInterval(() => {
             spawnBackgroundScript('scripts/model_proof_suite.js', 'EOD-MODEL-PROOF');
             spawnBackgroundScript('scripts/train_trading_brain.js', 'EOD-ML-BRAIN-TRAIN');
             spawnBackgroundScript('scripts/stress_test_intraday_s6.js', 'EOD-S6-PROOF');
-            try { momentumEngine.runMomentumBacktestProof(db, { saveToDisk: true }); } catch (_) {}
+            try {
+              const momProof = momentumEngine.runMomentumBacktestProof(db, { saveToDisk: true });
+              if (momProof?.ok) {
+                console.log(`🚀 [EOD V4 ML] Nifty-100 Purged 4F-ML retrained (OOS AUC ${momProof.mlValidation?.oosAuc ?? 'n/a'}) · 16Y ${momProof.full16Y?.cagrPct}% CAGR · 5Y OOS ${momProof.blindOos5Y?.cagrPct}% CAGR`);
+              }
+            } catch (_) {}
             console.log(`🧠 [EOD BRAIN ${kt.dateStr} · ${pm.source}] Regime: ${pm.regime} | ExecScore: ${pm.executionScore}/100 | Day P&L: ₹${pm.netPnlDay} | Champions: ${bt.provenChampionsCount} | Backup: ${bk.ok ? bk.file : 'skipped'}`);
           } catch (e) {
             console.error('Scheduler EOD Brain pipeline error:', e.message);

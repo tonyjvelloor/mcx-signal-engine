@@ -2489,10 +2489,33 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   }
   const ev49 = momMod46.evaluateMomentumSleeve(momDb49, { capital: 15000 });
   assert.strictEqual(ev49.ok, true);
-  assert.strictEqual(ev49.strategyId, 'DUAL_MOMENTUM_GOLD_CNC_V3');
+  assert.strictEqual(ev49.strategyId, 'DUAL_MOMENTUM_ML_NIFTY100_V4');
   assert.strictEqual(ev49.benchmark.volTargetPct, 15);
-  assert(ev49.weights.momentumPct >= 70 && ev49.weights.momentumPct <= 80, `Calm V3 bull + Gold dead must deploy 70–80% into equity (got ${ev49.weights.momentumPct}%)`);
-  assert(ev49.topLeaders[0].ret3mPct > 0 && ev49.topLeaders[0].ret6mPct > 0 && ev49.topLeaders[0].ret12mPct > 0, 'V3 leaders must expose 3M, 6M, and 12M horizon returns');
+  assert(ev49.weights.momentumPct >= 70 && ev49.weights.momentumPct <= 80, `Calm bull + Gold dead must deploy 70–80% into equity (got ${ev49.weights.momentumPct}%)`);
+  assert(ev49.topLeaders[0].ret3mPct > 0 && ev49.topLeaders[0].ret6mPct > 0 && ev49.topLeaders[0].ret12mPct > 0, 'Leaders must expose 3M, 6M, and 12M horizon returns');
 
-  console.log('✓ Test 49 Passed: Dual-Momentum V3 (Multi-Horizon 3M+6M+12M & Vol-Target 15% Dynamic Sizing) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 49 Passed: Dual-Momentum V3/V4 Multi-Horizon (3M+6M+12M) & Vol-Target 15% Dynamic Sizing verified.');
+
+  // =========================================================================
+  // 50. Dual-Momentum V4: Nifty-100 Universe (Top-4 <= ₹2,800) + Purged 4F-ML Ranker
+  // =========================================================================
+  assert(momMod46.NIFTY_100_UNIVERSE.length >= 98, 'V4 universe must include full Nifty-50 + Nifty Next-50');
+  assert.strictEqual(momMod46.MOMENTUM_CONFIG.topK, 4, 'V4 must select Top-4 diversified leaders');
+  assert.strictEqual(momMod46.MOMENTUM_CONFIG.maxPricePerShareRs, 2800, 'V4 maxPricePerShareRs must be ₹2,800 for ₹15K whole-share affordability');
+  assert.deepStrictEqual(momMod46.ML_FEATURE_NAMES, ['ra3m', 'ra6m', 'ra12m', 'dist200'], 'V4 ML must use strictly the 4 stationary causal features');
+
+  // Verify Nifty Next-50 stocks (e.g. PNB, INDHOTEL) rank cleanly alongside Nifty-50 while breadth uses canonical Nifty-50
+  for (let d = 0; d < 270; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1) + d * 86400000).toISOString().slice(0, 10);
+    const osc = d % 2 === 0 ? 1.003 : 0.997;
+    const next50Leader = +(120 * Math.pow(1.0035, d) * osc).toFixed(2); // stronger than ETERNAL
+    ins49.run('PNB', dt, next50Leader, next50Leader, next50Leader, next50Leader);
+  }
+  const ev50 = momMod46.evaluateMomentumSleeve(momDb49, { capital: 15000 });
+  assert.strictEqual(ev50.ok, true);
+  assert(ev50.topLeaders.some(l => l.symbol === 'PNB' && l.inNifty50 === false), 'V4 must capture Nifty Next-50 breakout leaders (PNB)');
+  assert.strictEqual(ev50.topLeaders[0].symbol, 'PNB', 'Strongest Nifty-100 leader must rank #1');
+  assert.strictEqual(ev50.v4MlEngine.universe, 'NIFTY_100');
+
+  console.log('✓ Test 50 Passed: Dual-Momentum V4 (Nifty-100 Top-4 <=₹2,800 & Purged 4F-ML Hybrid Engine) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

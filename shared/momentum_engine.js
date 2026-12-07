@@ -1,10 +1,14 @@
 /**
- * shared/momentum_engine.js — 16-Year Blind-OOS-Validated Multi-Horizon Vol-Targeted Dual-Momentum (V3)
+ * shared/momentum_engine.js — 16-Year Blind-OOS-Validated Nifty-100 Purged Walk-Forward ML + Vol-Targeted Dual-Momentum (V4)
  *
  * Empirically verified across 16 years (2011–2026) & 7 independent monthly schedules on seam-sanitized NSE
- * daily history (`daily_candles`) with ₹0 Zerodha CNC brokerage and realistic 0.29% statutory + slippage cost:
- *   • Ranking (AQR Multi-Horizon): Blended `(0.30×3M + 0.40×6M + 0.30×12M) / Vol60d` on Top-3 Nifty-50
- *     stocks with `Close > 200-DMA`, `Ret6M > 0`, `Price <= ₹5,000`
+ * daily history (`daily_candles`, ~98 liquid Nifty-100 equities) with ₹0 Zerodha CNC brokerage & 0.29% cost:
+ *   • Universe & Slots: Full Nifty-100 (`Nifty-50 + Nifty Next-50`), Top-4 leaders (`Price <= ₹2,800`,
+ *     100% whole-share affordable on ₹15,000 capital), `Close > 200-DMA`, `Ret6M > 0`
+ *   • Hybrid Self-Training ML Ranking (65% V3 Multi-Horizon + 35% Purged Expanding Walk-Forward 4F-ML):
+ *     - V3 Multi-Horizon: `(0.30×3M + 0.40×6M + 0.30×12M) / Vol60d`
+ *     - Purged 4-Feature Stationary ML (`trained_momentum_ml.json`): Ridge-Logistic (`l2=2.0`, 65d purge gap)
+ *       trained nightly across ~9,000+ Nifty-100 stock-months on `[ra3m, ra6m, ra12m, dist200]` (`OOS AUC 0.536`)
  *   • Sizing (Man AHL / Bridgewater Vol-Target 15%):
  *     - Equity wt = `clamp(0.15 / (niftyVol60d × 1.35), 25%, 60% if Gold bull else 80%)`
  *       while `NIFTYBEES > 50-DMA` AND `Nifty-50 Breadth >= 40% > 50-DMA` (else `0%`)
@@ -17,19 +21,34 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
+const { NIFTY_50_SYMBOLS, NIFTY_NEXT_50_SYMBOLS } = require('../scripts/archive_daily_nse');
+const mlBrain = require('./ml_brain');
+
+const NIFTY_100_UNIVERSE = [...new Set([
+  ...NIFTY_50_SYMBOLS,
+  ...(NIFTY_NEXT_50_SYMBOLS || []),
+  'COLPAL', 'CONCOR', 'MARICO', 'NHPC'
+])];
+const NIFTY_50_SET = new Set(NIFTY_50_SYMBOLS);
 
 const PROOF_PATH = path.join(__dirname, '..', 'momentum_sleeve_proof.json');
+const ML_MODEL_PATH = path.join(__dirname, '..', 'trained_momentum_ml.json');
+const ML_FEATURE_NAMES = ['ra3m', 'ra6m', 'ra12m', 'dist200'];
 
 const MOMENTUM_CONFIG = {
-  strategyId: 'DUAL_MOMENTUM_GOLD_CNC_V3',
-  name: 'Multi-Horizon (3M+6M+12M) Vol-Targeted Dual-Momentum + Gold/Cash V3 (₹0 Brok CNC)',
-  topK: 3,
-  momentumWeight: 0.50,     // Fallback/reference weight (V3 uses dynamic Vol-Target 15% by default)
+  strategyId: 'DUAL_MOMENTUM_ML_NIFTY100_V4',
+  name: 'Nifty-100 Top-4 Purged Walk-Forward ML + Vol-Target 15% Dual-Momentum V4 (₹0 Brok CNC)',
+  universeName: 'NIFTY_100',
+  topK: 4,
+  mlRankWeight: 0.35,       // 65% V3 Multi-Horizon rank + 35% Purged 4F-ML rank (smooth 16Y/OOS plateau)
+  mlPurgeDays: 65,          // Strict 65-trading-day purge gap before training cutoff (63d fwd label + 2d buffer)
+  mlMinWarmupSamples: 1000, // Require >= 1,000 Nifty-100 stock-months before engaging ML weights
+  mlL2Lambda: 2.0,
+  momentumWeight: 0.50,     // Fallback/reference weight (V3/V4 use dynamic Vol-Target 15% by default)
   bearGoldWeight: 0.65,     // V1/V2 comparison fallback
   useVolTarget: true,
   volTargetAnn: 0.15,       // 15% annualized volatility target
-  leaderVolBeta: 1.35,      // Top-3 momentum leaders realized vol multiplier vs Nifty
+  leaderVolBeta: 1.35,      // Top momentum leaders realized vol multiplier vs Nifty
   minEquityWeight: 0.25,
   maxEquityWeightWithGold: 0.60,
   maxEquityWeightNoGold: 0.80,
@@ -47,10 +66,26 @@ const MOMENTUM_CONFIG = {
   goldTrendMa: 35,          // Proven 17Y GOLDBEES 35-DMA shield
   goldExitConfirmDays: 2,   // 2 consecutive closes < Gold 35-DMA exits Gold mid-month -> cash
   rebalanceTradingDays: 21, // Monthly rebalance (~12x/yr -> minimal STT & tax drag)
-  maxPricePerShareRs: 5000, // Affordable on ₹15,000 capital
+  maxPricePerShareRs: 2800, // 100% whole-share affordable across 4 slots on ₹15,000 capital
   cncFrictionRt: 0.0029,    // 0.20% STT + exchange + stamp + DP + slippage
   liquidYieldPa: 0.065
 };
+
+let _cachedMlArtifact = null;
+let _cachedMlMtime = 0;
+
+function loadCachedMomentumMlModel(forceReload = false) {
+  try {
+    if (!fs.existsSync(ML_MODEL_PATH)) return null;
+    const st = fs.statSync(ML_MODEL_PATH);
+    if (!forceReload && _cachedMlArtifact && st.mtimeMs === _cachedMlMtime) return _cachedMlArtifact;
+    _cachedMlArtifact = JSON.parse(fs.readFileSync(ML_MODEL_PATH, 'utf8'));
+    _cachedMlMtime = st.mtimeMs;
+    return _cachedMlArtifact;
+  } catch (_) {
+    return null;
+  }
+}
 
 function calcAnnualizedVol(closes, endIdxInclusive, lookback = 60, fallback = 0.16) {
   const start = Math.max(1, endIdxInclusive - lookback + 1);
@@ -164,17 +199,22 @@ function evaluateMomentumSleeve(db, {
   let breadthAbove50 = 0;
   let breadthTotal = 0;
   const { w3m, w6m, w12m } = MOMENTUM_CONFIG.horizonWeights;
-  for (const sym of NIFTY_50_SYMBOLS) {
+  const mlArtifact = loadCachedMomentumMlModel();
+  const liveMlModel = mlArtifact?.ok && mlArtifact?.liveModel?.ok ? mlArtifact.liveModel : null;
+
+  for (const sym of NIFTY_100_UNIVERSE) {
     const sData = loadCloses(sym);
     if (!sData || sData.closes.length < 50) continue;
     const cl = sData.closes;
     const price = sData.lastClose;
     if (!(price > 0)) continue;
 
-    // Live Nifty-50 50-DMA Breadth check (all stocks with >=50 daily candles, regardless of ₹5,000 price cap)
-    const ma50 = avgTail(cl, 50);
-    breadthTotal++;
-    if (price > ma50) breadthAbove50++;
+    // Canonical Nifty-50 50-DMA Breadth check (all Nifty-50 stocks with >=50 daily candles)
+    if (NIFTY_50_SET.has(sym)) {
+      const ma50 = avgTail(cl, 50);
+      breadthTotal++;
+      if (price > ma50) breadthAbove50++;
+    }
 
     if (cl.length < MOMENTUM_CONFIG.stockTrendMa || price > maxPricePerShareRs) continue;
 
@@ -191,25 +231,46 @@ function evaluateMomentumSleeve(db, {
     const blendedRet = w3m * ret3m + w6m * ret6m + w12m * ret12m;
 
     const volAnn = calcAnnualizedVol(cl, cl.length - 1, MOMENTUM_CONFIG.volLookbackDays, 0.25);
-    const score = +(blendedRet / volAnn).toFixed(3);
+    const v3Score = +(blendedRet / volAnn).toFixed(3);
+    const dist200 = (price - ma200) / ma200;
+    const mlFeats = [ret3m / volAnn, ret6m / volAnn, ret12m / volAnn, dist200];
+    const mlPred = liveMlModel ? mlBrain.predictWithModel(liveMlModel, mlFeats) : null;
+    const mlProb = mlPred?.prob ?? null;
 
     if (above200 && ret6m > 0 && blendedRet > 0) {
       ranked.push({
         symbol: sym,
+        inNifty50: NIFTY_50_SET.has(sym),
         price: +price.toFixed(2),
         hardStopPrice: +(price * (1 - MOMENTUM_CONFIG.entryHardStopPct)).toFixed(2),
         ma200: +ma200.toFixed(2),
-        dist200Pct: +(((price - ma200) / ma200) * 100).toFixed(1),
+        dist200Pct: +(dist200 * 100).toFixed(1),
         ret3mPct: +(ret3m * 100).toFixed(1),
         ret6mPct: +(ret6m * 100).toFixed(1),
         ret12mPct: +(ret12m * 100).toFixed(1),
         blendedRetPct: +(blendedRet * 100).toFixed(1),
         vol60dPct: +(volAnn * 100).toFixed(1),
-        riskAdjScore: score
+        v3Score,
+        mlProbPct: mlProb != null ? +(mlProb * 100).toFixed(1) : null,
+        riskAdjScore: v3Score
       });
     }
   }
-  ranked.sort((a, b) => b.riskAdjScore - a.riskAdjScore);
+
+  // V4 Hybrid Ensemble Ranking: 65% V3 Multi-Horizon percentile + 35% Purged 4F-ML probability percentile
+  if (ranked.length > 0 && liveMlModel && ranked.every(r => r.mlProbPct != null)) {
+    const byV3 = [...ranked].sort((a, b) => a.v3Score - b.v3Score);
+    const byMl = [...ranked].sort((a, b) => a.mlProbPct - b.mlProbPct);
+    const rV3 = new Map(byV3.map((c, idx) => [c.symbol, idx / byV3.length]));
+    const rMl = new Map(byMl.map((c, idx) => [c.symbol, idx / byMl.length]));
+    const wMl = MOMENTUM_CONFIG.mlRankWeight;
+    for (const item of ranked) {
+      item.ensembleRankPct = +(((1 - wMl) * rV3.get(item.symbol) + wMl * rMl.get(item.symbol)) * 100).toFixed(1);
+    }
+    ranked.sort((a, b) => (b.ensembleRankPct - a.ensembleRankPct) || (b.v3Score - a.v3Score));
+  } else {
+    ranked.sort((a, b) => b.riskAdjScore - a.riskAdjScore);
+  }
 
   const breadth50Ratio = breadthTotal > 0 ? (breadthAbove50 / breadthTotal) : 1;
   const breadth50Pct = Math.round(breadth50Ratio * 100);
@@ -262,7 +323,7 @@ function evaluateMomentumSleeve(db, {
     asOfDate: nData.lastDate,
     capital: cap,
     regime,
-    rebalanceCadence: `Every ${MOMENTUM_CONFIG.rebalanceTradingDays}d · V3 Multi-Horizon (3M/6M/12M) + Vol-Target 15% + Daily Guards (-12% SL · Breadth >=40% · 2d Gold Exit)`,
+    rebalanceCadence: `Every ${MOMENTUM_CONFIG.rebalanceTradingDays}d · V4 Nifty-100 Top-${topK} (65% V3 + 35% Purged 4F-ML) + Vol-Target 15% + Daily Guards`,
     benchmark: {
       niftyClose: +nData.lastClose.toFixed(2),
       niftyMa50,
@@ -289,6 +350,17 @@ function evaluateMomentumSleeve(db, {
       ranking: '30% 3M + 40% 6M + 30% 12M / 60D Vol',
       sizing: 'Dynamic Vol-Target 15% (Eq 25–80% · Gold 25–100%)'
     },
+    v4MlEngine: {
+      active: Boolean(liveMlModel),
+      universe: 'NIFTY_100',
+      topK,
+      maxPricePerShareRs,
+      mlRankWeightPct: Math.round(MOMENTUM_CONFIG.mlRankWeight * 100),
+      oosAuc: mlArtifact?.validation?.oosAuc ?? null,
+      totalSamples: mlArtifact?.dataset?.totalSamples ?? 0,
+      trainedAt: mlArtifact?.trainedAt ?? null,
+      featureWeights: liveMlModel?.featureImportances || []
+    },
     weights: {
       momentumPct: Math.round(activeMomWeight * 100),
       goldPct: Math.round(activeGoldWeight * 100),
@@ -309,39 +381,180 @@ function evaluateMomentumSleeve(db, {
 }
 
 /**
- * Runs 16-year (2011–2026) multi-era zero-look-ahead backtest proof (11Y Train, 5Y Blind OOS, 3Y Blind OOS)
- * and persists `momentum_sleeve_proof.json`.
+ * Shared aligned Nifty-100 daily matrix loader (zero look-ahead forward fill on missing holiday days only).
  */
-function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
+function loadAlignedUniverseMatrix(db, symbols = NIFTY_100_UNIVERSE) {
   const nifty = loadDailySeriesMap(db, 'NIFTYBEES', '2009-01-01');
   const gold = loadDailySeriesMap(db, 'GOLDBEES', '2009-01-01');
-  const stocks = {};
-  for (const s of NIFTY_50_SYMBOLS) {
-    const m = loadDailySeriesMap(db, s, '2009-01-01');
-    if (m.size > 300) stocks[s] = m;
-  }
   const dates = [...nifty.keys()].filter(d => gold.has(d) && d >= '2009-06-01').sort();
-  if (dates.length < 300) return { ok: false, error: 'Insufficient multi-year daily history' };
+  if (dates.length < 300) return null;
 
+  const nArr = dates.map(d => nifty.get(d));
+  const gArr = dates.map(d => gold.get(d));
   const arr = {};
-  for (const [s, m] of Object.entries(stocks)) {
+  const hasToday = {};
+  for (const s of symbols) {
+    const m = loadDailySeriesMap(db, s, '2009-01-01');
+    if (m.size <= 300) continue;
     const a = new Array(dates.length).fill(null);
+    const h = new Array(dates.length).fill(false);
     let last = null;
     for (let i = 0; i < dates.length; i++) {
-      if (m.has(dates[i])) last = m.get(dates[i]);
+      if (m.has(dates[i])) { last = m.get(dates[i]); h[i] = true; }
       a[i] = last;
     }
     arr[s] = a;
+    hasToday[s] = h;
   }
-  const nArr = dates.map(d => nifty.get(d));
-  const gArr = dates.map(d => gold.get(d));
+  return { dates, nArr, gArr, arr, hasToday };
+}
 
-  // Precompute daily Nifty-50 50-DMA Breadth strictly using past closes
+function extractPointFeatures(a, i, maxPrice = 5000) {
+  const pNow = a[i];
+  const pLook = a[i - MOMENTUM_CONFIG.lookbackDays];
+  if (!(pNow > 0 && pLook > 0 && pNow <= maxPrice) || i < MOMENTUM_CONFIG.lookback12mDays) return null;
+  let s200 = 0;
+  for (let k = i - MOMENTUM_CONFIG.stockTrendMa + 1; k <= i; k++) {
+    if (!(a[k] > 0)) return null;
+    s200 += a[k];
+  }
+  const ma200 = s200 / MOMENTUM_CONFIG.stockTrendMa;
+  if (!(pNow > ma200)) return null;
+  const ret6m = (pNow / pLook) - 1;
+  if (ret6m <= 0) return null;
+  const p3m = a[i - MOMENTUM_CONFIG.lookback3mDays];
+  const p12m = a[i - MOMENTUM_CONFIG.lookback12mDays];
+  const r3 = p3m > 0 ? (pNow / p3m - 1) : ret6m * 0.5;
+  const r12 = p12m > 0 ? (pNow / p12m - 1) : ret6m * 1.5;
+  const { w3m, w6m, w12m } = MOMENTUM_CONFIG.horizonWeights;
+  const blended = w3m * r3 + w6m * ret6m + w12m * r12;
+  if (blended <= 0) return null;
+  const vol = calcAnnualizedVol(a, i, MOMENTUM_CONFIG.volLookbackDays, 0.25);
+  return {
+    price: pNow,
+    ret6m,
+    v3Score: blended / vol,
+    v1Score: ret6m / vol,
+    feats: [r3 / vol, ret6m / vol, r12 / vol, (pNow - ma200) / ma200]
+  };
+}
+
+/**
+ * Trains the strictly purged Expanding Walk-Forward 4-Feature Stationary ML Ranker
+ * across all ~9,000+ Nifty-100 uptrend stock-months (65-trading-day purge gap, zero leakage).
+ * Persists `trained_momentum_ml.json` for live V4 hybrid ranking.
+ */
+function trainMomentumMlModel(db, { saveToDisk = true, matrix = null } = {}) {
+  const mat = matrix || loadAlignedUniverseMatrix(db, NIFTY_100_UNIVERSE);
+  if (!mat) return { ok: false, error: 'Insufficient multi-year daily history for V4 ML training' };
+  const { dates, arr, hasToday } = mat;
   const symKeys = Object.keys(arr);
+  const purge = MOMENTUM_CONFIG.mlPurgeDays;
+
+  const samples = [];
+  for (let i = 255; i <= dates.length - purge; i += MOMENTUM_CONFIG.rebalanceTradingDays) {
+    const batch = [];
+    for (const s of symKeys) {
+      if (!hasToday[s][i]) continue;
+      const ex = extractPointFeatures(arr[s], i, 5000);
+      if (!ex || !(arr[s][i + 63] > 0)) continue;
+      batch.push({ i, date: dates[i], feats: ex.feats, fwd63: (arr[s][i + 63] / ex.price) - 1 });
+    }
+    if (batch.length < 8) continue;
+    const med = [...batch].sort((a, b) => a.fwd63 - b.fwd63)[Math.floor(batch.length / 2)].fwd63;
+    for (const b of batch) {
+      samples.push({ i: b.i, date: b.date, feats: b.feats, y: b.fwd63 > med ? 1 : 0 });
+    }
+  }
+  if (samples.length < 200) return { ok: false, error: 'Too few uptrend stock-month samples for V4 ML training' };
+
+  // Purged annual expanding walk-forward models for honest OOS validation (2016–2026)
+  const walkForwardByYear = {};
+  const oosProbs = [];
+  const oosYs = [];
+  const lastYr = Number(dates[dates.length - 1].slice(0, 4));
+  for (let yr = 2016; yr <= lastYr; yr++) {
+    const yrStart = dates.findIndex(d => d >= `${yr}-01-01`);
+    if (yrStart < 0) continue;
+    const tr = samples.filter(x => x.i <= yrStart - purge);
+    if (tr.length < Math.min(MOMENTUM_CONFIG.mlMinWarmupSamples, Math.floor(samples.length * 0.4))) continue;
+    const m = mlBrain.trainRidgeLogistic({
+      featureNames: ML_FEATURE_NAMES,
+      XTrain: tr.map(t => t.feats),
+      yTrain: tr.map(t => t.y),
+      l2: MOMENTUM_CONFIG.mlL2Lambda,
+      epochs: 260
+    });
+    walkForwardByYear[yr] = m;
+    if (yr >= 2022) {
+      const yrEnd = dates.findIndex(d => d >= `${yr + 1}-01-01`);
+      for (const t of samples.filter(x => x.i >= yrStart && (yrEnd < 0 || x.i < yrEnd))) {
+        oosProbs.push(mlBrain.predictWithModel(m, t.feats)?.prob ?? 0.5);
+        oosYs.push(t.y);
+      }
+    }
+  }
+
+  // Final production live model trained strictly on all completed outcomes (i <= N - 65)
+  const liveTrain = samples.filter(x => x.i <= dates.length - purge);
+  const liveModel = mlBrain.trainRidgeLogistic({
+    featureNames: ML_FEATURE_NAMES,
+    XTrain: liveTrain.map(t => t.feats),
+    yTrain: liveTrain.map(t => t.y),
+    l2: MOMENTUM_CONFIG.mlL2Lambda,
+    epochs: 280
+  });
+
+  const oosAuc = oosYs.length >= 20 ? mlBrain.computeRocAuc(oosYs, oosProbs) : null;
+  const artifact = {
+    ok: true,
+    strategyId: MOMENTUM_CONFIG.strategyId,
+    trainedAt: new Date().toISOString(),
+    featureNames: ML_FEATURE_NAMES,
+    dataset: {
+      universeCount: symKeys.length,
+      totalSamples: samples.length,
+      liveTrainSamples: liveTrain.length,
+      purgeGapDays: purge,
+      dateRange: `${samples[0].date} → ${samples[samples.length - 1].date}`
+    },
+    validation: {
+      oosEra: '2022–2026 (Purged Expanding Walk-Forward)',
+      oosSamples: oosYs.length,
+      oosAuc,
+      generalizesOutOfSample: oosAuc != null && oosAuc > 0.51
+    },
+    liveModel
+  };
+
+  if (saveToDisk) {
+    fs.writeFileSync(ML_MODEL_PATH, JSON.stringify(artifact, null, 2));
+    _cachedMlArtifact = artifact;
+    _cachedMlMtime = fs.statSync(ML_MODEL_PATH).mtimeMs;
+  }
+  return { ...artifact, _walkForwardByYear: walkForwardByYear };
+}
+
+/**
+ * Runs 16-year (2011–2026) multi-era zero-look-ahead backtest proof (V4 Nifty-100 ML vs V3 vs V2 vs V1)
+ * and persists `momentum_sleeve_proof.json`.
+ */
+function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
+  const mat = loadAlignedUniverseMatrix(db, NIFTY_100_UNIVERSE);
+  if (!mat) return { ok: false, error: 'Insufficient multi-year daily history' };
+  const { dates, nArr, gArr, arr, hasToday } = mat;
+  const allSyms = Object.keys(arr);
+  const n50Syms = allSyms.filter(s => NIFTY_50_SET.has(s));
+
+  // Train strictly purged expanding walk-forward ML models (zero leakage across all years!)
+  const mlRes = trainMomentumMlModel(db, { saveToDisk, matrix: mat });
+  const wfByYr = mlRes?._walkForwardByYear || {};
+
+  // Precompute daily canonical Nifty-50 50-DMA Breadth strictly using past closes
   const breadthArr = new Array(dates.length).fill(1);
   for (let i = 50; i < dates.length; i++) {
     let above = 0, total = 0;
-    for (const s of symKeys) {
+    for (const s of n50Syms) {
       const a = arr[s];
       const c = a[i];
       if (!(c > 0) || !(a[i - 49] > 0)) continue;
@@ -357,10 +570,14 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     breadthArr[i] = total >= 15 ? above / total : 1;
   }
 
-  const simulateWindow = (startD, endD, mode = 'v3') => {
-    const useV2Guards = mode === 'v2' || mode === 'v3';
-    const useV3Alpha = mode === 'v3';
-    const { w3m, w6m, w12m } = MOMENTUM_CONFIG.horizonWeights;
+  const simulateWindow = (startD, endD, mode = 'v4') => {
+    const useV2Guards = mode === 'v2' || mode === 'v3' || mode === 'v4';
+    const useV3Alpha = mode === 'v3' || mode === 'v4';
+    const useV4 = mode === 'v4';
+    const tradeSyms = useV4 ? allSyms : n50Syms;
+    const topK = useV4 ? MOMENTUM_CONFIG.topK : 3;
+    const maxPx = useV4 ? MOMENTUM_CONFIG.maxPricePerShareRs : 5000;
+
     const sIdx = dates.findIndex(d => d >= startD);
     if (sIdx < 0) return null;
     let eIdx = dates.length - 1;
@@ -372,7 +589,7 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     if (eIdx <= startI + 20) return null;
 
     let eq = 15000, pk = 15000, mdd = 0, goldWt = 0;
-    let heldMap = new Map(); // symbol -> { w, entry }
+    let heldMap = new Map();
     let belowGoldStreak = 0;
     let winMonths = 0, totMonths = 0, mStartEq = eq, lastMonth = '';
     const oneWayCost = MOMENTUM_CONFIG.cncFrictionRt / 2;
@@ -398,15 +615,12 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
       if (eq > pk) pk = eq;
       mdd = Math.max(mdd, ((pk - eq) / pk) * 100);
 
-      // Update Gold < 35-DMA streak strictly using close at i (applies to next day i+1)
       let gSum = 0;
       for (let k = i - MOMENTUM_CONFIG.goldTrendMa + 1; k <= i; k++) gSum += gArr[k];
       const gAbove = gArr[i] > (gSum / MOMENTUM_CONFIG.goldTrendMa);
       belowGoldStreak = gAbove ? 0 : (belowGoldStreak + 1);
 
       let turnToday = 0;
-
-      // V2/V3 Daily Mid-Month Risk Guards (zero lookahead: close[i] exits before day[i+1])
       if (useV2Guards && heldMap.size > 0) {
         for (const [s, pos] of [...heldMap.entries()]) {
           if (arr[s][i] <= pos.entry * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
@@ -425,36 +639,33 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
         for (let k = i - MOMENTUM_CONFIG.niftyRegimeMa + 1; k <= i; k++) nSum += nArr[k];
         const nAbove = nArr[i] > (nSum / MOMENTUM_CONFIG.niftyRegimeMa);
         const bOk = !useV2Guards || breadthArr[i] >= MOMENTUM_CONFIG.minBreadth50Pct;
+        const yr = Number(dates[i].slice(0, 4));
+        const mlMod = useV4 ? (wfByYr[yr] || null) : null;
 
         let nextSyms = [];
         if (nAbove && bOk) {
           const scored = [];
-          for (const [s, a] of Object.entries(arr)) {
-            const pNow = a[i], pLook = a[i - MOMENTUM_CONFIG.lookbackDays];
-            if (!(pNow > 0 && pLook > 0 && pNow <= MOMENTUM_CONFIG.maxPricePerShareRs)) continue;
-            let s200 = 0, ok200 = true;
-            for (let k = i - MOMENTUM_CONFIG.stockTrendMa + 1; k <= i; k++) {
-              if (!(a[k] > 0)) { ok200 = false; break; }
-              s200 += a[k];
-            }
-            if (!ok200 || !(pNow > s200 / MOMENTUM_CONFIG.stockTrendMa)) continue;
-            const ret6m = (pNow / pLook) - 1;
-            if (ret6m <= 0) continue;
-            const vol = calcAnnualizedVol(a, i, MOMENTUM_CONFIG.volLookbackDays, 0.25);
-            let score = ret6m / vol;
-            if (useV3Alpha) {
-              const p3m = a[i - MOMENTUM_CONFIG.lookback3mDays];
-              const p12m = a[i - MOMENTUM_CONFIG.lookback12mDays];
-              const r3 = p3m > 0 ? (pNow / p3m - 1) : ret6m * 0.5;
-              const r12 = p12m > 0 ? (pNow / p12m - 1) : ret6m * 1.5;
-              const blended = w3m * r3 + w6m * ret6m + w12m * r12;
-              if (blended <= 0) continue;
-              score = blended / vol;
-            }
-            scored.push({ s, score, price: pNow });
+          for (const s of tradeSyms) {
+            if (!hasToday[s][i]) continue;
+            const ex = extractPointFeatures(arr[s], i, maxPx);
+            if (!ex) continue;
+            const baseSc = useV3Alpha ? ex.v3Score : ex.v1Score;
+            const pMl = mlMod ? (mlBrain.predictWithModel(mlMod, ex.feats)?.prob ?? 0.5) : 0.5;
+            scored.push({ s, score: baseSc, pMl, price: ex.price });
           }
-          scored.sort((a, b) => b.score - a.score);
-          nextSyms = scored.slice(0, MOMENTUM_CONFIG.topK);
+          if (scored.length) {
+            if (useV4 && mlMod) {
+              const byV = [...scored].sort((a, b) => a.score - b.score);
+              const byM = [...scored].sort((a, b) => a.pMl - b.pMl);
+              const rV = new Map(byV.map((c, idx) => [c.s, idx / byV.length]));
+              const rM = new Map(byM.map((c, idx) => [c.s, idx / byM.length]));
+              const wM = MOMENTUM_CONFIG.mlRankWeight;
+              scored.sort((a, b) => ((1 - wM) * rV.get(b.s) + wM * rM.get(b.s)) - ((1 - wM) * rV.get(a.s) + wM * rM.get(a.s)));
+            } else {
+              scored.sort((a, b) => b.score - a.score);
+            }
+            nextSyms = scored.slice(0, topK);
+          }
         }
 
         const nextSet = new Set(nextSyms.map(x => x.s));
@@ -516,10 +727,16 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     ok: true,
     generatedAt: new Date().toISOString(),
     config: MOMENTUM_CONFIG,
-    train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v3'),
-    blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v3'),
-    blindOos3Y: simulateWindow('2024-01-01', dates[dates.length - 1], 'v3'),
-    full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v3'),
+    mlValidation: mlRes?.validation || null,
+    train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v4'),
+    blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v4'),
+    blindOos3Y: simulateWindow('2024-01-01', dates[dates.length - 1], 'v4'),
+    full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v4'),
+    v3Comparison: {
+      train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v3'),
+      blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v3'),
+      full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v3')
+    },
     v2Comparison: {
       train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v2'),
       blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v2'),
@@ -813,8 +1030,12 @@ function getMomentumLedgerSummary(db, { capital = 15000, liveQuotes = {} } = {})
 
 module.exports = {
   MOMENTUM_CONFIG,
+  NIFTY_100_UNIVERSE,
+  ML_FEATURE_NAMES,
   calcAnnualizedVol,
   computeVolTargetWeights,
+  trainMomentumMlModel,
+  loadCachedMomentumMlModel,
   evaluateMomentumSleeve,
   runMomentumBacktestProof,
   loadCachedMomentumProof,

@@ -954,11 +954,11 @@ async function loadLogs() {
 
   if (activeLogTab === 'momentum') {
     thead.innerHTML = '<tr><th>ID / Cycle</th><th>Symbol</th><th>Sleeve Role</th><th>Qty</th><th>Entry ₹</th><th>Live / Exit ₹</th><th>Invested ₹</th><th>Score</th><th>Fees ₹</th><th>Status</th><th>Net / MTM P&amp;L</th></tr>';
-    document.getElementById('st-total-sub').textContent = 'Dual-Momentum V3 (3M/6M/12M)';
-    document.getElementById('st-wr-sub').textContent = 'V3 5Y OOS · Vol-Target 15%';
+    document.getElementById('st-total-sub').textContent = 'Dual-Momentum V4 (Nifty-100 ML)';
+    document.getElementById('st-wr-sub').textContent = 'V4 5Y OOS · Purged 4F-ML';
     document.getElementById('st-pnl-title').textContent = 'Momentum Net+MTM (₹)';
     document.getElementById('st-pnl-sub').textContent = '₹0 Brok CNC (-12% Hard Stop)';
-    document.getElementById('st-open-sub').textContent = '21d Reb + Daily V3 Guards';
+    document.getElementById('st-open-sub').textContent = '21d Reb + Daily V4 Guards';
 
     let m = null;
     try {
@@ -971,11 +971,13 @@ async function loadLogs() {
     const bm = m?.benchmark || {};
     const wt = m?.weights || {};
     const oos5 = m?.proof?.blindOos5Y || {};
+    const ml4 = m?.v4MlEngine || {};
     if (oos5.cagrPct != null) {
-      document.getElementById('st-wr-sub').textContent = `V3 5Y OOS: ${oos5.cagrPct}% CAGR · ${oos5.maxDdPct}% DD`;
+      const aucTxt = ml4.oosAuc ? ` · ML AUC ${ml4.oosAuc}` : '';
+      document.getElementById('st-wr-sub').textContent = `V4 5Y OOS: ${oos5.cagrPct}% CAGR · ${oos5.maxDdPct}% DD${aucTxt}`;
     }
     if (wt.momentumPct != null && bm.niftyVol60dPct != null) {
-      document.getElementById('st-total-sub').textContent = `V3 Target: ${wt.momentumPct}% Eq · ${wt.goldPct}% Au · ${wt.cashPct}% Cash (Vol ${bm.niftyVol60dPct}%)`;
+      document.getElementById('st-total-sub').textContent = `V4 Nifty-100: ${wt.momentumPct}% Eq · ${wt.goldPct}% Au · ${wt.cashPct}% Cash (Vol ${bm.niftyVol60dPct}%)`;
     }
     if (bm.breadth50Pct != null) {
       document.getElementById('st-open-sub').textContent = `Breadth ${bm.breadth50Pct}% (${bm.breadthOk ? 'OK' : 'SHIELD'}) · Next ${led.nextRebalanceInDays ?? 21}d`;

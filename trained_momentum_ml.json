@@ -1,0 +1,93 @@
+{
+  "ok": true,
+  "strategyId": "DUAL_MOMENTUM_ML_NIFTY100_V4",
+  "trainedAt": "2026-12-07T17:40:05.254Z",
+  "featureNames": [
+    "ra3m",
+    "ra6m",
+    "ra12m",
+    "dist200"
+  ],
+  "dataset": {
+    "universeCount": 97,
+    "totalSamples": 8823,
+    "liveTrainSamples": 8823,
+    "purgeGapDays": 65,
+    "dateRange": "2011-01-17 → 2026-08-26"
+  },
+  "validation": {
+    "oosEra": "2022–2026 (Purged Expanding Walk-Forward)",
+    "oosSamples": 2679,
+    "oosAuc": 0.5303,
+    "generalizesOutOfSample": true
+  },
+  "liveModel": {
+    "ok": true,
+    "featureNames": [
+      "ra3m",
+      "ra6m",
+      "ra12m",
+      "dist200"
+    ],
+    "scaler": {
+      "means": [
+        0.44036,
+        0.87143,
+        1.4818,
+        0.176
+      ],
+      "stds": [
+        0.46471,
+        0.68241,
+        1.59045,
+        0.1584
+      ]
+    },
+    "weights": [
+      -0.0221,
+      0.01831,
+      0.10154,
+      0.02649
+    ],
+    "bias": -0.06222,
+    "metrics": {
+      "trainSamples": 8823,
+      "trainPosRatePct": 48.4,
+      "trainAuc": 0.538,
+      "trainBrier": 0.2485,
+      "oosSamples": 0,
+      "oosPosRatePct": null,
+      "oosAuc": null,
+      "oosBrier": null,
+      "oosAccuracy50Pct": null,
+      "generalizesOutOfSample": false
+    },
+    "featureImportances": [
+      {
+        "feature": "ra12m",
+        "weight": 0.1015,
+        "absWeight": 0.1015,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "dist200",
+        "weight": 0.0265,
+        "absWeight": 0.0265,
+        "direction": "POSITIVE"
+      },
+      {
+        "feature": "ra3m",
+        "weight": -0.0221,
+        "absWeight": 0.0221,
+        "direction": "NEGATIVE"
+      },
+      {
+        "feature": "ra6m",
+        "weight": 0.0183,
+        "absWeight": 0.0183,
+        "direction": "POSITIVE"
+      }
+    ],
+    "_testProbs": []
+  }
+}

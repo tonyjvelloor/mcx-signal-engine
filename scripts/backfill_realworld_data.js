@@ -16,7 +16,7 @@
 const path = require('path');
 const zlib = require('zlib');
 const { DatabaseSync } = require('node:sqlite');
-const { NIFTY_50_SYMBOLS } = require('./archive_daily_nse');
+const { NIFTY_50_SYMBOLS, NIFTY_NEXT_50_SYMBOLS } = require('./archive_daily_nse');
 const nseHolidays = require('../shared/nse_holidays');
 
 const DB_PATH = path.join(__dirname, '..', 'market_data.db');
@@ -38,7 +38,7 @@ const EXTRA_DAILY_20Y = [
 ];
 
 const NSE_TRACKED_SET = new Set([
-  ...NIFTY_50_SYMBOLS, 'NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', 'BANKBEES', 'ITBEES', 'PHARMABEES', 'AUTOBEES', 'SILVERBEES'
+  ...NIFTY_50_SYMBOLS, ...NIFTY_NEXT_50_SYMBOLS, 'NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', 'BANKBEES', 'ITBEES', 'PHARMABEES', 'AUTOBEES', 'SILVERBEES'
 ]);
 
 function ensureDeliverySchema(db) {
@@ -248,6 +248,10 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
     (date_ist, symbol, ttl_trd_qnty, turnover_lacs, no_of_trades, deliv_qty, deliv_per, close_price)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const insDailyIgn = db.prepare(`
+    INSERT OR IGNORE INTO daily_candles (symbol, date, open, high, low, close, volume, turnover, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NSE_SEC_BHAVDATA')
+  `);
 
   let daysSynced = 0, rowsInserted = 0;
   for (let i = 0; i < candidateDates.length; i += 6) {
@@ -256,10 +260,11 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
       try {
         const url = `https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_${item.ddmmYYYY}.csv`;
         const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(5000) });
-        if (!resp.ok) return { iso: item.iso, rows: [] };
+        if (!resp.ok) return { iso: item.iso, rows: [], candles: [] };
         const text = await resp.text();
         const lines = text.split(/\r?\n/);
         const parsed = [];
+        const candles = [];
         for (let l = 1; l < lines.length; l++) {
           const line = lines[l];
           if (!line) continue;
@@ -267,19 +272,25 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
           if (cols.length < 15 || cols[1] !== 'EQ') continue;
           const sym = cols[0].toUpperCase();
           if (!NSE_TRACKED_SET.has(sym)) continue;
+          const opn = Number(cols[4] || 0);
+          const hi = Number(cols[5] || 0);
+          const lo = Number(cols[6] || 0);
+          const cls = Number(cols[8] || 0);
           const qty = Number(cols[10] || 0);
           const turn = Number(cols[11] || 0);
           const trd = Number(cols[12] || 0);
           const delQ = Number(cols[13] || 0);
           const delP = Number(cols[14] || 0);
-          const cls = Number(cols[8] || 0);
           if (qty > 0 && isFinite(delP)) {
             parsed.push([item.iso, sym, qty, turn, trd, delQ, delP, cls]);
+            if (opn > 0 && hi > 0 && lo > 0 && cls > 0) {
+              candles.push([sym, item.iso, opn, hi, lo, cls, Math.round(qty), turn]);
+            }
           }
         }
-        return { iso: item.iso, rows: parsed };
+        return { iso: item.iso, rows: parsed, candles };
       } catch (_) {
-        return { iso: item.iso, rows: [] };
+        return { iso: item.iso, rows: [], candles: [] };
       }
     }));
 
@@ -290,6 +301,9 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
         for (const row of r.rows) {
           ins.run(...row);
           rowsInserted++;
+        }
+        for (const c of (r.candles || [])) {
+          insDailyIgn.run(...c);
         }
       }
       db.exec('COMMIT');
