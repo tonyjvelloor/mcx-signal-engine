@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const { NIFTY_50_SYMBOLS, NIFTY_NEXT_50_SYMBOLS } = require('../scripts/archive_daily_nse');
 const mlBrain = require('./ml_brain');
+const fundamentalsEngine = require('./fundamentals_engine');
 
 const NIFTY_100_UNIVERSE = [...new Set([
   ...NIFTY_50_SYMBOLS,
@@ -183,7 +184,8 @@ function evaluateMomentumSleeve(db, {
   currentHeldSymbols = null,
   momentumWeight = null,   // If null, uses V3/V4 Dynamic Vol-Target 15%; if number, uses explicit fixed weight
   maxPricePerShareRs = MOMENTUM_CONFIG.maxPricePerShareRs,
-  liveQuotes = {}
+  liveQuotes = {},
+  corpActionShields = {}
 } = {}) {
   if (!db) return { ok: false, error: 'Database unavailable' };
 
@@ -317,9 +319,27 @@ function evaluateMomentumSleeve(db, {
     }
   }
 
+  const enrichQuality = item => {
+    let q = null;
+    try { q = fundamentalsEngine.scoreStockFundamentals(db, item.symbol); } catch (_) {}
+    const ca = corpActionShields?.[item.symbol] || null;
+    return {
+      ...item,
+      qScore: q?.qScore ?? null,
+      qualityGrade: q?.grade ?? null,
+      qualityTier: q?.tier ?? null,
+      sector: q?.sector ?? null,
+      sectorRegime: q?.sectorRegime ?? null,
+      maxDd1Y: q?.maxDd1Y ?? null,
+      passesQualityGate: q?.passesQualityGate ?? null,
+      corpActionAlert: ca?.blocked ? (ca.reason || ca.upcomingEvent?.purpose || 'CORPORATE_ACTION_WINDOW') : null,
+      corpActionBlocked: Boolean(ca?.blocked)
+    };
+  };
+
   const selected = riskOnOk ? selectWithRankBuffer(ranked, topK, heldList, keepRankBuffer) : [];
   const selectedSet = new Set(selected.map(s => s.symbol));
-  const runnerUps = ranked.filter(r => !selectedSet.has(r.symbol)).slice(0, 7);
+  const runnerUps = ranked.filter(r => !selectedSet.has(r.symbol)).slice(0, 7).map(enrichQuality);
 
   let activeMomWeight, activeGoldWeight, activeCashWeight;
   if (momentumWeight != null && Number.isFinite(Number(momentumWeight))) {
@@ -344,8 +364,14 @@ function evaluateMomentumSleeve(db, {
     const qty = Math.floor(slotBudget / item.price);
     const allocRs = +(qty * item.price).toFixed(2);
     usedMomentumRs += allocRs;
-    return { ...item, rank: idx + 1, targetRs: slotBudget, qty, allocRs };
+    return enrichQuality({ ...item, rank: idx + 1, targetRs: slotBudget, qty, allocRs });
   });
+  const qScores = topLeaders.map(l => l.qScore).filter(v => typeof v === 'number');
+  const qualitySummary = {
+    avgQScore: qScores.length ? Math.round(qScores.reduce((a, b) => a + b, 0) / qScores.length) : null,
+    tierACount: topLeaders.filter(l => l.qualityTier === 'TIER_A').length,
+    corpActionAlertsCount: topLeaders.filter(l => l.corpActionBlocked).length
+  };
 
   const targetGoldRs = Math.round(cap * activeGoldWeight);
   const goldQty = gData.lastClose > 0 ? Math.floor(targetGoldRs / gData.lastClose) : 0;
@@ -409,6 +435,7 @@ function evaluateMomentumSleeve(db, {
       cashPct: Math.round(activeCashWeight * 100)
     },
     eligibleCount: ranked.length,
+    qualitySummary,
     topLeaders,
     runnerUps,
     defensiveAllocation: {
@@ -612,7 +639,7 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     breadthArr[i] = total >= 15 ? above / total : 1;
   }
 
-  const simulateWindow = (startD, endD, mode = 'v4') => {
+  const simulateWindow = (startD, endD, mode = 'v4', { recordCurve = false } = {}) => {
     const useV2Guards = mode === 'v2' || mode === 'v3' || mode === 'v4';
     const useV3Alpha = mode === 'v3' || mode === 'v4';
     const useV4 = mode === 'v4';
@@ -631,10 +658,13 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     if (eIdx <= startI + 20) return null;
 
     let eq = 15000, pk = 15000, mdd = 0, goldWt = 0;
+    let coreEq = 15000, corePk = 15000, coreMdd = 0, coreNw = 0, coreGw = 0;
+    const nStartPx = nArr[startI];
     let heldMap = new Map();
     let belowGoldStreak = 0;
     let winMonths = 0, totMonths = 0, mStartEq = eq, lastMonth = '';
     const oneWayCost = MOMENTUM_CONFIG.cncFrictionRt / 2;
+    const curve = recordCurve ? [{ date: dates[startI], v4: 15000, nifty: 15000, coreEtf: 15000 }] : null;
 
     for (let i = startI; i <= eIdx; i++) {
       const ym = dates[i].slice(0, 7);
@@ -642,6 +672,14 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
         totMonths++;
         if (eq >= mStartEq) winMonths++;
         mStartEq = eq;
+        if (curve) {
+          curve.push({
+            date: dates[i - 1],
+            v4: Math.round(eq),
+            nifty: Math.round(15000 * (nArr[i - 1] / nStartPx)),
+            coreEtf: Math.round(coreEq)
+          });
+        }
       }
       lastMonth = ym;
 
@@ -651,11 +689,30 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
         eqWt += pos.w;
       }
       const cashWt = Math.max(0, 1 - eqWt - goldWt);
+      const nR = nArr[i] / nArr[i - 1] - 1;
       const gR = gArr[i] / gArr[i - 1] - 1;
       const cR = MOMENTUM_CONFIG.liquidYieldPa / 252;
       eq *= (1 + portR + goldWt * gR + cashWt * cR);
       if (eq > pk) pk = eq;
       mdd = Math.max(mdd, ((pk - eq) / pk) * 100);
+
+      // Parallel Core ETF Trend benchmark (60% NIFTYBEES > 100-DMA + 40% GOLDBEES > 35-DMA, rest LIQUIDBEES)
+      if (recordCurve) {
+        const coreCw = Math.max(0, 1 - coreNw - coreGw);
+        coreEq *= (1 + coreNw * nR + coreGw * gR + coreCw * cR);
+        if (coreEq > corePk) corePk = coreEq;
+        coreMdd = Math.max(coreMdd, ((corePk - coreEq) / corePk) * 100);
+        let n100 = 0;
+        for (let k = i - 99; k <= i; k++) n100 += nArr[k];
+        let g35c = 0;
+        for (let k = i - 34; k <= i; k++) g35c += gArr[k];
+        const nextCoreNw = nArr[i] > (n100 / 100) ? 0.60 : 0;
+        const nextCoreGw = gArr[i] > (g35c / 35) ? 0.40 : 0;
+        const coreTurn = Math.abs(nextCoreNw - coreNw) + Math.abs(nextCoreGw - coreGw);
+        if (coreTurn > 0) coreEq *= (1 - oneWayCost * coreTurn);
+        coreNw = nextCoreNw;
+        coreGw = nextCoreGw;
+      }
 
       let gSum = 0;
       for (let k = i - MOMENTUM_CONFIG.goldTrendMa + 1; k <= i; k++) gSum += gArr[k];
@@ -754,7 +811,18 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     const cagrPct = +((Math.pow(eq / 15000, 1 / Math.max(0.5, years)) - 1) * 100).toFixed(1);
     const nRet = (nArr[eIdx] / nArr[startI] - 1) * 100;
     const niftyCagrPct = +((Math.pow(1 + nRet / 100, 1 / Math.max(0.5, years)) - 1) * 100).toFixed(1);
-    return {
+    if (curve) {
+      const lastPt = curve[curve.length - 1];
+      if (!lastPt || lastPt.date !== dates[eIdx]) {
+        curve.push({
+          date: dates[eIdx],
+          v4: Math.round(eq),
+          nifty: Math.round(15000 * (nArr[eIdx] / nStartPx)),
+          coreEtf: Math.round(coreEq)
+        });
+      }
+    }
+    const out = {
       dateRange: `${dates[startI]} → ${dates[eIdx]}`,
       finalEquityRs: Math.round(eq),
       returnPct: +((eq / 15000 - 1) * 100).toFixed(1),
@@ -765,7 +833,19 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
       calmar: +(cagrPct / Math.max(1, mdd)).toFixed(2),
       winMonthsPct: Math.round((winMonths / Math.max(1, totMonths)) * 100)
     };
+    if (curve) {
+      out.niftyFinalRs = Math.round(15000 * (nArr[eIdx] / nStartPx));
+      out.coreEtfFinalRs = Math.round(coreEq);
+      out.coreEtfCagrPct = +((Math.pow(coreEq / 15000, 1 / Math.max(0.5, years)) - 1) * 100).toFixed(1);
+      out.coreEtfMaxDdPct = +coreMdd.toFixed(1);
+      out._equityCurve = curve;
+    }
+    return out;
   };
+
+  const full16YRaw = simulateWindow('2011-01-01', dates[dates.length - 1], 'v4', { recordCurve: true });
+  const equityCurve = full16YRaw?._equityCurve || [];
+  if (full16YRaw) delete full16YRaw._equityCurve;
 
   const proof = {
     ok: true,
@@ -775,7 +855,8 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v4'),
     blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v4'),
     blindOos3Y: simulateWindow('2024-01-01', dates[dates.length - 1], 'v4'),
-    full16Y: simulateWindow('2011-01-01', dates[dates.length - 1], 'v4'),
+    full16Y: full16YRaw,
+    equityCurve,
     v3Comparison: {
       train11Y: simulateWindow('2011-01-01', '2021-12-31', 'v3'),
       blindOos5Y: simulateWindow('2022-01-01', dates[dates.length - 1], 'v3'),

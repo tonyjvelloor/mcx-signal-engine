@@ -1623,7 +1623,7 @@ const handleHttpRequest = async (req, res) => {
               limitPrice: stagedRow.limit_price,
               stopLoss: stagedRow.stop_loss,
               willAttachGtt: Boolean(stagedRow.will_attach_gtt),
-              allowAddToExisting: ['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID'].includes(String(stagedRow.bucket || '').toUpperCase())
+              allowAddToExisting: ['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID', 'DUAL_MOMENTUM_V4'].includes(String(stagedRow.bucket || '').toUpperCase())
             };
           }
           // Refresh live LTP right before firing if Kite is connected
@@ -1946,7 +1946,8 @@ const handleHttpRequest = async (req, res) => {
         const acc = getAccountProfile();
         const capital = Number(query.capital || acc.capital || 15000);
         const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
-        const sleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes });
+        const corpActionShields = autoPilotState._momCorpCache?.map || {};
+        const sleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes, corpActionShields });
         if (sleeve.ok) sleeve.ledger = momentumEngine.getMomentumLedgerSummary(db, { capital, liveQuotes });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(sleeve));
@@ -1965,6 +1966,61 @@ const handleHttpRequest = async (req, res) => {
         const r = momentumEngine.syncMomentumShadowRebalance(db, { capital, forceRebalance: force, liveQuotes });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(r));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if ((pathname === '/api/momentum/reconcile' && req.method === 'GET') || (pathname === '/api/live/stage-momentum' && req.method === 'POST')) {
+      try {
+        const acc = getAccountProfile();
+        const capital = Number(query.capital || acc.capital || 15000);
+        const includeDefensive = query.defensive !== '0';
+        const broker = await liveExecutor.fetchBrokerSnapshot(kite);
+        const preEval = momentumEngine.evaluateMomentumSleeve(db, { capital });
+        const leaderSyms = (preEval?.topLeaders || []).map(l => l.symbol);
+        const liveQuotes = {
+          ...(autoPilotState.nseMcpQuotes || {}),
+          ...(autoPilotState.s6LiveQuotes || {}),
+          ...(await fetchAllWeatherLiveQuotes(leaderSyms).catch(() => ({})))
+        };
+
+        // Non-blocking official NSE Corporate Action Shield check for Top-4 leaders (cached per day)
+        const corpActionShields = {};
+        if (!autoPilotState._momCorpCache) autoPilotState._momCorpCache = { date: '', map: {} };
+        const todayIst = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+        if (autoPilotState._momCorpCache.date !== todayIst) {
+          autoPilotState._momCorpCache = { date: todayIst, map: {} };
+        }
+        if (nseMcpClient?.getCorporateActionShield && leaderSyms.length) {
+          await Promise.all(leaderSyms.map(async sym => {
+            if (autoPilotState._momCorpCache.map[sym] !== undefined) {
+              corpActionShields[sym] = autoPilotState._momCorpCache.map[sym];
+              return;
+            }
+            const shield = await nseMcpClient.getCorporateActionShield(sym).catch(() => ({ blocked: false, upcomingEvent: null }));
+            autoPilotState._momCorpCache.map[sym] = shield;
+            corpActionShields[sym] = shield;
+          }));
+        }
+
+        const evalRes = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes, corpActionShields });
+        const plan = liveExecutor.planLiveMomentumOrders(db, { broker, evalRes, capital, includeDefensive });
+
+        if (pathname === '/api/live/stage-momentum') {
+          const staged = liveExecutor.stageLiveOrders(db, plan.orders || [], { replaceBucketOnly: 'DUAL_MOMENTUM_V4' });
+          logAutoPilotEvent(
+            'DUAL_MOMENTUM_STAGED',
+            `🚀 Staged ${staged.length} Dual-Momentum V4.1 order(s) (1-click SEMI_AUTO review, -12% GTT SL armed) — ₹${Math.round(plan.estBuyNotionalRs || 0)} buy / ₹${Math.round(plan.estSellNotionalRs || 0)} sell`,
+            { stagedCount: staged.length, regime: plan.regime, estTotalFeesRs: plan.estTotalFeesRs }
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, plan, staged, eval: evalRes }));
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, plan, eval: evalRes }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));

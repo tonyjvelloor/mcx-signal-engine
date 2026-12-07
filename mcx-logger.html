@@ -670,6 +670,9 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ V4.2 DUAL-MOMENTUM INSTITUTIONAL COMMAND DESK (Visible on 🚀 Dual-Momentum Tab) ══ -->
+  <div id="mom-v42-desk" style="display:none;margin-bottom:1.1rem"></div>
+
   <div class="log-table-wrap">
     <table class="log-tbl">
       <thead id="log-thead">
@@ -800,8 +803,8 @@ const LOG_TAB_META = {
     desc: 'Forward shadow proving ledger (40 trades gate) with live slippage bps, Claude catalyst verdicts & 0.025% MIS fees'
   },
   momentum: {
-    title: '🚀 16-Year Proven 50/50 Dual-Momentum + Gold/Cash Shadow Ledger (₹0 Brok CNC)',
-    desc: 'Monthly 21-day rebalance of Top-3 Risk-Adjusted Nifty-50 Leaders + GOLDBEES 35-DMA / LIQUIDBEES reserve (5Y OOS +110.2%)'
+    title: '🚀 Dual-Momentum V4.2 — Nifty-100 Top-4 + Purged 4F-ML + Vol-Target 15% Desk',
+    desc: '16Y Blind-OOS proven Nifty-100 engine (Keep-Top-6 buffer · -12% Hard Stop · Fundamental Q-Score · Safe 1-Click Zerodha Staging)'
   },
   accuracy: {
     title: '🎯 Signal Accuracy & Shadow Audit Log (30D)',
@@ -832,6 +835,10 @@ function switchLogTab(tab, scrollToLedger = false) {
   if (titleEl) titleEl.textContent = meta.title;
   if (descEl) descEl.textContent = meta.desc;
 
+  // Toggle V4.2 Command Desk panel visibility cleanly per tab
+  const momDeskEl = document.getElementById('mom-v42-desk');
+  if (momDeskEl) momDeskEl.style.display = tab === 'momentum' ? 'block' : 'none';
+
   // Show immediate loading feedback so the click feels instant
   const tbody = document.getElementById('log-body');
   if (tbody) {
@@ -861,6 +868,261 @@ async function triggerMomentumShadowRebalance(force = false) {
   } catch (e) {
     alert('Momentum rebalance error: ' + e.message);
   }
+}
+
+function buildMomentumEquityCurveSvg(proof) {
+  const pts = proof?.equityCurve || [];
+  if (pts.length < 3) {
+    return '<div style="padding:26px;text-align:center;color:var(--txd);font-family:var(--fm);font-size:10px">16Y curve will render after proof generation.</div>';
+  }
+  const W = 540, H = 175, padL = 46, padR = 14, padT = 16, padB = 24;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const allVals = pts.flatMap(p => [p.v4, p.nifty, p.coreEtf]).filter(v => v > 0);
+  const minLog = Math.log10(Math.max(10000, Math.min(...allVals) * 0.92));
+  const maxLog = Math.log10(Math.max(30000, Math.max(...allVals) * 1.12));
+  const xAt = idx => padL + (idx / Math.max(1, pts.length - 1)) * plotW;
+  const yAt = v => padT + plotH - ((Math.log10(Math.max(10000, v)) - minLog) / Math.max(0.01, maxLog - minLog)) * plotH;
+  const toPath = key => pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(p[key]).toFixed(1)}`).join(' ');
+
+  const oosIdx = pts.findIndex(p => p.date >= '2022-01-01');
+  const oosX = oosIdx >= 0 ? xAt(oosIdx) : null;
+  const ticks = [15000, 30000, 60000, 120000, 250000, 500000].filter(v => Math.log10(v) >= minLog && Math.log10(v) <= maxLog);
+  const fmtRs = v => v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${Math.round(v / 1000)}K`;
+  const last = pts[pts.length - 1];
+  const f16 = proof?.full16Y || {};
+  const oos5 = proof?.blindOos5Y || {};
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-family:var(--fm);font-size:10px">
+      <span style="color:var(--gold);font-weight:700">📈 16-Year Real NSE Wealth Curve (₹15,000 Start · Log Scale)</span>
+      <span style="color:var(--txd)">5Y Blind OOS: <strong style="color:var(--grn)">${oos5.cagrPct ?? '—'}% CAGR</strong> · DD ${oos5.maxDdPct ?? '—'}% · Calmar ${oos5.calmar ?? '—'}</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:var(--bg3);border:1px solid var(--br);border-radius:6px">
+      ${oosX !== null ? `<rect x="${oosX.toFixed(1)}" y="${padT}" width="${(W - padR - oosX).toFixed(1)}" height="${plotH}" fill="rgba(6,182,212,0.06)"/>` : ''}
+      ${ticks.map(v => {
+        const y = yAt(v).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="2,3"/>
+                <text x="${padL - 5}" y="${Number(y) + 3}" fill="#8b949e" font-size="8.5" text-anchor="end" font-family="monospace">${fmtRs(v)}</text>`;
+      }).join('')}
+      ${oosX !== null ? `<line x1="${oosX.toFixed(1)}" y1="${padT}" x2="${oosX.toFixed(1)}" y2="${H - padB}" stroke="rgba(6,182,212,0.55)" stroke-dasharray="4,3"/>
+        <text x="${(oosX + 4).toFixed(1)}" y="${padT + 10}" fill="#22d3ee" font-size="8.5" font-family="monospace">2022 Blind OOS →</text>` : ''}
+      <path d="${toPath('nifty')}" fill="none" stroke="#8b949e" stroke-width="1.3" stroke-dasharray="4,3" opacity="0.85"/>
+      <path d="${toPath('coreEtf')}" fill="none" stroke="#34d399" stroke-width="1.6" opacity="0.9"/>
+      <path d="${toPath('v4')}" fill="none" stroke="#f5c542" stroke-width="2.2"/>
+      <circle cx="${xAt(pts.length - 1).toFixed(1)}" cy="${yAt(last.v4).toFixed(1)}" r="3.2" fill="#f5c542"/>
+      <text x="${padL}" y="${H - 7}" fill="#8b949e" font-size="8.5" font-family="monospace">${pts[0].date.slice(0, 4)}</text>
+      <text x="${(padL + plotW * 0.5).toFixed(1)}" y="${H - 7}" fill="#8b949e" font-size="8.5" text-anchor="middle" font-family="monospace">${pts[Math.floor(pts.length / 2)].date.slice(0, 4)}</text>
+      <text x="${W - padR}" y="${H - 7}" fill="#8b949e" font-size="8.5" text-anchor="end" font-family="monospace">${last.date.slice(0, 7)}</text>
+    </svg>
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:6px;font-family:var(--fm);font-size:9.5px">
+      <span><strong style="color:#f5c542">━ V4.1 ML Nifty-100:</strong> ${fmtRs(last.v4)} (${f16.cagrPct ?? '—'}% CAGR · ${f16.maxDdPct ?? '—'}% DD)</span>
+      <span><strong style="color:#34d399">━ Core ETF Trend:</strong> ${fmtRs(last.coreEtf)} (${f16.coreEtfCagrPct ?? '—'}% CAGR · ${f16.coreEtfMaxDdPct ?? '—'}% DD)</span>
+      <span><strong style="color:#8b949e">┄ Nifty-50 B&amp;H:</strong> ${fmtRs(last.nifty)} (${f16.niftyCagrPct ?? '—'}% CAGR)</span>
+    </div>
+  `;
+}
+
+async function loadMomentumReconcileDesk(silent = false) {
+  const box = document.getElementById('mom-reconcile-body');
+  const badge = document.getElementById('mom-reconcile-badge');
+  if (!box) return;
+  if (!silent) box.innerHTML = '<div style="color:var(--txd);font-size:10px;padding:8px">⏳ Checking live Zerodha DU3131 Demat holdings, cash & official NSE Corporate-Action Shield...</div>';
+  try {
+    const r = await fetch('/api/momentum/reconcile?capital=15000');
+    const d = await r.json();
+    if (!d.ok || !d.plan?.ok) {
+      box.innerHTML = `<div style="color:var(--red);font-size:10px;padding:6px">Reconcile error: ${d.error || d.plan?.error || 'Unavailable'}</div>`;
+      return;
+    }
+    const p = d.plan;
+    if (badge) {
+      badge.className = `badge ${p.brokerConnected ? 'b-t1' : 'b-open'}`;
+      badge.textContent = p.brokerConnected
+        ? `ZERODHA LIVE · ₹${Math.round(p.availableCashRs).toLocaleString('en-IN')} CASH`
+        : 'DRY-RUN PREVIEW (CONNECT KITE)';
+    }
+    const orders = p.orders || [];
+    const holds = p.holds || [];
+    const warnHtml = [
+      ...(p.warnings || []).map(w => `<div style="color:var(--amb);font-size:9.5px">⚠️ ${w}</div>`),
+      ...(p.ltcgWarnings || []).map(w => `<div style="color:var(--gold);font-size:9.5px">🏛️ LTCG Tax Alert (${w.symbol}): ${w.reason || `${w.daysHeld}d held`}</div>`)
+    ].join('');
+
+    const ordersHtml = orders.length
+      ? `<div style="overflow-x:auto;margin-top:6px"><table class="log-tbl" style="font-size:10px">
+          <thead><tr><th>Side</th><th>Symbol</th><th>Role</th><th>Qty (Held→Tgt)</th><th>Limit ₹</th><th>-12% GTT SL / Tgt</th><th>Notional</th><th>Est Fee</th></tr></thead>
+          <tbody>${orders.map(o => `<tr>
+            <td><span class="badge ${o.side === 'BUY' ? 'b-t1' : 'b-sl'}">${o.side}</span></td>
+            <td><strong style="color:var(--gold)">${o.symbol}</strong>${o.corpActionWarning ? `<div style="font-size:8.5px;color:var(--red)">⚠️ ${o.corpActionWarning}</div>` : ''}</td>
+            <td style="font-size:9px;color:var(--cya)">${o.role}</td>
+            <td><strong>${o.qty}</strong> <span style="color:var(--txd);font-size:9px">(${o.heldQty}→${o.targetQty})</span></td>
+            <td style="color:var(--cya);font-weight:700">₹${Number(o.limitPrice).toFixed(2)}</td>
+            <td style="font-size:9px">${o.stopLoss > 0 ? `<span style="color:var(--red)">SL ₹${o.stopLoss}</span> / <span style="color:var(--grn)">T ₹${o.target}</span>` : '<span style="color:var(--txd)">No GTT</span>'}</td>
+            <td>₹${Math.round(o.notionalRs).toLocaleString('en-IN')}</td>
+            <td style="color:var(--txd)">₹${Number(o.estFeeRs || 0).toFixed(2)}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>`
+      : ((p.warnings || []).length
+          ? `<div style="color:var(--amb);font-size:10px;padding:6px">💰 0 orders staged — Zerodha live free cash above ₹500 safety buffer is ₹${Math.round(p.spendableCashRs || 0).toLocaleString('en-IN')}. Fund Zerodha to unlock 1-click staging for the Top-4 leaders above.</div>`
+          : `<div style="color:var(--grn);font-size:10px;padding:6px">✅ Zerodha Demat is already 100% aligned with V4.1 targets — ₹0 turnover required!</div>`);
+
+    const holdsHtml = holds.length
+      ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-size:9.5px">${holds.map(h => `<span style="padding:2px 7px;background:var(--bg2);border:1px solid var(--br);border-radius:4px;color:var(--txm)">✔ <strong>${h.symbol}</strong> ×${h.heldQty} (${h.status})</span>`).join('')}</div>`
+      : '';
+    const legHtml = (p.ignoredLegacyHoldings || []).length
+      ? `<div style="margin-top:5px;font-size:9px;color:var(--txd)">🛡️ Preserved personal Demat holdings (never auto-sold): ${p.ignoredLegacyHoldings.map(h => `${h.symbol}×${h.qty}`).join(', ')}</div>`
+      : '';
+
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:10px;color:var(--txm)">
+        <span>Actionable Orders: <strong style="color:var(--tx)">${orders.length}</strong> · Est Buy: <strong>₹${Math.round(p.estBuyNotionalRs || 0).toLocaleString('en-IN')}</strong> · Est Sell: <strong>₹${Math.round(p.estSellNotionalRs || 0).toLocaleString('en-IN')}</strong> · Est Statutory Fees: <strong>₹${Number(p.estTotalFeesRs || 0).toFixed(2)}</strong></span>
+      </div>
+      ${warnHtml}
+      ${ordersHtml}
+      ${holdsHtml}
+      ${legHtml}
+    `;
+  } catch (e) {
+    box.innerHTML = `<div style="color:var(--red);font-size:10px;padding:6px">Reconcile failed: ${e.message}</div>`;
+  }
+}
+
+async function stageMomentumLiveOrders() {
+  const btn = document.getElementById('mom-stage-btn');
+  const msg = document.getElementById('mom-stage-msg');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Staging V4.1 Orders...'; }
+  try {
+    const r = await fetch('/api/live/stage-momentum?capital=15000', { method: 'POST' });
+    const d = await r.json();
+    if (!d.ok) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${d.error || 'Staging failed'}`; }
+    } else {
+      const cnt = (d.staged || []).length;
+      if (msg) {
+        msg.style.color = 'var(--grn)';
+        msg.textContent = cnt > 0
+          ? `✅ Staged ${cnt} DUAL_MOMENTUM_V4 order(s) (with -12% GTT SL) into 1-Click Live Approval Queue above! Core ETF orders untouched.`
+          : 'ℹ️ Zero delta orders to stage right now (already aligned).';
+      }
+      if (typeof loadLiveTradingDesk === 'function') loadLiveTradingDesk();
+    }
+  } catch (e) {
+    if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${e.message}`; }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '📋 Stage V4.1 Orders (1-Click SEMI_AUTO)'; }
+}
+
+function renderMomentumV42Desk(m) {
+  const desk = document.getElementById('mom-v42-desk');
+  if (!desk || !m || !m.ok) return;
+  desk.style.display = 'block';
+  const bm = m.benchmark || {};
+  const wt = m.weights || {};
+  const ml4 = m.v4MlEngine || {};
+  const qSum = m.qualitySummary || {};
+  const leaders = m.topLeaders || [];
+  const runners = m.runnerUps || [];
+  const featWts = (ml4.featureWeights || []).slice(0, 4);
+
+  const qColor = g => g === 'A+' || g === 'A' ? 'var(--grn)' : (g === 'B' ? 'var(--gold)' : 'var(--red)');
+  const leadersHtml = leaders.length
+    ? leaders.map(l => `
+        <div style="background:var(--bg3);border:1px solid ${l.corpActionBlocked ? 'rgba(239,68,68,.55)' : 'var(--br)'};border-radius:7px;padding:9px 11px;font-family:var(--fm)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+            <span style="font-size:12px;font-weight:800;color:var(--gold)">#${l.rank} ${l.symbol}</span>
+            <span style="font-size:8.5px;padding:1px 5px;border-radius:4px;background:${l.inNifty50 ? 'rgba(6,182,212,.14)' : 'rgba(245,197,66,.14)'};color:${l.inNifty50 ? 'var(--cya)' : 'var(--gold)'}">${l.inNifty50 ? 'NIFTY-50' : 'NEXT-50'}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px">
+            <span style="font-size:12px;font-weight:700;color:var(--tx)">₹${l.price} <span style="font-size:9.5px;color:var(--txd)">×${l.qty}</span></span>
+            <span style="font-size:9px;color:var(--red)">SL ₹${l.hardStopPrice}</span>
+          </div>
+          <div style="font-size:9px;color:var(--txm);margin-top:4px;display:flex;justify-content:space-between">
+            <span>3M <strong style="color:var(--grn)">${l.ret3mPct >= 0 ? '+' : ''}${l.ret3mPct}%</strong></span>
+            <span>6M <strong style="color:var(--grn)">+${l.ret6mPct}%</strong></span>
+            <span>12M <strong style="color:var(--cya)">${l.ret12mPct >= 0 ? '+' : ''}${l.ret12mPct}%</strong></span>
+          </div>
+          <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.06);display:flex;justify-content:space-between;align-items:center;font-size:9px">
+            <span>ML <strong style="color:var(--cya)">${l.mlProbPct != null ? l.mlProbPct + '%' : '—'}</strong> · V3 <strong>${l.v3Score}</strong></span>
+            <span style="font-weight:700;color:${qColor(l.qualityGrade)}">Q:${l.qScore ?? '—'} (${l.qualityGrade || '—'})</span>
+          </div>
+          <div style="margin-top:3px;display:flex;justify-content:space-between;align-items:center;font-size:8.5px;color:var(--txd)">
+            <span>${l.sector || 'NSE'} · ${l.qualityTier || '—'}</span>
+            <span>${l.retainedByBuffer ? '<span style="color:var(--gold)">🛡️ KEEP-TOP-6</span>' : (l.corpActionBlocked ? '<span style="color:var(--red)">⚠️ CORP ACT</span>' : '🛡️ Clear')}</span>
+          </div>
+        </div>
+      `).join('')
+    : `<div style="grid-column:1/-1;padding:12px;background:var(--bg3);border:1px solid var(--br);border-radius:6px;color:var(--amb);font-family:var(--fm);font-size:10px">🛡️ Defensive Regime Active (${m.regime}) — Equity leaders paused until NIFTYBEES > 50-DMA & Breadth ≥ 40%.</div>`;
+
+  const runnersHtml = runners.slice(0, 4).map((r, i) =>
+    `<span style="padding:2px 7px;background:var(--bg3);border:1px solid ${i < 2 ? 'rgba(245,197,66,.35)' : 'var(--br)'};border-radius:4px;font-size:9px">
+      <strong style="color:${i < 2 ? 'var(--gold)' : 'var(--txm)'}">#${leaders.length + i + 1} ${r.symbol}</strong> ₹${r.price} · ML ${r.mlProbPct ?? '—'}% · Q:${r.qScore ?? '—'}(${r.qualityGrade || '—'})${i < 2 ? ' <span style="color:var(--gold)">[Top-6 Keep]</span>' : ''}
+    </span>`
+  ).join('');
+
+  desk.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px;margin-bottom:12px">
+      <div class="scard" style="padding:12px 14px;border-color:rgba(245,197,66,.32)">
+        ${buildMomentumEquityCurveSvg(m.proof)}
+      </div>
+      <div class="scard" style="padding:12px 14px;border-color:rgba(6,182,212,.32);font-family:var(--fm)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <span style="color:var(--cya);font-weight:700;font-size:10.5px">⚖️ Vol-Target 15% Allocator &amp; 4F-ML Brain</span>
+          <span class="badge b-t1">KEEP-TOP-${ml4.keepRankBuffer || 6}</span>
+        </div>
+        <div style="font-size:10px;color:var(--txm);margin-bottom:6px">Regime: <strong style="color:var(--gold)">${m.regime}</strong> · Eligible: <strong>${m.eligibleCount}/100</strong></div>
+        <div style="display:flex;height:14px;border-radius:6px;overflow:hidden;border:1px solid var(--br);background:var(--bg3);margin-bottom:6px">
+          <div style="width:${wt.momentumPct || 0}%;background:var(--cya)" title="Equity ${wt.momentumPct}%"></div>
+          <div style="width:${wt.goldPct || 0}%;background:var(--gold)" title="Gold ${wt.goldPct}%"></div>
+          <div style="width:${wt.cashPct || 0}%;background:var(--grn)" title="Liquid Cash ${wt.cashPct}%"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:10px">
+          <span style="color:var(--cya)">■ Eq <strong>${wt.momentumPct ?? 0}%</strong></span>
+          <span style="color:var(--gold)">■ Gold <strong>${wt.goldPct ?? 0}%</strong></span>
+          <span style="color:var(--grn)">■ Cash <strong>${wt.cashPct ?? 0}%</strong></span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:9.5px;margin-bottom:10px">
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:var(--txd);font-size:8.5px">Nifty 60D Vol</div><div style="font-weight:700;color:var(--tx)">${bm.niftyVol60dPct ?? '—'}%</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:var(--txd);font-size:8.5px">N50 Breadth</div><div style="font-weight:700;color:${bm.breadthOk ? 'var(--grn)' : 'var(--red)'}">${bm.breadth50Pct ?? '—'}% (${bm.breadthAbove50}/${bm.breadthTotal})</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:var(--txd);font-size:8.5px">Gold 35-DMA</div><div style="font-weight:700;color:${bm.goldAbove35 ? 'var(--grn)' : 'var(--amb)'}">${bm.goldAbove35 ? 'BULL' : `BEAR (${bm.goldBelow35Days}d)`}</div></div>
+        </div>
+        <div style="background:var(--bg3);padding:7px 9px;border-radius:5px;border:1px solid var(--br);font-size:9px">
+          <div style="display:flex;justify-content:space-between;color:var(--txm);margin-bottom:4px">
+            <span>🧠 Purged 4F-ML (${ml4.mlRankWeightPct || 35}% Blend · 65d Purge)</span>
+            <strong style="color:var(--grn)">OOS AUC ${ml4.oosAuc ?? '—'}</strong>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;color:var(--txd)">
+            ${featWts.map(f => `<span>${f.feature}: <strong style="color:${Number(f.weight) >= 0 ? 'var(--grn)' : 'var(--amb)'}">${Number(f.weight) >= 0 ? '+' : ''}${Number(f.weight).toFixed(3)}</strong></span>`).join('') || '<span>Warming up ML weights...</span>'}
+            <span style="margin-left:auto">${(ml4.totalSamples || 0).toLocaleString('en-IN')} stock-mos</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scard" style="padding:11px 14px;margin-bottom:12px;border-color:rgba(52,211,153,.28)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-family:var(--fm);font-size:10px">
+        <span style="color:var(--grn);font-weight:700">🏆 Live Top-4 Nifty-100 Leaders + Fundamental Q-Score &amp; -12% Hard Stops</span>
+        <span style="color:var(--txd)">Avg Quality: <strong style="color:var(--grn)">Q:${qSum.avgQScore ?? '—'}</strong> · Tier-A: <strong>${qSum.tierACount ?? 0}/${leaders.length}</strong> · Max Price ≤ ₹${ml4.maxPricePerShareRs || 2800}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px">${leadersHtml}</div>
+      ${runnersHtml ? `<div style="margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-family:var(--fm)"><span style="font-size:9px;color:var(--txd)">Watchlist:</span>${runnersHtml}</div>` : ''}
+    </div>
+
+    <div class="scard" style="padding:11px 14px;border-color:rgba(245,197,66,.35);font-family:var(--fm)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="color:var(--gold);font-weight:700;font-size:10.5px">⚡ Live Zerodha DU3131 Rebalance Reconciler (1-Click SEMI_AUTO Only)</span>
+          <span id="mom-reconcile-badge" class="badge b-open">CHECKING...</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+          <button type="button" class="btn-sm" onclick="loadMomentumReconcileDesk(false)" style="border-color:var(--cya);color:var(--cya)">🔄 Refresh Diff</button>
+          <button type="button" id="mom-stage-btn" class="btn-sm" onclick="stageMomentumLiveOrders()" style="border-color:var(--gold);color:var(--gold);font-weight:700">📋 Stage V4.1 Orders (1-Click SEMI_AUTO)</button>
+        </div>
+      </div>
+      <div id="mom-stage-msg" style="font-size:9.5px;margin-bottom:4px"></div>
+      <div id="mom-reconcile-body"></div>
+    </div>
+  `;
+  loadMomentumReconcileDesk(false);
 }
 
 async function closeSqliteTrade(tradeId, defaultExit) {
@@ -966,6 +1228,8 @@ async function loadLogs() {
       if (res.ok) m = await res.json();
     } catch (_) {}
     if (mySeq !== _logLoadSeq || activeLogTab !== 'momentum') return;
+
+    renderMomentumV42Desk(m);
 
     const led = m?.ledger || {};
     const bm = m?.benchmark || {};

@@ -22,6 +22,8 @@ const taxOptimizer = require('./tax_optimizer');
 const intradayEngine = require('./intraday_engine');
 
 const PROVEN_ETF_AUTO_BUCKETS = new Set(['ALL_WEATHER_NIFTY', 'ALL_WEATHER_GOLD', 'ALL_WEATHER_LIQUID']);
+// 16-Year Blind-OOS-Proven Dual-Momentum V4.1 bucket — ALWAYS requires explicit 1-click user confirmation (never unattended auto-fire!)
+const PROVEN_MANUAL_CONFIRM_BUCKETS = new Set(['DUAL_MOMENTUM_V4']);
 
 /**
  * Dynamic Capital-Tier Auto-Scaling (Upgrade #5):
@@ -784,14 +786,297 @@ function planLiveAllWeatherOrders(db, {
 }
 
 /**
+ * Reconciles 16Y Blind-OOS-Validated Dual-Momentum V4.1 targets (Top-4 Nifty-100 + Defensive ETFs,
+ * honoring Keep-Top-6 hysteresis) against live Zerodha Demat holdings, open orders, and cash margin.
+ * NEVER liquidates unrelated legacy Demat holdings — only rotates symbols owned by the momentum sleeve
+ * or trims excess quantity on active sleeve slots.
+ */
+function planLiveMomentumOrders(db, {
+  broker = null,
+  evalRes = null,
+  capital = 15000,
+  includeDefensive = true,
+  config = null,
+  nowDate = new Date()
+} = {}) {
+  ensureLiveExecutorSchema(db);
+  const cfg = config || getLiveConfig(db);
+  const brokerConn = Boolean(broker?.connected);
+  const heldQtyBySym = brokerConn ? (broker.heldQtyBySym || {}) : {};
+  const openOrdersBySym = brokerConn ? (broker.openOrdersBySym || {}) : {};
+  const rawAvailableCash = brokerConn ? Number(broker.equityAvailableCash || 0) : Number(capital || 15000);
+  const spendableCashBase = brokerConn
+    ? Math.max(0, rawAvailableCash - Number(cfg.minCashBufferRs || 500))
+    : Math.max(0, Number(capital || 15000));
+
+  const momentumEngine = require('./momentum_engine');
+  const nifty100Set = new Set(momentumEngine.NIFTY_100_UNIVERSE || []);
+  const coreEtfSet = new Set(['NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES']);
+
+  // Track which symbols belong to the Dual-Momentum sleeve (shadow ledger or live_orders DUAL_MOMENTUM_V4)
+  // so we NEVER accidentally generate SELL orders for the user's unrelated personal Demat holdings!
+  const trackedSleeveSyms = new Set();
+  try {
+    for (const r of db.prepare(`SELECT DISTINCT symbol FROM momentum_shadow_positions WHERE sleeve_role = 'MOMENTUM_LEADER'`).all()) {
+      trackedSleeveSyms.add(String(r.symbol).toUpperCase());
+    }
+  } catch (_) {}
+  try {
+    for (const r of db.prepare(`SELECT DISTINCT symbol FROM live_orders WHERE bucket = 'DUAL_MOMENTUM_V4' AND status NOT IN ('REJECTED','FAILED')`).all()) {
+      trackedSleeveSyms.add(String(r.symbol).toUpperCase());
+    }
+  } catch (_) {}
+
+  const heldSleeveLeaders = Object.keys(heldQtyBySym)
+    .filter(s => Number(heldQtyBySym[s]) > 0 && nifty100Set.has(s) && trackedSleeveSyms.has(s));
+
+  const ev = evalRes || momentumEngine.evaluateMomentumSleeve(db, {
+    capital,
+    currentHeldSymbols: brokerConn && heldSleeveLeaders.length ? heldSleeveLeaders : null
+  });
+  if (!ev || !ev.ok) {
+    return { ok: false, error: ev?.error || 'Dual-Momentum evaluation unavailable' };
+  }
+
+  // Build desired target map
+  const desiredMap = new Map();
+  for (const l of (ev.topLeaders || [])) {
+    if (l.qty > 0) {
+      desiredMap.set(l.symbol, {
+        symbol: l.symbol,
+        role: 'MOMENTUM_LEADER',
+        targetQty: l.qty,
+        ltp: l.price,
+        hardStopPrice: l.hardStopPrice,
+        retainedByBuffer: Boolean(l.retainedByBuffer),
+        qScore: l.qScore ?? null,
+        qualityGrade: l.qualityGrade ?? null,
+        mlProbPct: l.mlProbPct ?? null,
+        v3Score: l.v3Score ?? l.riskAdjScore ?? null,
+        corpActionBlocked: Boolean(l.corpActionBlocked),
+        corpActionAlert: l.corpActionAlert || null
+      });
+    }
+  }
+  if (includeDefensive) {
+    if (Number(ev.defensiveAllocation?.goldBeesQty || 0) > 0 && Number(ev.benchmark?.goldClose || 0) > 0) {
+      desiredMap.set('GOLDBEES', {
+        symbol: 'GOLDBEES',
+        role: 'GOLD_SHIELD',
+        targetQty: ev.defensiveAllocation.goldBeesQty,
+        ltp: ev.benchmark.goldClose,
+        hardStopPrice: ev.benchmark.goldMa35 ? +(ev.benchmark.goldMa35 * 0.99).toFixed(2) : 0,
+        retainedByBuffer: false
+      });
+    }
+    if (Number(ev.defensiveAllocation?.liquidBeesQty || 0) > 0) {
+      const liqRow = db.prepare(`SELECT close FROM daily_candles WHERE symbol = 'LIQUIDBEES' ORDER BY date DESC LIMIT 1`).get();
+      const liqPx = Number(liqRow?.close || 1000);
+      desiredMap.set('LIQUIDBEES', {
+        symbol: 'LIQUIDBEES',
+        role: 'CASH_RESERVE',
+        targetQty: ev.defensiveAllocation.liquidBeesQty,
+        ltp: liqPx,
+        hardStopPrice: 0,
+        retainedByBuffer: false
+      });
+    }
+  }
+
+  const orders = [];
+  const holds = [];
+  const ltcgWarnings = [];
+  const warnings = [];
+  const ignoredLegacyHoldings = [];
+
+  // Identify legacy Demat stocks untouched by Dual-Momentum
+  if (brokerConn) {
+    for (const [sym, q] of Object.entries(heldQtyBySym)) {
+      if (!(Number(q) > 0)) continue;
+      if (!desiredMap.has(sym) && !trackedSleeveSyms.has(sym) && !coreEtfSet.has(sym)) {
+        ignoredLegacyHoldings.push({ symbol: sym, qty: Number(q) });
+      }
+    }
+  }
+
+  let estSellNotionalRs = 0;
+  let estBuyNotionalRs = 0;
+  let estTotalFeesRs = 0;
+  const ONE_SIDE_STATUTORY = 0.00115; // ~0.10% STT + 0.015% exchange/SEBI/stamp (₹0 Zerodha CNC brokerage!)
+  const CDSL_DP_FEE = 15.34;
+
+  // 1. SELLS FIRST: Rotate out tracked sleeve leaders that dropped outside Keep-Top-6 or regime went defensive
+  if (brokerConn) {
+    for (const sym of trackedSleeveSyms) {
+      const heldQty = Number(heldQtyBySym[sym] || 0);
+      if (heldQty <= 0) continue;
+      const target = desiredMap.get(sym);
+      const targetQty = target ? target.targetQty : 0;
+      const sellQty = heldQty - targetQty;
+      if (sellQty <= 0) continue;
+      if (openOrdersBySym[sym]) {
+        holds.push({ symbol: sym, status: 'OPEN_ORDER_PENDING', heldQty, targetQty, note: 'Open Zerodha order already active' });
+        continue;
+      }
+      const ltpRow = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 1`).get(sym);
+      const ltp = Number(target?.ltp || ltpRow?.close || 0);
+      if (!(ltp > 0)) continue;
+      const lim = kite.computeMarketableLimitPrice(ltp, 'SELL', sym, 'NSE', 0.0015);
+      const notionalRs = +(lim * sellQty).toFixed(2);
+      const feeRs = +(notionalRs * ONE_SIDE_STATUTORY + CDSL_DP_FEE).toFixed(2);
+      const ltcgGuard = taxOptimizer.checkLtcgHoldingBuffer(db, sym, { isHardStop: false, nowDate });
+      if (ltcgGuard?.deferSell) {
+        ltcgWarnings.push({ symbol: sym, ...ltcgGuard });
+      }
+      estSellNotionalRs += notionalRs;
+      estTotalFeesRs += feeRs;
+      orders.push({
+        symbol: sym,
+        exchange: 'NSE',
+        product: 'CNC',
+        side: 'SELL',
+        bucket: 'DUAL_MOMENTUM_V4',
+        role: 'ROTATE_OUT',
+        heldQty,
+        targetQty,
+        qty: sellQty,
+        ltp: +ltp.toFixed(2),
+        limitPrice: lim,
+        stopLoss: 0,
+        target: 0,
+        notionalRs,
+        estFeeRs: feeRs,
+        willAttachGtt: false,
+        ltcgBufferWarning: ltcgGuard?.deferSell ? ltcgGuard.reason : null,
+        reason: targetQty === 0
+          ? `V4.1 Rotate-Out (dropped outside Top-${ev.v4MlEngine?.keepRankBuffer || 6} / defensive shift)`
+          : `V4.1 Rebalance Trim (${heldQty} → ${targetQty} sh)`
+      });
+    }
+  }
+
+  // 2. BUYS / HOLDS: Deploy into V4.1 Top-4 Leaders + Defensive ETFs within cash & dynamic order cap
+  let netEqForCap = Math.max(15000, Number(capital || 15000), rawAvailableCash);
+  try {
+    const snap = db.prepare(`SELECT total_real_equity FROM zerodha_account_snapshots ORDER BY date_ist DESC LIMIT 1`).get();
+    if (Number(snap?.total_real_equity || 0) > netEqForCap) netEqForCap = Number(snap.total_real_equity);
+  } catch (_) {}
+  const dynamicStockCapRs = computeDynamicOrderCap(netEqForCap, cfg, { isCoreEtf: false });
+  let remainingCash = spendableCashBase + estSellNotionalRs * 0.80; // Zerodha grants 80% instant CNC sell proceeds
+
+  for (const t of desiredMap.values()) {
+    const sym = t.symbol;
+    const heldQty = Number(heldQtyBySym[sym] || 0);
+    const deltaQty = t.targetQty - heldQty;
+
+    if (t.corpActionBlocked) {
+      warnings.push(`Corporate Action Shield flagged ${sym}: ${t.corpActionAlert}`);
+    }
+    if (openOrdersBySym[sym]) {
+      holds.push({ symbol: sym, role: t.role, status: 'OPEN_ORDER_PENDING', heldQty, targetQty: t.targetQty, note: 'Open Zerodha order pending' });
+      continue;
+    }
+    if (deltaQty <= 0) {
+      holds.push({
+        symbol: sym,
+        role: t.role,
+        status: t.retainedByBuffer ? 'RETAINED_BY_TOP6' : 'ALIGNED',
+        heldQty,
+        targetQty: t.targetQty,
+        qScore: t.qScore,
+        qualityGrade: t.qualityGrade,
+        note: t.retainedByBuffer ? 'Held via Keep-Top-6 buffer (₹0 churn)' : 'Target already matched in Demat'
+      });
+      continue;
+    }
+
+    const lim = kite.computeMarketableLimitPrice(t.ltp, 'BUY', sym, 'NSE', sym === 'LIQUIDBEES' ? 0.0005 : 0.0015);
+    const maxAffordableByCash = Math.floor(remainingCash / Math.max(1, lim));
+    const capRs = coreEtfSet.has(sym)
+      ? computeDynamicOrderCap(netEqForCap, cfg, { isCoreEtf: true })
+      : dynamicStockCapRs;
+    const maxByCap = Math.floor(capRs / Math.max(1, lim));
+    const qty = Math.min(deltaQty, maxAffordableByCash, maxByCap);
+
+    if (qty < 1) {
+      warnings.push(`Insufficient available cash (₹${Math.round(remainingCash)}) for ${sym} (₹${lim}/sh) — skipped.`);
+      continue;
+    }
+
+    const tick = kite.getTickSize(sym, 'NSE');
+    const isCashEtf = sym === 'LIQUIDBEES';
+    const sl = !isCashEtf && t.hardStopPrice > 0
+      ? kite.roundToTick(Math.min(t.hardStopPrice, lim * 0.99), tick)
+      : (!isCashEtf ? kite.roundToTick(t.ltp * 0.88, tick) : 0);
+    // Wide +35% momentum runner target so two-leg GTT OCO protects -12% downside without choking big multi-month winners
+    const tgt = !isCashEtf && sl > 0 ? kite.roundToTick(t.ltp * 1.35, tick) : 0;
+    const notionalRs = +(lim * qty).toFixed(2);
+    const feeRs = +(notionalRs * ONE_SIDE_STATUTORY).toFixed(2);
+    remainingCash = Math.max(0, remainingCash - notionalRs);
+    estBuyNotionalRs += notionalRs;
+    estTotalFeesRs += feeRs;
+
+    orders.push({
+      symbol: sym,
+      exchange: 'NSE',
+      product: 'CNC',
+      side: 'BUY',
+      bucket: 'DUAL_MOMENTUM_V4',
+      role: t.role,
+      heldQty,
+      targetQty: t.targetQty,
+      qty,
+      ltp: +t.ltp.toFixed(2),
+      limitPrice: lim,
+      stopLoss: sl,
+      target: tgt,
+      notionalRs,
+      estFeeRs: feeRs,
+      willAttachGtt: !isCashEtf && Boolean(cfg.autoAttachGtt) && sl > 0,
+      allowAddToExisting: heldQty > 0,
+      qScore: t.qScore ?? null,
+      qualityGrade: t.qualityGrade ?? null,
+      mlProbPct: t.mlProbPct ?? null,
+      corpActionWarning: t.corpActionBlocked ? t.corpActionAlert : null,
+      reason: `V4.1 ${t.role}${t.qScore != null ? ` · Q:${t.qScore}(${t.qualityGrade})` : ''}${t.mlProbPct != null ? ` · ML:${t.mlProbPct}%` : ''}${sl > 0 ? ` · -12% GTT SL ₹${sl}` : ''}`
+    });
+  }
+
+  return {
+    ok: true,
+    strategyId: ev.strategyId,
+    asOfDate: ev.asOfDate,
+    brokerConnected: brokerConn,
+    dryRun: !brokerConn,
+    capital: ev.capital,
+    regime: ev.regime,
+    weights: ev.weights,
+    availableCashRs: +rawAvailableCash.toFixed(2),
+    spendableCashRs: +spendableCashBase.toFixed(2),
+    estBuyNotionalRs: +estBuyNotionalRs.toFixed(2),
+    estSellNotionalRs: +estSellNotionalRs.toFixed(2),
+    estTotalFeesRs: +estTotalFeesRs.toFixed(2),
+    actionableCount: orders.length,
+    orders,
+    holds,
+    ltcgWarnings,
+    warnings,
+    ignoredLegacyHoldings
+  };
+}
+
+/**
  * Stages planned live orders in SQLite (`live_staged_orders`) for 1-click user confirmation.
  */
-function stageLiveOrders(db, orders = [], { dateIst = null, replaceStaleToday = true } = {}) {
+function stageLiveOrders(db, orders = [], { dateIst = null, replaceStaleToday = true, replaceBucketOnly = null } = {}) {
   ensureLiveExecutorSchema(db);
   const kt = getKolkataTime();
   const d = dateIst || kt.dateStr;
   // Clear prior-day stale staged rows AND optionally refresh today's old pre-sync previews so UI never shows stale qtys!
-  if (replaceStaleToday) {
+  if (replaceBucketOnly) {
+    db.prepare(`UPDATE live_staged_orders SET status = 'EXPIRED' WHERE status = 'STAGED' AND date_ist < ?`).run(d);
+    db.prepare(`UPDATE live_staged_orders SET status = 'SUPERSEDED' WHERE status = 'STAGED' AND date_ist = ? AND bucket = ?`).run(d, String(replaceBucketOnly).toUpperCase());
+  } else if (replaceStaleToday) {
     db.prepare(`UPDATE live_staged_orders SET status = 'SUPERSEDED' WHERE status = 'STAGED' AND date_ist <= ?`).run(d);
   } else {
     db.prepare(`UPDATE live_staged_orders SET status = 'EXPIRED' WHERE status = 'STAGED' AND date_ist < ?`).run(d);
@@ -1039,8 +1324,15 @@ async function executeLiveOrder(db, orderReq, {
       };
     }
   }
+  const isManualConfirmProven = PROVEN_MANUAL_CONFIRM_BUCKETS.has(bucket);
   if (!cfg.allowedBuckets.includes(bucket)) {
-    return { ok: false, code: 'BUCKET_BLOCKED', error: `Bucket ${bucket} is NOT approved for live money. Allowed: ${cfg.allowedBuckets.join(', ')}` };
+    if (isManualConfirmProven) {
+      if (!explicitUserConfirm) {
+        return { ok: false, code: 'EXPLICIT_CONFIRM_REQUIRED', error: `Bucket ${bucket} (16Y Dual-Momentum V4.1) requires explicit 1-click user confirmation — never unattended auto-execution.` };
+      }
+    } else {
+      return { ok: false, code: 'BUCKET_BLOCKED', error: `Bucket ${bucket} is NOT approved for live money. Allowed: ${cfg.allowedBuckets.join(', ')}` };
+    }
   }
   const isCoreEtfOrder = PROVEN_ETF_AUTO_BUCKETS.has(bucket);
   let netEqForCap = 15000;
@@ -1071,7 +1363,7 @@ async function executeLiveOrder(db, orderReq, {
   // Decide whether this actually hits real Zerodha API or simulates safely
   const isProvenEtfBucket = PROVEN_ETF_AUTO_BUCKETS.has(bucket);
   const wantsRealFire = Boolean(envLiveEnabled) && (
-    cfg.mode === 'AUTO_LIVE' ||
+    (cfg.mode === 'AUTO_LIVE' && (!isManualConfirmProven || Boolean(explicitUserConfirm))) ||
     (cfg.mode === 'SPLIT_AUTO' && (isProvenEtfBucket || Boolean(explicitUserConfirm))) ||
     (cfg.mode === 'SEMI_AUTO' && Boolean(explicitUserConfirm))
   );
@@ -1121,7 +1413,7 @@ async function executeLiveOrder(db, orderReq, {
       product,
       price: limitPrice,
       validity: 'DAY',
-      tag: 'AGY_AWV2'
+      tag: bucket === 'DUAL_MOMENTUM_V4' ? 'AGY_MOMV4' : 'AGY_AWV2'
     }, wantsRealFire);
     orderId = String(orderRes?.data?.order_id || orderRes?.order_id || '');
 
@@ -1448,6 +1740,7 @@ module.exports = {
   DEFAULT_ALLOWED_BUCKETS,
   PROVEN_ONLY_BUCKETS,
   PROVEN_ETF_AUTO_BUCKETS,
+  PROVEN_MANUAL_CONFIRM_BUCKETS,
   computeDynamicOrderCap,
   checkMcxExpiryRolloverGuard,
   evaluateCapitalTierUnlocks,
@@ -1457,6 +1750,7 @@ module.exports = {
   fetchBrokerSnapshot,
   isWithinNseLiveWindow,
   planLiveAllWeatherOrders,
+  planLiveMomentumOrders,
   stageLiveOrders,
   listStagedLiveOrders,
   cancelStagedLiveOrder,

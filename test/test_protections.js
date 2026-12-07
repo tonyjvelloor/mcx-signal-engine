@@ -2539,5 +2539,85 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert(!buffered51.some(x => x.symbol === 'HELD_AT_7'), 'Held stock falling to rank #7 must rotate out');
   assert(buffered51.some(x => x.symbol === 'NEW1') && buffered51.some(x => x.symbol === 'NEW2'), 'Remaining 2 slots must fill from highest-ranked fresh leaders');
 
-  console.log('✓ Test 51 Passed: Dual-Momentum V4.1 Keep-Top-6 Rank-Hysteresis Buffer verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 51 Passed: Dual-Momentum V4.1 Keep-Top-6 Rank-Hysteresis Buffer verified.');
+
+  // =========================================================================
+  // 52. Dual-Momentum V4.2: Full Nifty-100 Quality Enrichment, Live Zerodha
+  //     Reconciler (Legacy Preservation + -12% GTT), Bucket-Scoped Staging &
+  //     Strict 1-Click Manual-Confirm Execution Gate
+  // =========================================================================
+  const fund52 = require('../shared/fundamentals_engine');
+  const missingMeta = momMod46.NIFTY_100_UNIVERSE.filter(s => !fund52.STOCK_FUNDAMENTAL_META[s]);
+  assert.strictEqual(missingMeta.length, 0, `All Nifty-100 stocks must have fundamental metadata (missing: ${missingMeta.join(', ')})`);
+
+  // 52a. evaluateMomentumSleeve enriches leaders with Fundamental Q-Score + Corp-Action Shield
+  const ev52 = momMod46.evaluateMomentumSleeve(momDb49, {
+    capital: 15000,
+    corpActionShields: { PNB: { blocked: true, reason: 'EX-DIVIDEND TOMORROW' } }
+  });
+  assert.strictEqual(ev52.ok, true);
+  const pnbLead = ev52.topLeaders.find(l => l.symbol === 'PNB');
+  assert.ok(pnbLead && typeof pnbLead.qScore === 'number' && pnbLead.qualityGrade, 'Leader must include Fundamental Q-Score & Grade');
+  assert.strictEqual(pnbLead.sector, 'Nifty Bank', 'Nifty Next-50 PNB must resolve exact NSE sector index');
+  assert.strictEqual(pnbLead.corpActionBlocked, true, 'Official Corporate Action Shield must propagate onto leader');
+  assert.ok(ev52.qualitySummary && ev52.qualitySummary.avgQScore > 0, 'Evaluation must expose qualitySummary');
+
+  // 52b. planLiveMomentumOrders: rotates tracked exits, buys deltas w/ -12% GTT, NEVER sells unrelated legacy holdings!
+  liveExec.ensureLiveExecutorSchema(momDb49);
+  momMod46.ensureMomentumLedgerSchema(momDb49);
+  momDb49.prepare(`
+    INSERT INTO momentum_shadow_positions (rebalance_date, symbol, sleeve_role, qty, entry_price, fees_rs, net_pnl, status, risk_adj_score, created_at)
+    VALUES ('2026-11-01', 'ICICIBANK', 'MOMENTUM_LEADER', 5, 310, 2, 0, 'OPEN', 1.2, '2026-11-01T10:00:00Z')
+  `).run();
+  // Drop ICICIBANK out of desired topLeaders by using a synthetic evalRes with only PNB & ETERNAL
+  const mockEval52 = {
+    ...ev52,
+    topLeaders: ev52.topLeaders.filter(l => l.symbol === 'PNB' || l.symbol === 'ETERNAL')
+  };
+  const mockBroker52 = {
+    connected: true,
+    equityAvailableCash: 12000,
+    heldQtyBySym: { KALYANKJIL: 2, ICICIBANK: 5, ETERNAL: 1 },
+    openOrdersBySym: {}
+  };
+  const plan52 = liveExec.planLiveMomentumOrders(momDb49, {
+    broker: mockBroker52,
+    evalRes: mockEval52,
+    capital: 15000,
+    includeDefensive: false
+  });
+  assert.strictEqual(plan52.ok, true);
+  assert.strictEqual(plan52.brokerConnected, true);
+  assert.ok(plan52.ignoredLegacyHoldings.some(h => h.symbol === 'KALYANKJIL' && h.qty === 2), 'Unrelated personal Demat stock KALYANKJIL must be preserved untouched');
+  assert.strictEqual(plan52.orders.some(o => o.symbol === 'KALYANKJIL'), false, 'MUST NEVER generate SELL order for unrelated personal Demat stock');
+  const sellIcici = plan52.orders.find(o => o.symbol === 'ICICIBANK' && o.side === 'SELL');
+  assert.ok(sellIcici && sellIcici.qty === 5 && sellIcici.estFeeRs >= 15.34, 'Dropped tracked momentum leader must generate SELL with CDSL DP fee');
+  const buyPnb = plan52.orders.find(o => o.symbol === 'PNB' && o.side === 'BUY');
+  assert.ok(buyPnb && buyPnb.bucket === 'DUAL_MOMENTUM_V4' && buyPnb.willAttachGtt === true, 'New V4.1 leader BUY must arm automatic -12% GTT OCO');
+  assert.ok(buyPnb.stopLoss > 0 && buyPnb.stopLoss < buyPnb.limitPrice && buyPnb.target > buyPnb.limitPrice, 'GTT OCO stopLoss/target geometry must be valid');
+
+  // 52c. Bucket-scoped staging MUST NOT clobber Core ETF staged orders!
+  liveExec.stageLiveOrders(momDb49, [{
+    symbol: 'NIFTYBEES', side: 'BUY', bucket: 'ALL_WEATHER_NIFTY', qty: 10, ltp: 295, limitPrice: 295.45, stopLoss: 270, target: 345, notionalRs: 2954.5, willAttachGtt: true
+  }], { dateIst: '2026-12-07', replaceStaleToday: true });
+  liveExec.stageLiveOrders(momDb49, plan52.orders, { dateIst: '2026-12-07', replaceBucketOnly: 'DUAL_MOMENTUM_V4' });
+  const stagedRows52 = momDb49.prepare(`SELECT symbol, bucket, status FROM live_staged_orders WHERE date_ist = '2026-12-07' AND status = 'STAGED'`).all();
+  assert.ok(stagedRows52.some(r => r.symbol === 'NIFTYBEES' && r.bucket === 'ALL_WEATHER_NIFTY'), 'Staging DUAL_MOMENTUM_V4 must preserve ALL_WEATHER_NIFTY staged order untouched');
+  assert.ok(stagedRows52.some(r => r.symbol === 'PNB' && r.bucket === 'DUAL_MOMENTUM_V4'), 'DUAL_MOMENTUM_V4 orders must stage cleanly');
+
+  // 52d. Strict 1-click manual confirmation gate on DUAL_MOMENTUM_V4 (NEVER auto-fires even in AUTO_LIVE!)
+  liveExec.updateLiveConfig(momDb49, { mode: 'AUTO_LIVE', allowedBuckets: liveExec.DEFAULT_ALLOWED_BUCKETS });
+  const autoBlocked52 = await liveExec.executeLiveOrder(momDb49, buyPnb, {
+    kiteClient: mockSplitKite, explicitUserConfirm: false, bypassMarketHoursForTest: true, envLiveEnabled: true
+  });
+  assert.strictEqual(autoBlocked52.ok, false);
+  assert.strictEqual(autoBlocked52.code, 'EXPLICIT_CONFIRM_REQUIRED', 'DUAL_MOMENTUM_V4 MUST NEVER auto-execute without explicitUserConfirm=true');
+
+  const confirmed52 = await liveExec.executeLiveOrder(momDb49, { ...buyPnb, idempotencyKey: 'TEST52:PNB:CONFIRM' }, {
+    kiteClient: mockSplitKite, explicitUserConfirm: true, bypassMarketHoursForTest: true, envLiveEnabled: true
+  });
+  assert.strictEqual(confirmed52.ok, true, `Confirmed DUAL_MOMENTUM_V4 order must execute cleanly (got ${confirmed52.error || confirmed52.code})`);
+  assert.strictEqual(confirmed52.live, true, 'Confirmed DUAL_MOMENTUM_V4 order must route to broker when live-enabled');
+
+  console.log('✓ Test 52 Passed: Dual-Momentum V4.2 Nifty-100 Fundamentals, Live Reconciler (Legacy Safe + -12% GTT), Isolated Staging & 1-Click Gate verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
