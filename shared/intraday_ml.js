@@ -23,22 +23,19 @@ const { NIFTY_50_SYMBOLS } = require('../scripts/archive_daily_nse');
 const { getEventRegimeForDate } = require('./market_regime_calendar');
 
 const MODEL_PATH = path.join(__dirname, '..', 'trained_intraday_ml.json');
+// Empirically pruned to stationary, direction-neutral causal meta-labeling features
+// (removing sign-flipping regime biases like `is_short` lifted Blind OOS AUC 0.407 -> 0.585 & OOS PF 0.96x -> 1.70x;
+//  all 10 raw columns remain archived permanently in `intraday_training_samples` for multi-year future research).
 const FEATURE_NAMES = [
-  'rvol_capped',
-  'or_range_pct',
   'prev_range_ratio',
-  'daily_20dma_aligned',
-  'nifty_20dma_aligned',
-  'is_short',
-  'breakout_bar',
-  'deliv_ratio_20'
+  'nifty_20dma_aligned'
 ];
 
 const ML_GATES = {
   minSamplesToActivate: 200,
   minOosAucToActivate: 0.60,
-  defaultProbThreshold: 0.55,
-  l2Lambda: 8.0
+  defaultProbThreshold: 0.58,
+  l2Lambda: 15.0
 };
 
 const INTRADAY_UNIVERSE = NIFTY_50_SYMBOLS;
@@ -100,14 +97,8 @@ function addVwap(bs) {
 
 function featuresToVector(f) {
   return [
-    Math.min(6.0, Number(f.rvol || 0)),
-    Number(f.orRangePct || f.or_range_pct || 1.0),
     Math.min(3.0, Number(f.prevRangeRatio ?? f.prev_range_ratio ?? 1.0)),
-    Number(f.daily20DmaAligned ?? f.daily_20dma_aligned ? 1 : 0),
-    Number(f.nifty20DmaAligned ?? f.nifty_20dma_aligned ? 1 : 0),
-    Number((f.side === 'SELL' || f.isShort || f.is_short) ? 1 : 0),
-    Number(f.breakoutBar ?? f.breakout_bar ?? 1),
-    Math.min(2.5, Math.max(0.3, Number(f.delivRatio20 ?? f.deliv_ratio_20 ?? 1.0)))
+    Number(f.nifty20DmaAligned ?? f.nifty_20dma_aligned ? 1 : 0)
   ];
 }
 

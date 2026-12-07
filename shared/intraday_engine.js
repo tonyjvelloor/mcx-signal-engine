@@ -269,10 +269,11 @@ function loadStrictT1FoOi(db, symbol, targetDate) {
 /**
  * Exact zero-assumption MIS position sizing & statutory fee-hurdle calculator.
  */
-function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 15000, slipBps = S6_CONFIG.defaultSlipBps }) {
+function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 15000, slipBps = S6_CONFIG.defaultSlipBps, riskMultiplier = 1.0 }) {
   const entry = Number(entryPrice);
   const sl = Number(stopLoss);
   const cap = Math.max(5000, Number(capital) || 15000);
+  const mult = Math.max(0.25, Math.min(1.0, Number(riskMultiplier) || 1.0));
   if (!(entry > 0 && sl > 0)) return { valid: false, reason: 'INVALID_PRICES' };
 
   const riskPerShare = side === 'BUY' ? (entry - sl) : (sl - entry);
@@ -280,16 +281,17 @@ function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 1
     return { valid: false, reason: 'STOP_TOO_TIGHT_UNDER_0.30_PCT' };
   }
 
-  const maxRiskBudget = Math.round(cap * S6_CONFIG.riskPctPerTrade);
-  const maxNotionalCap = Math.round(cap * S6_CONFIG.maxLeverage);
+  const maxRiskBudget = Math.round(cap * S6_CONFIG.riskPctPerTrade * mult);
+  const maxNotionalCap = Math.round(cap * S6_CONFIG.maxLeverage * mult);
+  const minNotionalFloor = Math.round(S6_CONFIG.minNotionalRs * Math.min(1.0, mult));
   const qtyByRisk = Math.floor(maxRiskBudget / riskPerShare);
   const qtyByMargin = Math.floor(maxNotionalCap / entry);
   const qty = Math.min(qtyByRisk, qtyByMargin);
 
   if (qty < 1) return { valid: false, reason: 'QTY_ZERO_PRICE_EXCEEDS_RISK_OR_MARGIN' };
   const notional = +(qty * entry).toFixed(2);
-  if (notional < S6_CONFIG.minNotionalRs) {
-    return { valid: false, reason: `NOTIONAL_₹${Math.round(notional)}_BELOW_₹${S6_CONFIG.minNotionalRs}_FEE_FLOOR` };
+  if (notional < minNotionalFloor) {
+    return { valid: false, reason: `NOTIONAL_₹${Math.round(notional)}_BELOW_₹${minNotionalFloor}_FEE_FLOOR` };
   }
 
   const feeBreakdown = riskEngine.calculateZerodhaFees({
@@ -312,6 +314,7 @@ function calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital = 1
     symbol,
     side,
     product: 'MIS',
+    riskMultiplier: mult,
     qty,
     entryPrice: +entry.toFixed(2),
     stopLoss: +sl.toFixed(2),
@@ -757,7 +760,12 @@ function executeIntradayPaperTrade(db, {
     return { ok: false, error: `${symbol} already traded today (Trade #${dup.id}). Duplicate lock active.` };
   }
 
-  const plan = calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital });
+  // Soft Claude VETO (65-79% confidence): cut risk in half (0.5x) while keeping counterfactual learning active;
+  // clean CONFIRM / NEUTRAL trades keep full 1.0x sizing!
+  const isSoftVeto = String(claudeVerdict || '').toUpperCase() === 'VETO' && Number(claudeConfidence || 0) >= 65;
+  const riskMultiplier = isSoftVeto ? 0.5 : 1.0;
+
+  const plan = calculateMisTradePlan({ symbol, side, entryPrice, stopLoss, capital, riskMultiplier });
   if (!plan.valid) {
     return { ok: false, error: `Position sizing blocked: ${plan.reason}` };
   }

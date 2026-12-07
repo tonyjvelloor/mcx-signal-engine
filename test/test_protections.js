@@ -2314,5 +2314,67 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(parsedMap45.get('NSE:NIFTYBEES')?.tick_size, 0.01, 'NIFTYBEES tick_size must parse cleanly');
   assert.strictEqual(parsedMap45.get('NSE:NIFTY 50')?.instrument_token, 256265, 'Quoted CSV names containing commas must not shift columns');
 
-  console.log('✓ Test 45 Passed: Free Public Kite Instruments CSV Parser & Quoted-Field Handling verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 45 Passed: Free Public Kite Instruments CSV Parser & Quoted-Field Handling verified.');
+
+  // =========================================================================
+  // 46. Causal Direction-Neutral Intraday ML, Soft-VETO 0.5x Sizing & Dual-Momentum Sleeve
+  // =========================================================================
+  const momMod46 = require('../shared/momentum_engine');
+
+  // 46a. Intraday ML must exclude non-stationary `is_short` and keep stationary causal meta-features
+  assert(!intradayMlMod.FEATURE_NAMES.includes('is_short'), 'Intraday ML must exclude sign-flipping is_short directional bias');
+  assert(intradayMlMod.FEATURE_NAMES.includes('prev_range_ratio'), 'Intraday ML must retain stationary prev_range_ratio');
+  assert(intradayMlMod.FEATURE_NAMES.includes('nifty_20dma_aligned'), 'Intraday ML must retain stationary nifty_20dma_aligned');
+
+  // 46b. Soft Claude VETO (65-79%) must cut S6 position risk cleanly in half (0.5x vs 1.0x clean trade)
+  const fullPlan46 = intradayMod.calculateMisTradePlan({ symbol: 'INFY', side: 'BUY', entryPrice: 1200, stopLoss: 1185, capital: 15000, riskMultiplier: 1.0 });
+  const halfPlan46 = intradayMod.calculateMisTradePlan({ symbol: 'INFY', side: 'BUY', entryPrice: 1200, stopLoss: 1185, capital: 15000, riskMultiplier: 0.5 });
+  assert.strictEqual(fullPlan46.valid, true);
+  assert.strictEqual(halfPlan46.valid, true);
+  assert.strictEqual(halfPlan46.riskMultiplier, 0.5);
+  assert.strictEqual(halfPlan46.qty, Math.floor(fullPlan46.qty / 2), 'Soft VETO 0.5x must halve MIS share quantity cleanly');
+
+  const softVetoDb46 = new DatabaseSync(':memory:');
+  intradayMod.ensureIntradaySchema(softVetoDb46);
+  const trClean46 = intradayMod.executeIntradayPaperTrade(softVetoDb46, {
+    symbol: 'INFY', side: 'BUY', entryPrice: 1200, stopLoss: 1185, orHigh: 1200, orLow: 1185,
+    rvol: 3.1, niftyTape: 'BULLISH_ABOVE_VWAP', claudeVerdict: 'NEUTRAL', claudeConfidence: 50, capital: 15000
+  });
+  const trVeto46 = intradayMod.executeIntradayPaperTrade(softVetoDb46, {
+    symbol: 'TECHM', side: 'SELL', entryPrice: 1200, stopLoss: 1215, orHigh: 1215, orLow: 1200,
+    rvol: 3.1, niftyTape: 'BEARISH_BELOW_VWAP', claudeVerdict: 'VETO', claudeConfidence: 72, capital: 15000
+  });
+  assert.strictEqual(trClean46.ok, true);
+  assert.strictEqual(trVeto46.ok, true);
+  const cleanQty46 = softVetoDb46.prepare(`SELECT qty FROM intraday_paper_trades WHERE id = ?`).get(trClean46.id).qty;
+  const vetoQty46 = softVetoDb46.prepare(`SELECT qty FROM intraday_paper_trades WHERE id = ?`).get(trVeto46.id).qty;
+  assert.strictEqual(vetoQty46, Math.floor(cleanQty46 / 2), 'Soft Claude VETO (72%) execution must automatically halve position size');
+
+  // 46c. 16-Year Dual-Momentum + Gold/Cash Engine synthetic verification
+  const momDb46 = new DatabaseSync(':memory:');
+  momDb46.exec(`CREATE TABLE daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume INTEGER, PRIMARY KEY (symbol, date))`);
+  const insMom46 = momDb46.prepare(`INSERT INTO daily_candles VALUES (?, ?, ?, ?, ?, ?, 100000)`);
+  for (let i = 0; i < 215; i++) {
+    const dt = new Date(Date.UTC(2026, 0, 1) + i * 86400000).toISOString().slice(0, 10);
+    const nPx = 250 + i * 0.25;          // NIFTYBEES > 50-DMA (RISK_ON)
+    const gPx = 120 - i * 0.08;          // GOLDBEES < 35-DMA (OUT IN CASH)
+    const osc = ((i % 2 === 0) ? 1.01 : 0.99);
+    const winPx = (400 + i * 1.4) * osc;       // Strong leader (+60% 6M, >200D)
+    const slowPx = (1000 + i * 0.25) * osc;    // Slower leader (+5% 6M, >200D)
+    const bearPx = 800 - i * 0.5;        // Downtrend (<200D -> excluded)
+    insMom46.run('NIFTYBEES', dt, nPx, nPx, nPx, nPx);
+    insMom46.run('GOLDBEES', dt, gPx, gPx, gPx, gPx);
+    insMom46.run('LIQUIDBEES', dt, 1000, 1000, 1000, 1000);
+    insMom46.run('ETERNAL', dt, winPx, winPx, winPx, winPx);
+    insMom46.run('ICICIBANK', dt, slowPx, slowPx, slowPx, slowPx);
+    insMom46.run('SBIN', dt, bearPx, bearPx, bearPx, bearPx);
+  }
+  const mEval46 = momMod46.evaluateMomentumSleeve(momDb46, { capital: 15000 });
+  assert.strictEqual(mEval46.ok, true);
+  assert.strictEqual(mEval46.regime, 'RISK_ON_DUAL_MOMENTUM_PLUS_CASH');
+  assert.strictEqual(mEval46.weights.goldPct, 0, 'Falling GOLDBEES < 35-DMA must allocate 0% to Gold and park in LIQUIDBEES cash');
+  assert.strictEqual(mEval46.topLeaders[0].symbol, 'ETERNAL', 'Highest risk-adjusted momentum stock must rank #1');
+  assert(!mEval46.topLeaders.some(l => l.symbol === 'SBIN'), 'Downtrending stock (<200D) must be excluded from momentum leaders');
+
+  console.log('✓ Test 46 Passed: Causal Direction-Neutral ML, Soft-VETO 0.5x Sizing & Dual-Momentum + Gold/Cash Sleeve verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

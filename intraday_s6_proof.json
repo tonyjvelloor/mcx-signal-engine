@@ -1,14 +1,14 @@
 {
-  "generatedAt": "2026-12-03T10:44:12.475Z",
+  "generatedAt": "2026-12-04T12:03:35.347Z",
   "strategyId": "S6_V2_RVOL15_FUEL_CAS",
   "name": "S6 v2 High-RVOL 15m Stocks-In-Play ORB (Fuel<=1.25x + Asym 20-DMA + CAS 15:08 Safe Exit)",
   "casSquareOffNote": "Backtested conservatively at 15:00 IST exit; live engine squares off at 15:08 IST (4m ahead of Zerodha 15:12 CAS RMS sweep -> zero ₹59 penalty)",
   "datasetA": {
     "stocks": 50,
-    "days": 81,
+    "days": 82,
     "first": "2026-08-06",
-    "split": "2026-10-15",
-    "last": "2026-12-03"
+    "split": "2026-10-16",
+    "last": "2026-12-04"
   },
   "riskBounded": {
     "train": {
@@ -220,90 +220,90 @@
         "maxPerDay": 1,
         "maxBreakBar": 2,
         "trPf": 2.61,
-        "oosPf": 2.47,
-        "fullPf": 2.53,
-        "fullNet": 2404,
-        "trades": 30
+        "oosPf": 2.65,
+        "fullPf": 2.63,
+        "fullNet": 2573,
+        "trades": 31
       },
       {
         "rvol": 1.5,
         "maxPerDay": 1,
         "maxBreakBar": 3,
         "trPf": 2.65,
-        "oosPf": 2.87,
-        "fullPf": 2.78,
-        "fullNet": 2872,
-        "trades": 32
+        "oosPf": 3.05,
+        "fullPf": 2.88,
+        "fullNet": 3041,
+        "trades": 33
       },
       {
         "rvol": 1.5,
         "maxPerDay": 1,
         "maxBreakBar": 4,
         "trPf": 2.16,
-        "oosPf": 1.96,
-        "fullPf": 2.03,
-        "fullNet": 2072,
-        "trades": 35
+        "oosPf": 2.09,
+        "fullPf": 2.11,
+        "fullNet": 2242,
+        "trades": 36
       },
       {
         "rvol": 1.5,
         "maxPerDay": 2,
         "maxBreakBar": 2,
         "trPf": 2.7,
-        "oosPf": 2.33,
-        "fullPf": 2.47,
-        "fullNet": 3646,
-        "trades": 45
+        "oosPf": 2.44,
+        "fullPf": 2.54,
+        "fullNet": 3816,
+        "trades": 46
       },
       {
         "rvol": 1.5,
         "maxPerDay": 2,
         "maxBreakBar": 3,
         "trPf": 2.57,
-        "oosPf": 3.58,
-        "fullPf": 3.1,
-        "fullNet": 4958,
-        "trades": 49
+        "oosPf": 3.72,
+        "fullPf": 3.17,
+        "fullNet": 5127,
+        "trades": 50
       },
       {
         "rvol": 1.5,
         "maxPerDay": 2,
         "maxBreakBar": 4,
         "trPf": 2.4,
-        "oosPf": 2.58,
-        "fullPf": 2.5,
-        "fullNet": 4244,
-        "trades": 53
+        "oosPf": 2.68,
+        "fullPf": 2.56,
+        "fullNet": 4414,
+        "trades": 54
       },
       {
         "rvol": 1.5,
         "maxPerDay": 3,
         "maxBreakBar": 2,
         "trPf": 3.55,
-        "oosPf": 2.23,
-        "fullPf": 2.66,
-        "fullNet": 5022,
-        "trades": 55
+        "oosPf": 2.31,
+        "fullPf": 2.71,
+        "fullNet": 5191,
+        "trades": 56
       },
       {
         "rvol": 1.5,
         "maxPerDay": 3,
         "maxBreakBar": 3,
         "trPf": 3.31,
-        "oosPf": 2.81,
-        "fullPf": 3,
-        "fullNet": 6035,
-        "trades": 60
+        "oosPf": 2.9,
+        "fullPf": 3.06,
+        "fullNet": 6205,
+        "trades": 61
       },
       {
         "rvol": 1.5,
         "maxPerDay": 3,
         "maxBreakBar": 4,
         "trPf": 1.76,
-        "oosPf": 2.63,
-        "fullPf": 2.22,
-        "fullNet": 4453,
-        "trades": 65
+        "oosPf": 2.72,
+        "fullPf": 2.27,
+        "fullNet": 4623,
+        "trades": 66
       },
       {
         "rvol": 1.8,
@@ -540,17 +540,17 @@
       "sharpe": -7.2
     },
     "full80d12Stocks": {
-      "trades": 21,
-      "daysTraded": 18,
-      "wr": 67,
-      "grossPf": 4.01,
-      "netPf": 2.56,
-      "payoff": 1.28,
-      "avgR": 0.31,
-      "netPnl": 1949,
-      "fees": 492,
+      "trades": 20,
+      "daysTraded": 17,
+      "wr": 70,
+      "grossPf": 4.41,
+      "netPf": 2.82,
+      "payoff": 1.21,
+      "avgR": 0.35,
+      "netPnl": 2064,
+      "fees": 474,
       "maxDdPct": 2.77,
-      "sharpe": 7.24
+      "sharpe": 8.05
     }
   },
   "bySide": {
@@ -587,11 +587,11 @@
     "simTradesPerPath": 120,
     "probProfitPct": 100,
     "probRuin50Pct": 0,
-    "p5Net": 9715,
-    "medianNet": 13297,
-    "p95Net": 16917,
-    "medianMaxDdPct": 3.25,
-    "p95MaxDdPct": 5.85
+    "p5Net": 9611,
+    "medianNet": 13331,
+    "p95Net": 16947,
+    "medianMaxDdPct": 3.26,
+    "p95MaxDdPct": 5.91
   },
   "sampleTrades": [
     {

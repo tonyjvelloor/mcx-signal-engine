@@ -45,6 +45,7 @@ const humanDesk = require('./shared/human_trade_desk');
 const taxOptimizer = require('./shared/tax_optimizer');
 const intradayEngine = require('./shared/intraday_engine');
 const intradayMl = require('./shared/intraday_ml');
+const momentumEngine = require('./shared/momentum_engine');
 const opsGuard = require('./shared/ops_guard');
 const { syncNseDeliveryDays, syncNseFoBhavcopyDays } = require('./scripts/backfill_realworld_data');
 
@@ -1929,8 +1930,23 @@ const handleHttpRequest = async (req, res) => {
         const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
         const desk = intradayEngine.getFullIntradayDesk(db, { capital, liveQuotes });
         desk.opsStatus = opsGuard.getOpsStatus();
+        desk.momentumSleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(desk));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/momentum/sleeve' && req.method === 'GET') {
+      try {
+        const acc = getAccountProfile();
+        const capital = Number(query.capital || acc.capital || 15000);
+        const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
+        const sleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(sleeve));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -4059,6 +4075,7 @@ setInterval(() => {
             spawnBackgroundScript('scripts/model_proof_suite.js', 'EOD-MODEL-PROOF');
             spawnBackgroundScript('scripts/train_trading_brain.js', 'EOD-ML-BRAIN-TRAIN');
             spawnBackgroundScript('scripts/stress_test_intraday_s6.js', 'EOD-S6-PROOF');
+            try { momentumEngine.runMomentumBacktestProof(db, { saveToDisk: true }); } catch (_) {}
             console.log(`🧠 [EOD BRAIN ${kt.dateStr} · ${pm.source}] Regime: ${pm.regime} | ExecScore: ${pm.executionScore}/100 | Day P&L: ₹${pm.netPnlDay} | Champions: ${bt.provenChampionsCount} | Backup: ${bk.ok ? bk.file : 'skipped'}`);
           } catch (e) {
             console.error('Scheduler EOD Brain pipeline error:', e.message);

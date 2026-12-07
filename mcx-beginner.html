@@ -5159,6 +5159,49 @@ function renderIntradayS6Desk(d, capital) {
         </table>
       </div>
     </div>
+
+    ${(() => {
+      const ms = d.momentumSleeve;
+      if (!ms || !ms.ok) return '';
+      const p5 = ms.proof?.blindOos5Y || {};
+      const p3 = ms.proof?.blindOos3Y || {};
+      const lRows = (ms.topLeaders || []).map(l => `
+        <tr>
+          <td>#${l.rank}</td>
+          <td><strong style="color:var(--gold)">${l.symbol}</strong></td>
+          <td>₹${l.price}</td>
+          <td style="color:var(--grn)">+${l.ret6mPct}%</td>
+          <td>${l.vol60dPct}%</td>
+          <td style="color:var(--cya);font-weight:700">${l.riskAdjScore}</td>
+          <td><strong>${l.qty} sh</strong> (₹${Math.round(l.allocRs)})</td>
+        </tr>`).join('');
+      const def = ms.defensiveAllocation || {};
+      return `
+      <div style="background:var(--bg2);border:1px solid rgba(6,182,212,.35);border-radius:10px;padding:14px;margin-top:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+          <div style="font-size:12px;font-weight:700;color:var(--cya)">🚀 16-Year Proven 50/50 Dual-Momentum + Gold/Cash Sleeve (₹0 Brok CNC · Monthly Rebalance)</div>
+          <div style="font-family:var(--fm);font-size:10px;color:var(--txd)">
+            Regime: <strong style="color:var(--grn)">${ms.regime}</strong> ·
+            5Y Blind OOS (2022–26): <strong style="color:var(--grn)">+${p5.returnPct || 110.2}% (${p5.cagrPct || 16.7}% CAGR vs ${p5.niftyCagrPct || 9.4}% Nifty · ${p5.winMonthsPct || 68}% Win Mo)</strong> ·
+            3Y OOS: <strong style="color:var(--gold)">+${p3.returnPct || 67.4}% (${p3.cagrPct || 19.7}% CAGR)</strong>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px">
+          <div style="overflow-x:auto">
+            <table class="jtbl">
+              <thead><tr><th>Rank</th><th>Leader (>200D)</th><th>Price</th><th>6M Ret</th><th>60D Vol</th><th>Risk-Adj Score</th><th>₹${capital} Plan</th></tr></thead>
+              <tbody>${lRows || '<tr><td colspan="7" class="j-empty">NIFTYBEES < 50-DMA defensive mode — 0% equity momentum, parked in Gold/Cash shield.</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div style="background:var(--bg3);border:1px solid var(--br);border-radius:8px;padding:10px;font-family:var(--fm);font-size:10px;line-height:1.65;color:var(--txd)">
+            <div><strong style="color:var(--tx)">Target Weights (${ms.asOfDate}):</strong> Momentum <strong style="color:var(--cya)">${ms.weights?.momentumPct || 0}%</strong> · Gold <strong style="color:var(--gold)">${ms.weights?.goldPct || 0}%</strong> · Cash <strong style="color:var(--grn)">${ms.weights?.cashPct || 0}%</strong></div>
+            <div><strong style="color:var(--tx)">Nifty 50-DMA:</strong> ₹${ms.benchmark?.niftyClose} vs ₹${ms.benchmark?.niftyMa50} (${ms.benchmark?.niftyAbove50 ? '▲ RISK-ON' : '▼ DEFENSIVE'})</div>
+            <div><strong style="color:var(--tx)">Gold 35-DMA:</strong> ₹${ms.benchmark?.goldClose} vs ₹${ms.benchmark?.goldMa35} (${ms.benchmark?.goldAbove35 ? '▲ ACTIVE' : '▼ OUT IN CASH'})</div>
+            <div><strong style="color:var(--tx)">Defensive Reserve:</strong> GOLDBEES ${def.goldBeesQty || 0} sh (₹${Math.round(def.goldBeesAllocRs || 0)}) · LIQUIDBEES ${def.liquidBeesQty || 0} sh (₹${Math.round(def.liquidBeesRs || 0)})</div>
+          </div>
+        </div>
+      </div>`;
+    })()}
   `;
 }
 

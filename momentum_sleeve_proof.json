@@ -1,0 +1,64 @@
+{
+  "ok": true,
+  "generatedAt": "2026-12-07T10:52:54.501Z",
+  "config": {
+    "strategyId": "DUAL_MOMENTUM_GOLD_CNC_V1",
+    "name": "50/50 Top-3 Risk-Adj Momentum + Gold/Cash Shield (₹0 Brok CNC)",
+    "topK": 3,
+    "momentumWeight": 0.5,
+    "bearGoldWeight": 0.65,
+    "lookbackDays": 126,
+    "volLookbackDays": 60,
+    "stockTrendMa": 200,
+    "niftyRegimeMa": 50,
+    "goldTrendMa": 35,
+    "rebalanceTradingDays": 21,
+    "maxPricePerShareRs": 5000,
+    "cncFrictionRt": 0.0029,
+    "liquidYieldPa": 0.065
+  },
+  "train11Y": {
+    "dateRange": "2011-01-03 → 2021-12-31",
+    "finalEquityRs": 31184,
+    "returnPct": 107.9,
+    "cagrPct": 7,
+    "niftyCagrPct": 10.8,
+    "alphaCagrPct": -3.8,
+    "maxDdPct": 27.8,
+    "calmar": 0.25,
+    "winMonthsPct": 58
+  },
+  "blindOos5Y": {
+    "dateRange": "2022-01-03 → 2026-12-04",
+    "finalEquityRs": 31530,
+    "returnPct": 110.2,
+    "cagrPct": 16.7,
+    "niftyCagrPct": 9.4,
+    "alphaCagrPct": 7.3,
+    "maxDdPct": 18,
+    "calmar": 0.93,
+    "winMonthsPct": 68
+  },
+  "blindOos3Y": {
+    "dateRange": "2024-01-01 → 2026-12-04",
+    "finalEquityRs": 25107,
+    "returnPct": 67.4,
+    "cagrPct": 19.7,
+    "niftyCagrPct": 7.3,
+    "alphaCagrPct": 12.4,
+    "maxDdPct": 21,
+    "calmar": 0.94,
+    "winMonthsPct": 69
+  },
+  "full16Y": {
+    "dateRange": "2011-01-03 → 2026-12-04",
+    "finalEquityRs": 65549,
+    "returnPct": 337,
+    "cagrPct": 9.9,
+    "niftyCagrPct": 10.5,
+    "alphaCagrPct": -0.6,
+    "maxDdPct": 27.8,
+    "calmar": 0.36,
+    "winMonthsPct": 61
+  }
+}
