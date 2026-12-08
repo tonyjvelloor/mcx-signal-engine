@@ -2723,5 +2723,32 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(newsExit53.order.side, 'SELL');
   assert(momDb49.prepare(`SELECT COUNT(*) n FROM live_staged_orders WHERE date_ist='2026-12-07' AND bucket='ALL_WEATHER_NIFTY' AND status='STAGED'`).get().n >= 1, 'Staging news exit must NOT clobber Core ETF staged orders');
 
-  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop) & Guarded News GTT Editor (All 4 Rails) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  // 53f. 5-Point Forensic CNC_SWING Paper Gate (approves smooth Q>=75 >200D FIP>=0.02; rejects spiky/metal/SEVERE_VETO)
+  for (let d = 0; d < 220; d++) {
+    const dt = new Date(Date.UTC(2025, 0, 1) + d * 86400000).toISOString().slice(0, 10);
+    const step = d % 4 === 0 ? -0.2 : 0.9; // 75% green days -> high FIP institutional quiet grind!
+    const hPx = +(800 + d * 0.65 + step).toFixed(2);
+    ins49.run('HDFCBANK', dt, hPx, hPx, hPx, hPx);
+  }
+  const cncPass53 = momMod46.evaluateForensicCncSwingPaperGate(momDb49, {
+    symbol: 'HDFCBANK', side: 'BUY', confidence: 82, entryPrice: 950, newsOverride: { verdict: 'NEUTRAL' }
+  });
+  assert.strictEqual(cncPass53.passed, true, `Smooth uptrend HDFCBANK must pass Forensic CNC Paper Gate (got ${cncPass53.reason})`);
+  const cncSpiky53 = momMod46.evaluateForensicCncSwingPaperGate(momDb49, {
+    symbol: 'PNB', side: 'BUY', confidence: 82, entryPrice: 310, newsOverride: { verdict: 'NEUTRAL' }
+  });
+  assert.strictEqual(cncSpiky53.passed, false);
+  assert.strictEqual(cncSpiky53.code, 'SPIKY_FIP_REJECTED', 'Alternating 50/50 zigzag path (FIP=0) must be rejected');
+  const cncVeto53 = momMod46.evaluateForensicCncSwingPaperGate(momDb49, {
+    symbol: 'HDFCBANK', side: 'BUY', confidence: 82, entryPrice: 950, newsOverride: { verdict: 'SEVERE_VETO' }
+  });
+  assert.strictEqual(cncVeto53.passed, false);
+  assert.strictEqual(cncVeto53.code, 'SEVERE_NEWS_VETO', 'SEVERE_VETO news must block Paper CNC_SWING execution');
+  const cncLowConf53 = momMod46.evaluateForensicCncSwingPaperGate(momDb49, {
+    symbol: 'HDFCBANK', side: 'BUY', confidence: 65, entryPrice: 950, newsOverride: { verdict: 'NEUTRAL' }
+  });
+  assert.strictEqual(cncLowConf53.passed, false);
+  assert.strictEqual(cncLowConf53.code, 'LOW_CONFIDENCE');
+
+  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop), Guarded News GTT Editor & Forensic CNC Paper Gate verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

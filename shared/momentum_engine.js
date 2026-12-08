@@ -1337,6 +1337,83 @@ function getMomentumLedgerSummary(db, { capital = 15000, liveQuotes = {} } = {})
   };
 }
 
+/**
+ * 5-Point Institutional Forensic Paper Gate for ₹0-Brokerage CNC_SWING setups:
+ * Keeps live real money 100% locked while allowing high-conviction Paper Auto-Pilot
+ * execution ONLY when a CNC_SWING BUY passes all 5 empirically-proven V4.3 checks:
+ *   1. BUY direction + price <= ₹2,800 (whole-share affordable on ₹15K CNC)
+ *   2. Signal conviction >= 76%
+ *   3. Secular uptrend (> 200-DMA) + V4.3 Institutional Quiet Grind (FIP >= 0.02)
+ *   4. Fundamental Quality Q-Score >= 75 (and not Nifty Metal cyclical whiplash)
+ *   5. Zero active SEVERE_VETO company news
+ */
+function evaluateForensicCncSwingPaperGate(db, {
+  symbol,
+  side = 'BUY',
+  confidence = 0,
+  entryPrice = 0,
+  newsOverride = null
+} = {}) {
+  const sym = String(symbol || '').toUpperCase().trim();
+  const dir = String(side || '').toUpperCase();
+  const conf = Number(confidence || 0);
+  const px = Number(entryPrice || 0);
+
+  if (dir !== 'BUY') return { passed: false, code: 'CNC_LONG_ONLY', reason: 'CNC delivery is long-only' };
+  if (!(px > 0) || px > MOMENTUM_CONFIG.maxPricePerShareRs) {
+    return { passed: false, code: 'PRICE_CAP', reason: `Price ₹${px} exceeds ₹${MOMENTUM_CONFIG.maxPricePerShareRs} whole-share cap` };
+  }
+  if (conf < 76) return { passed: false, code: 'LOW_CONFIDENCE', reason: `Confidence ${conf}% < 76% forensic floor` };
+
+  let above200 = false;
+  let fipSmoothness = null;
+  if (db) {
+    try {
+      const rows = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 205`).all(sym).reverse();
+      if (rows.length >= 200) {
+        const cl = rows.map(r => Number(r.close));
+        const last = cl[cl.length - 1];
+        const ma200 = cl.slice(-200).reduce((a, b) => a + b, 0) / 200;
+        above200 = (px > 0 ? px : last) > ma200;
+        fipSmoothness = calcFipSmoothness(cl, cl.length - 1, MOMENTUM_CONFIG.lookbackDays);
+      }
+    } catch (_) {}
+  }
+  if (!above200) return { passed: false, code: 'BELOW_200DMA', reason: `${sym} is below 200-DMA secular uptrend` };
+  if (fipSmoothness === null || fipSmoothness < MOMENTUM_CONFIG.minFipSmoothness) {
+    return { passed: false, code: 'SPIKY_FIP_REJECTED', fipSmoothness, reason: `FIP ${fipSmoothness} < ${MOMENTUM_CONFIG.minFipSmoothness} (spiky/noisy path — rejected by V4.3 Institutional Grind filter)` };
+  }
+
+  const q = fundamentalsEngine.scoreStockFundamentals(db, sym);
+  if (q.sector === 'Nifty Metal') {
+    return { passed: false, code: 'METAL_SECTOR_WHIPLASH', qScore: q.qScore, sector: q.sector, reason: 'Nifty Metal excluded (16Y forensic PF 0.92x cyclical whiplash)' };
+  }
+  if (q.qScore < 75) {
+    return { passed: false, code: 'LOW_FUNDAMENTAL_Q', qScore: q.qScore, grade: q.grade, reason: `Q-Score ${q.qScore} (${q.grade}) < 75 quality floor` };
+  }
+
+  let news = newsOverride;
+  if (!news && db) {
+    try { news = newsCatalystEngine.getSymbolNewsCheck(db, sym); } catch (_) { news = { verdict: 'NEUTRAL' }; }
+  }
+  const newsVerdict = String(news?.verdict || 'NEUTRAL').toUpperCase();
+  if (newsVerdict === 'SEVERE_VETO') {
+    return { passed: false, code: 'SEVERE_NEWS_VETO', newsVerdict, reason: `Blocked by SEVERE_VETO company news on ${sym}` };
+  }
+
+  return {
+    passed: true,
+    code: 'FORENSIC_CNC_APPROVED',
+    symbol: sym,
+    fipSmoothness,
+    qScore: q.qScore,
+    qualityGrade: q.grade,
+    sector: q.sector,
+    newsVerdict,
+    reason: `V4.3 Forensic CNC Approved (FIP ${fipSmoothness >= 0 ? '+' : ''}${fipSmoothness} · Q:${q.qScore} ${q.grade} · >200D · ${newsVerdict})`
+  };
+}
+
 module.exports = {
   MOMENTUM_CONFIG,
   NIFTY_100_UNIVERSE,
@@ -1349,6 +1426,7 @@ module.exports = {
   trainMomentumMlModel,
   loadCachedMomentumMlModel,
   evaluateMomentumSleeve,
+  evaluateForensicCncSwingPaperGate,
   runMomentumBacktestProof,
   loadCachedMomentumProof,
   ensureMomentumLedgerSchema,

@@ -4877,11 +4877,18 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
       if (!cb.tripped && (!slotBudget.profitLocked || allowForceEntry)) {
         const openNow = db.prepare(`SELECT * FROM paper_trades WHERE status = 'OPEN'`).all();
         const openSyms = new Set(openNow.map(t => String(t.symbol).toUpperCase()));
-        let slotsLeft = Math.max(0, autoPilotState.maxConcurrentOpen - openNow.length);
+        // Passive Core All-Weather ETFs (NIFTYBEES/GOLDBEES/LIQUIDBEES) must NOT starve active swing/intraday paper slots!
+        const activeOpenCount = openNow.filter(t => {
+          const er = String(t.exit_reason || '').toUpperCase();
+          return !er.includes('AUTO_PILOT_CNC_NIFTY') && !er.includes('AUTO_PILOT_CNC_GOLD') && !er.includes('AUTO_PILOT_CNC_LIQUID');
+        }).length;
+        const openCncSwingCount = openNow.filter(t => String(t.exit_reason || '').toUpperCase().includes('CNC_SWING')).length;
+        let slotsLeft = Math.max(0, autoPilotState.maxConcurrentOpen - activeOpenCount);
+        let cncSwingSlotsLeft = Math.max(0, 2 - openCncSwingCount);
         let dailyTradesLeft = allowForceEntry
           ? Math.max(1, slotBudget.misSlotsRemaining)
           : slotBudget.misSlotsRemaining;
-        let cncDailyLeft = Math.max(0, 3 - slotBudget.cncCount);
+        let cncDailyLeft = Math.max(0, 2 - slotBudget.cncCount);
 
         // Combine qualifying Top Stocks first, followed by qualifying Commodities
         let candidates = [
@@ -4925,14 +4932,26 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           }
           if (openSyms.has(p.tradingsymbol)) continue;
           if (isCncSwing && !allowForceEntry) {
-            try {
-              signalAuditor.recordAuditedSignal(db, {
-                evalObj: cand,
-                decision: 'SHADOW_ONLY_UNPROVEN',
-                decisionReason: 'CNC_SWING single-stock blind OOS PF is 0.76x — audited in shadow mode only; Paper & Live core use proven All-Weather ETF v4'
-              });
-            } catch (_) {}
-            continue;
+            // V4.3 Forensic CNC_SWING Paper-Only Gate (Live real money stays 100% locked in live_executor.js!):
+            // Executes ₹0-brokerage CNC Swing in Paper ONLY when passing FIP>=0.02 + >200D + Q>=75 + Conf>=76 + Clear News!
+            const forensicGate = momentumEngine.evaluateForensicCncSwingPaperGate(db, {
+              symbol: p.tradingsymbol,
+              side: p.side,
+              confidence: cand.confidence,
+              entryPrice: p.entryPrice
+            });
+            if (!forensicGate.passed || cncSwingSlotsLeft <= 0) {
+              try {
+                signalAuditor.recordAuditedSignal(db, {
+                  evalObj: cand,
+                  decision: !forensicGate.passed ? 'SHADOW_ONLY_UNPROVEN' : 'SKIPPED_SLOT_CAP',
+                  decisionReason: !forensicGate.passed
+                    ? `Paper CNC Forensic Gate (${forensicGate.code}): ${forensicGate.reason}`
+                    : 'Max 2 concurrent Paper CNC_SWING slots open'
+                });
+              } catch (_) {}
+              continue;
+            }
           }
           if (isCncSwing && cncDailyLeft <= 0) {
             try { signalAuditor.recordAuditedSignal(db, { evalObj: cand, decision: 'SKIPPED_DAILY_CAP', decisionReason: 'Max 3 daily CNC Swing slots used' }); } catch (_) {}
@@ -5113,7 +5132,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, accProfile.capital || 15000);
           autoPilotState.capitalLedger = capitalLedger;
           slotsLeft--;
-          if (isCncSwing) cncDailyLeft--;
+          if (isCncSwing) { cncDailyLeft--; cncSwingSlotsLeft--; }
           else dailyTradesLeft--;
 
           const opened = {
