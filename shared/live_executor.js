@@ -282,6 +282,24 @@ function ensureLiveExecutorSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_live_orders_date ON live_orders(date_ist);
     CREATE INDEX IF NOT EXISTS idx_live_staged_date ON live_staged_orders(date_ist, status);
+    CREATE TABLE IF NOT EXISTS gtt_edit_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date_ist TEXT NOT NULL,
+      trigger_id TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      bucket TEXT DEFAULT 'DUAL_MOMENTUM_V4',
+      preset TEXT DEFAULT 'CUSTOM',
+      old_sl REAL,
+      new_sl REAL NOT NULL,
+      entry_price REAL,
+      ltp REAL,
+      news_verdict TEXT DEFAULT 'NEUTRAL',
+      news_headline TEXT,
+      reason TEXT,
+      simulated INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   const existing = db.prepare(`SELECT id FROM live_config WHERE id = 1`).get();
@@ -848,6 +866,8 @@ function planLiveMomentumOrders(db, {
         targetQty: l.qty,
         ltp: l.price,
         hardStopPrice: l.hardStopPrice,
+        catastropheStopPrice: l.catastropheStopPrice || +(l.price * 0.82).toFixed(2),
+        fipSmoothness: l.fipSmoothness ?? null,
         retainedByBuffer: Boolean(l.retainedByBuffer),
         qScore: l.qScore ?? null,
         qualityGrade: l.qualityGrade ?? null,
@@ -1005,10 +1025,19 @@ function planLiveMomentumOrders(db, {
 
     const tick = kite.getTickSize(sym, 'NSE');
     const isCashEtf = sym === 'LIQUIDBEES';
-    const sl = !isCashEtf && t.hardStopPrice > 0
+    // V4.3 Two-Tier Anti-Flash-Dip Stop:
+    //  • Broker GTT on Zerodha sits at the unbreakable -18% Catastrophe Floor (survives crashes, zero 1-sec flash-wick stop-outs!)
+    //  • Server EOD discipline stop sits at -12% (2 consecutive closes <= -12%)
+    const rawBrokerSl = t.role === 'MOMENTUM_LEADER'
+      ? (t.catastropheStopPrice || (t.ltp * 0.82))
+      : (t.hardStopPrice || (t.ltp * 0.88));
+    const sl = !isCashEtf && rawBrokerSl > 0
+      ? kite.roundToTick(Math.min(rawBrokerSl, lim * 0.99), tick)
+      : 0;
+    const eodDisciplineStop = !isCashEtf && t.hardStopPrice > 0
       ? kite.roundToTick(Math.min(t.hardStopPrice, lim * 0.99), tick)
-      : (!isCashEtf ? kite.roundToTick(t.ltp * 0.88, tick) : 0);
-    // Wide +35% momentum runner target so two-leg GTT OCO protects -12% downside without choking big multi-month winners
+      : 0;
+    // Wide +35% momentum runner target so two-leg GTT OCO never chokes multi-month winners
     const tgt = !isCashEtf && sl > 0 ? kite.roundToTick(t.ltp * 1.35, tick) : 0;
     const notionalRs = +(lim * qty).toFixed(2);
     const feeRs = +(notionalRs * ONE_SIDE_STATUTORY).toFixed(2);
@@ -1029,16 +1058,18 @@ function planLiveMomentumOrders(db, {
       ltp: +t.ltp.toFixed(2),
       limitPrice: lim,
       stopLoss: sl,
+      eodDisciplineStop,
       target: tgt,
       notionalRs,
       estFeeRs: feeRs,
       willAttachGtt: !isCashEtf && Boolean(cfg.autoAttachGtt) && sl > 0,
       allowAddToExisting: heldQty > 0,
+      fipSmoothness: t.fipSmoothness ?? null,
       qScore: t.qScore ?? null,
       qualityGrade: t.qualityGrade ?? null,
       mlProbPct: t.mlProbPct ?? null,
       corpActionWarning: t.corpActionBlocked ? t.corpActionAlert : null,
-      reason: `V4.1 ${t.role}${t.qScore != null ? ` · Q:${t.qScore}(${t.qualityGrade})` : ''}${t.mlProbPct != null ? ` · ML:${t.mlProbPct}%` : ''}${sl > 0 ? ` · -12% GTT SL ₹${sl}` : ''}`
+      reason: `V4.3 ${t.role}${t.qScore != null ? ` · Q:${t.qScore}(${t.qualityGrade})` : ''}${t.fipSmoothness != null ? ` · FIP:${t.fipSmoothness}` : ''}${sl > 0 ? ` · -18% Broker GTT ₹${sl} (-12% 2D EOD ₹${eodDisciplineStop})` : ''}`
     });
   }
 
@@ -1132,6 +1163,199 @@ function listLiveOrders(db, limit = 50) {
   if (!db) return [];
   ensureLiveExecutorSchema(db);
   return db.prepare(`SELECT * FROM live_orders ORDER BY id DESC LIMIT ?`).all(limit);
+}
+
+function listGttEditAudits(db, limit = 25) {
+  if (!db) return [];
+  ensureLiveExecutorSchema(db);
+  return db.prepare(`SELECT * FROM gtt_edit_audit ORDER BY id DESC LIMIT ?`).all(limit);
+}
+
+/**
+ * Guarded Live News-Aware GTT Stop-Loss Editor (`kite.modifyGTT()`):
+ * Allows tightening stops on news jumps OR widening up to the unbreakable -18% catastrophe floor
+ * during broad macro news dips — with 4 hard anti-blowup rails:
+ *  1. Requires explicit 1-click user confirmation (`explicitUserConfirm === true`)
+ *  2. Blocks widening downward on MIS / intraday trades (`MIS_WIDEN_BLOCKED`)
+ *  3. Blocks widening downward whenever `SEVERE_VETO` company news is active (`SEVERE_NEWS_WIDEN_BLOCKED`)
+ *  4. Hard unbreakable `-18%` catastrophe floor (`newSl >= entryPrice * 0.82`) — impossible to remove stops!
+ */
+async function editLiveGttStopSafely(db, {
+  triggerId,
+  symbol,
+  exchange = 'NSE',
+  side = 'SELL',
+  product = 'CNC',
+  quantity = 1,
+  entryPrice = 0,
+  currentSl = 0,
+  newSl = 0,
+  target = 0,
+  ltp = 0,
+  bucket = 'DUAL_MOMENTUM_V4',
+  preset = 'CUSTOM',
+  reason = '',
+  newsOverride = null,
+  kiteClient = kite,
+  explicitUserConfirm = false,
+  envLiveEnabled = process.env.ENABLE_LIVE_ORDERS === 'true',
+  nowDate = new Date()
+} = {}) {
+  ensureLiveExecutorSchema(db);
+  const sym = String(symbol || '').toUpperCase().trim();
+  const exch = String(exchange || 'NSE').toUpperCase();
+  const prod = String(product || 'CNC').toUpperCase();
+  const bkt = String(bucket || 'DUAL_MOMENTUM_V4').toUpperCase();
+  const qty = Math.floor(Number(quantity || 0));
+  const entry = Number(entryPrice || 0);
+  const oldSl = Number(currentSl || 0);
+  const curLtp = Number(ltp || entry || 0);
+  const tick = kiteClient.getTickSize(sym, exch);
+  const roundedNewSl = kiteClient.roundToTick(Number(newSl || 0), tick);
+  const roundedTgt = Number(target || 0) > 0
+    ? kiteClient.roundToTick(Number(target), tick)
+    : kiteClient.roundToTick(Math.max(curLtp, entry) * 1.35, tick);
+
+  if (!explicitUserConfirm) {
+    return { ok: false, code: 'EXPLICIT_CONFIRM_REQUIRED', error: 'Live GTT stop edits ALWAYS require explicit 1-click confirmation.' };
+  }
+  if (!triggerId || !sym || qty < 1 || !(roundedNewSl > 0) || !(curLtp > 0)) {
+    return { ok: false, code: 'INVALID_PARAMS', error: 'triggerId, symbol, qty, ltp, and positive newSl are required.' };
+  }
+  if (side === 'SELL' && roundedNewSl >= curLtp * 0.995) {
+    return { ok: false, code: 'GEOMETRY_ERROR', error: `Stop-loss ₹${roundedNewSl} must stay at least 0.5% below current LTP ₹${curLtp}.` };
+  }
+
+  // Check live company news catalyst status (zero extra API cost — reads local SQLite RSS/Claude cache)
+  let newsCheck = newsOverride;
+  if (!newsCheck) {
+    try {
+      const newsEngine = require('./news_catalyst_engine');
+      newsCheck = newsEngine.getSymbolNewsCheck(db, sym);
+    } catch (_) {
+      newsCheck = { verdict: 'NEUTRAL', topHeadlines: [] };
+    }
+  }
+  const newsVerdict = String(newsCheck?.verdict || 'NEUTRAL').toUpperCase();
+  const newsHeadline = newsCheck?.topHeadlines?.[0]?.title || null;
+  const isWideningDown = side === 'SELL' && oldSl > 0 && roundedNewSl < oldSl;
+
+  // Hard Safety Rails against emotional stop widening on disasters
+  if (isWideningDown) {
+    if (prod === 'MIS' || bkt === 'S6_MIS_INTRADAY' || bkt === 'MIS_INTRADAY') {
+      return { ok: false, code: 'MIS_WIDEN_BLOCKED', error: 'Widening stop-loss on intraday MIS positions is strictly prohibited.' };
+    }
+    if (newsVerdict === 'SEVERE_VETO') {
+      return {
+        ok: false,
+        code: 'SEVERE_NEWS_WIDEN_BLOCKED',
+        newsVerdict,
+        newsHeadline,
+        error: `Widening stop on ${sym} is BLOCKED due to active SEVERE_VETO company news (${newsHeadline || 'adverse catalyst'}). Tighten stop or use Stage News Exit instead.`
+      };
+    }
+  }
+  if (side === 'SELL' && entry > 0) {
+    const catastropheFloor = kiteClient.roundToTick(entry * 0.82, tick);
+    if (roundedNewSl < catastropheFloor) {
+      return {
+        ok: false,
+        code: 'CATASTROPHE_FLOOR_BREACH',
+        catastropheFloor,
+        error: `Stop-loss ₹${roundedNewSl} breaches the unbreakable -18% Catastrophe Floor (₹${catastropheFloor} for entry ₹${entry}).`
+      };
+    }
+  }
+
+  const cfg = getLiveConfig(db);
+  const dateIst = getKolkataTime(nowDate).dateStr;
+  const wantsReal = Boolean(envLiveEnabled) && cfg.mode !== 'PAPER' && Boolean(kiteClient?.loadSession && kiteClient.loadSession());
+
+  let modRes = null;
+  try {
+    modRes = await kiteClient.modifyGTT(triggerId, {
+      tradingsymbol: sym,
+      exchange: exch,
+      side,
+      entry: curLtp,
+      stoploss: roundedNewSl,
+      target: Math.max(roundedTgt, kiteClient.roundToTick(curLtp * 1.02, tick)),
+      quantity: qty,
+      product: prod
+    }, wantsReal);
+  } catch (err) {
+    return { ok: false, code: 'BROKER_MODIFY_ERROR', error: err.message };
+  }
+
+  const status = wantsReal ? 'MODIFIED_LIVE' : 'MODIFIED_SIM';
+  const info = db.prepare(`
+    INSERT INTO gtt_edit_audit (
+      date_ist, trigger_id, symbol, bucket, preset, old_sl, new_sl,
+      entry_price, ltp, news_verdict, news_headline, reason, simulated, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    dateIst, String(triggerId), sym, bkt, String(preset || 'CUSTOM'), oldSl, roundedNewSl,
+    entry, curLtp, newsVerdict, newsHeadline, String(reason || ''), wantsReal ? 0 : 1, status, nowDate.toISOString()
+  );
+
+  return {
+    ok: true,
+    live: wantsReal,
+    simulated: !wantsReal,
+    auditId: Number(info.lastInsertRowid),
+    triggerId: String(triggerId),
+    symbol: sym,
+    bucket: bkt,
+    preset: String(preset || 'CUSTOM'),
+    oldSl,
+    newSl: roundedNewSl,
+    target: roundedTgt,
+    newsVerdict,
+    newsHeadline,
+    status,
+    brokerResponse: modRes
+  };
+}
+
+/**
+ * 1-Click Safe News Exit Staging (`SEMI_AUTO` — never fires without human confirmation!):
+ * Stages a marketable LIMIT SELL order into `live_staged_orders` without overwriting other staged orders.
+ */
+function stageImmediateNewsExit(db, {
+  symbol,
+  qty,
+  ltp,
+  bucket = 'DUAL_MOMENTUM_V4',
+  exchange = 'NSE',
+  product = 'CNC',
+  reason = 'Breaking negative news exit',
+  dateIst = null
+} = {}) {
+  ensureLiveExecutorSchema(db);
+  const sym = String(symbol || '').toUpperCase().trim();
+  const q = Math.floor(Number(qty || 0));
+  const px = Number(ltp || 0);
+  if (!sym || q < 1 || !(px > 0)) {
+    return { ok: false, code: 'INVALID_PARAMS', error: 'symbol, positive qty, and ltp are required to stage a news exit.' };
+  }
+  const lim = kite.computeMarketableLimitPrice(px, 'SELL', sym, exchange, 0.002);
+  const order = {
+    symbol: sym,
+    exchange: String(exchange || 'NSE').toUpperCase(),
+    product: String(product || 'CNC').toUpperCase(),
+    side: 'SELL',
+    bucket: String(bucket || 'DUAL_MOMENTUM_V4').toUpperCase(),
+    qty: q,
+    ltp: +px.toFixed(2),
+    limitPrice: lim,
+    stopLoss: 0,
+    target: 0,
+    notionalRs: +(lim * q).toFixed(2),
+    willAttachGtt: false,
+    reason: `⚡ NEWS EXIT: ${reason}`
+  };
+  const staged = stageLiveOrders(db, [order], { dateIst, replaceStaleToday: false });
+  return { ok: true, staged: staged[0] || null, order };
 }
 
 /**
@@ -1755,6 +1979,9 @@ module.exports = {
   listStagedLiveOrders,
   cancelStagedLiveOrder,
   listLiveOrders,
+  listGttEditAudits,
+  editLiveGttStopSafely,
+  stageImmediateNewsExit,
   runLivePreflight,
   executeLiveOrder,
   stageS6IntradayLiveOrder,

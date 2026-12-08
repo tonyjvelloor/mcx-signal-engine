@@ -4936,6 +4936,8 @@ function renderIntradayS6Desk(d, capital) {
               <span style="font-size:15px;font-weight:700;color:var(--tx)">${s.symbol}</span>
               <span style="font-family:var(--fm);font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px;background:${sideBg};color:${sideCol}">${s.trigger.side} MIS</span>
               <span style="font-family:var(--fm);font-size:10px;color:var(--gold);background:var(--goldbg);padding:2px 7px;border-radius:4px">RVOL ${s.rvol}×</span>
+              <span style="font-family:var(--fm);font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:4px;border:1px solid ${s.nifty20DmaAligned ? 'var(--grn)' : 'var(--amb)'};color:${s.nifty20DmaAligned ? 'var(--grn)' : 'var(--amb)'}">${s.nifty20DmaAligned ? '🔥 N20 ALIGNED (1.73× PF)' : '⚠️ COUNTER-20D'}</span>
+              ${s.t1OiBuildup ? `<span style="font-family:var(--fm);font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:4px;border:1px solid var(--cya);color:var(--cya)">📊 T-1 OI +${s.futOiChgPct}%</span>` : ''}
               ${s.catalystAudit ? catBadgeHtml(s.catalystAudit) : ''}
             </div>
             <span style="font-family:var(--fm);font-size:10px;color:var(--txd)">Triggered ${s.trigger.triggerTime} IST · OR ${s.orRangePct}%</span>
@@ -4974,7 +4976,7 @@ function renderIntradayS6Desk(d, capital) {
     const mlProb = w.mlScore?.available ? `${w.mlScore.probPct}%` : '—';
     const mlCol = (w.mlScore?.probPct || 50) >= 62 ? 'var(--grn)' : ((w.mlScore?.probPct || 50) < 48 ? 'var(--red)' : 'var(--txd)');
     return `<tr>
-      <td><strong style="color:var(--tx)">${w.symbol}</strong> <span style="font-size:8px;color:${w.above20Dma ? 'var(--grn)' : 'var(--red)'}">${w.above20Dma ? '>20D' : '<20D'}</span></td>
+      <td><strong style="color:var(--tx)">${w.symbol}</strong> <span style="font-size:8px;color:${w.above20Dma ? 'var(--grn)' : 'var(--red)'}">${w.above20Dma ? '>20D' : '<20D'}</span> ${w.nifty20DmaAligned ? '<span title="Aligned with Nifty 20-DMA (64% WR, 1.73x PF)" style="font-size:8px;color:var(--grn)">🔥N20</span>' : ''}</td>
       <td style="color:${w.rvol >= 1.8 ? 'var(--gold)' : 'var(--txd)'};font-weight:${w.rvol >= 1.8 ? '700' : '400'}">${w.rvol}×</td>
       <td style="color:${fuelCol}">${w.prevRangeRatio}×</td>
       <td>₹${w.ltp}</td>

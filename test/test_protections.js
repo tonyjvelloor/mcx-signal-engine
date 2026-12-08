@@ -2413,18 +2413,28 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   // =========================================================================
   // 48. Dual-Momentum V2 Blind-OOS Risk Guards (-12% Hard Stop, Breadth >= 40%, 2d Gold Exit)
   // =========================================================================
-  // 48a. -12% Entry Hard Stop exits broken leader mid-month & merges proceeds into LIQUIDBEES without duplicate open rows
+  // 48a. V4.3 Two-Tier Anti-Flash-Dip Stop: Day-1 -15% triggers News-Context Alert (holds flash-dip); Day-2 confirms & exits into LIQUIDBEES!
   const openBefore48 = momMod46.getMomentumLedgerSummary(momDb46, { capital: 15000 }).openPositions;
   const eternalPos48 = openBefore48.find(p => p.symbol === 'ETERNAL');
-  assert(eternalPos48 && eternalPos48.hardStopPrice > 0, 'Open momentum leader must compute -12% hardStopPrice');
-  const crashPx48 = +(eternalPos48.entry_price * 0.85).toFixed(2); // -15% drop triggers -12% hard stop
-  const guardStopRes = momMod46.syncMomentumShadowRebalance(momDb46, {
+  assert(eternalPos48 && eternalPos48.hardStopPrice > 0 && eternalPos48.catastropheStopPrice > 0, 'Open momentum leader must compute -12% EOD & -18% catastrophe stops');
+  const crashPx48 = +(eternalPos48.entry_price * 0.85).toFixed(2); // -15% drop (between -12% EOD & -18% catastrophe floor)
+  const day1AlertRes = momMod46.syncMomentumShadowRebalance(momDb46, {
     capital: 15000,
     dateIso: '2026-08-06',
     liveQuotes: { ETERNAL: { ltp: crashPx48 } }
   });
+  assert.strictEqual(day1AlertRes.rebalanced, false);
+  assert.strictEqual(day1AlertRes.midMonthGuardExits.length, 0, 'Day-1 -15% dip must NOT panic-sell on 1-day news flash (anti-flash-dip buffer)');
+  assert.strictEqual(day1AlertRes.day1StopAlerts.length, 1, 'Day-1 -15% breach must surface structured News-Context Breach Alert');
+  assert.strictEqual(day1AlertRes.day1StopAlerts[0].symbol, 'ETERNAL');
+
+  const guardStopRes = momMod46.syncMomentumShadowRebalance(momDb46, {
+    capital: 15000,
+    dateIso: '2026-08-07',
+    liveQuotes: { ETERNAL: { ltp: crashPx48 } }
+  });
   assert.strictEqual(guardStopRes.rebalanced, false, 'Mid-month hard stop must NOT trigger a full monthly rebalance');
-  assert.strictEqual(guardStopRes.midMonthGuardExits.length, 1, 'Broken leader (-15%) must trigger V2_HARD_STOP_12PCT exit');
+  assert.strictEqual(guardStopRes.midMonthGuardExits.length, 1, 'Day-2 confirmed <= -12% close must trigger V2_HARD_STOP_12PCT exit');
   assert.strictEqual(guardStopRes.midMonthGuardExits[0].symbol, 'ETERNAL');
   assert.strictEqual(guardStopRes.midMonthGuardExits[0].reason, 'V2_HARD_STOP_12PCT');
   const liqRows48 = momDb46.prepare(`SELECT COUNT(*) AS n FROM momentum_shadow_positions WHERE symbol = 'LIQUIDBEES' AND status = 'OPEN'`).get();
@@ -2619,5 +2629,99 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(confirmed52.ok, true, `Confirmed DUAL_MOMENTUM_V4 order must execute cleanly (got ${confirmed52.error || confirmed52.code})`);
   assert.strictEqual(confirmed52.live, true, 'Confirmed DUAL_MOMENTUM_V4 order must route to broker when live-enabled');
 
-  console.log('✓ Test 52 Passed: Dual-Momentum V4.2 Nifty-100 Fundamentals, Live Reconciler (Legacy Safe + -12% GTT), Isolated Staging & 1-Click Gate verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 52 Passed: Dual-Momentum V4.2 Nifty-100 Fundamentals, Live Reconciler (Legacy Safe + -12% GTT), Isolated Staging & 1-Click Gate verified.');
+
+  // =========================================================================
+  // 53. V4.3-A Forensic Alpha (FIP Inst Grind + FII Gold Shield + Two-Tier -18%/-12% Stop)
+  //     & Guarded Live News-Aware GTT Stop-Loss / Exit Editor (All 4 Hard Safety Rails)
+  // =========================================================================
+  // 53a. FIP Smoothness + FII Macro Outflow Shield redirects trimmed equity risk into Gold when Gold > 35-DMA
+  const smoothSeries = Array.from({ length: 130 }, (_, k) => 100 + k * 0.5);
+  const spikySeries = Array.from({ length: 130 }, (_, k) => (k === 120 ? 150 : (k > 120 ? 150 - (k - 120) * 0.5 : 100 - k * 0.1)));
+  assert(momMod46.calcFipSmoothness(smoothSeries, 129, 126) > 0.8, 'Steady institutional grind must score high FIP');
+  assert(momMod46.calcFipSmoothness(spikySeries, 129, 126) < 0, 'Single-day jump followed by red drift must score negative FIP');
+
+  const vtCalm53 = momMod46.computeVolTargetWeights({ hasEq: true, goldAbove35: true, niftyVol60d: 0.12, goldVol60d: 0.14, fiiStressActive: false });
+  const vtStress53 = momMod46.computeVolTargetWeights({ hasEq: true, goldAbove35: true, niftyVol60d: 0.12, goldVol60d: 0.14, fiiStressActive: true });
+  assert(vtStress53.eqWt < vtCalm53.eqWt, 'FII Stress must trim equity weight to 0.65x');
+  assert(vtStress53.gWt > vtCalm53.gWt, 'Freed equity weight during FII Stress must flow into active GOLDBEES shield');
+
+  // 53b. Broker GTT on DUAL_MOMENTUM_V4 uses -18% Catastrophe Floor while exposing -12% 2D EOD stop
+  assert(buyPnb.stopLoss < buyPnb.eodDisciplineStop, `V4.3 Broker GTT (₹${buyPnb.stopLoss}) must sit at -18% catastrophe floor below -12% EOD stop (₹${buyPnb.eodDisciplineStop})`);
+
+  // 53c. Immediate -18% catastrophe drop exits on Day 1 without waiting for Day 2
+  momDb49.prepare(`
+    INSERT INTO momentum_shadow_positions (rebalance_date, symbol, sleeve_role, qty, entry_price, fees_rs, net_pnl, status, risk_adj_score, breach_days, created_at)
+    VALUES ('2026-12-01', 'PNB', 'MOMENTUM_LEADER', 10, 200, 2, 0, 'OPEN', 1.5, 0, '2026-12-01T10:00:00Z')
+  `).run();
+  momDb49.prepare(`INSERT OR REPLACE INTO momentum_rebalance_log VALUES ('2026-12-01', 'RISK_ON', 15000, 0, 0, '[]', '2026-12-01T10:00:00Z')`).run();
+  const catStopRes53 = momMod46.syncMomentumShadowRebalance(momDb49, {
+    capital: 15000,
+    dateIso: '2026-12-03',
+    liveQuotes: { PNB: { ltp: 160 } } // -20% drop -> immediate catastrophe exit!
+  });
+  assert(catStopRes53.midMonthGuardExits.some(e => e.symbol === 'PNB' && e.reason === 'V43_CATASTROPHE_18PCT'), '-20% catastrophe drop must exit immediately on Day 1');
+
+  // 53d. Guarded Live News-Aware GTT Stop Editor — All 4 Hard Safety Rails
+  let modCalls53 = [];
+  const mockGttKite53 = {
+    ...mockSplitKite,
+    modifyGTT: async (id, p) => { modCalls53.push({ id, ...p }); return { data: { trigger_id: id } }; }
+  };
+  const noConf53 = await liveExec.editLiveGttStopSafely(momDb49, {
+    triggerId: 'GTT_53', symbol: 'KOTAKBANK', quantity: 5, entryPrice: 500, currentSl: 440, newSl: 455, ltp: 520,
+    kiteClient: mockGttKite53, explicitUserConfirm: false
+  });
+  assert.strictEqual(noConf53.code, 'EXPLICIT_CONFIRM_REQUIRED', 'GTT edit must require explicit 1-click confirmation');
+
+  const floorBreach53 = await liveExec.editLiveGttStopSafely(momDb49, {
+    triggerId: 'GTT_53', symbol: 'KOTAKBANK', quantity: 5, entryPrice: 500, currentSl: 440, newSl: 390, ltp: 460,
+    newsOverride: { verdict: 'NEUTRAL', topHeadlines: [] },
+    kiteClient: mockGttKite53, explicitUserConfirm: true
+  });
+  assert.strictEqual(floorBreach53.code, 'CATASTROPHE_FLOOR_BREACH', 'Must HARD-BLOCK widening stop below -18% catastrophe floor (₹410)');
+
+  const severeBlock53 = await liveExec.editLiveGttStopSafely(momDb49, {
+    triggerId: 'GTT_53', symbol: 'KOTAKBANK', quantity: 5, entryPrice: 500, currentSl: 440, newSl: 415, ltp: 470,
+    newsOverride: { verdict: 'SEVERE_VETO', topHeadlines: [{ title: 'Accounting probe launched' }] },
+    kiteClient: mockGttKite53, explicitUserConfirm: true
+  });
+  assert.strictEqual(severeBlock53.code, 'SEVERE_NEWS_WIDEN_BLOCKED', 'Must HARD-BLOCK widening stop downward when SEVERE_VETO company news is active');
+
+  const misBlock53 = await liveExec.editLiveGttStopSafely(momDb49, {
+    triggerId: 'GTT_53', symbol: 'KOTAKBANK', product: 'MIS', bucket: 'S6_MIS_INTRADAY', quantity: 5, entryPrice: 500, currentSl: 490, newSl: 485, ltp: 495,
+    newsOverride: { verdict: 'NEUTRAL', topHeadlines: [] },
+    kiteClient: mockGttKite53, explicitUserConfirm: true
+  });
+  assert.strictEqual(misBlock53.code, 'MIS_WIDEN_BLOCKED', 'Must HARD-BLOCK widening stop on intraday MIS positions');
+
+  // Tightening SL upward EVEN during SEVERE_VETO news MUST succeed & log audit!
+  const tightenOk53 = await liveExec.editLiveGttStopSafely(momDb49, {
+    triggerId: 'GTT_53', symbol: 'KOTAKBANK', quantity: 5, entryPrice: 500, currentSl: 410, newSl: 465, ltp: 490,
+    preset: 'NEWS_TIGHTEN', reason: 'Tighten SL ahead of adverse news',
+    newsOverride: { verdict: 'SEVERE_VETO', topHeadlines: [{ title: 'Regulatory notice' }] },
+    kiteClient: mockGttKite53, explicitUserConfirm: true, envLiveEnabled: true
+  });
+  assert.strictEqual(tightenOk53.ok, true);
+  assert.strictEqual(tightenOk53.newSl, 465);
+  assert.strictEqual(liveExec.listGttEditAudits(momDb49, 5).length, 1, 'GTT edit must persist to gtt_edit_audit');
+
+  // Macro-Dip Buffer widening to -18% floor with NEUTRAL company news MUST succeed!
+  const macroWidenOk53 = await liveExec.editLiveGttStopSafely(momDb49, {
+    triggerId: 'GTT_53', symbol: 'KOTAKBANK', quantity: 5, entryPrice: 500, currentSl: 440, newSl: 410, ltp: 465,
+    preset: 'MACRO_DIP_FLOOR', reason: 'Broad macro flash dip',
+    newsOverride: { verdict: 'NEUTRAL', topHeadlines: [] },
+    kiteClient: mockGttKite53, explicitUserConfirm: true, envLiveEnabled: true
+  });
+  assert.strictEqual(macroWidenOk53.ok, true, 'Macro-dip widen to -18% floor with NEUTRAL company news must be allowed');
+
+  // 53e. 1-Click News Exit Staging does not overwrite other staged orders
+  const newsExit53 = liveExec.stageImmediateNewsExit(momDb49, {
+    symbol: 'KOTAKBANK', qty: 5, ltp: 490, bucket: 'DUAL_MOMENTUM_V4', reason: 'SEBI flash headline', dateIst: '2026-12-07'
+  });
+  assert.strictEqual(newsExit53.ok, true);
+  assert.strictEqual(newsExit53.order.side, 'SELL');
+  assert(momDb49.prepare(`SELECT COUNT(*) n FROM live_staged_orders WHERE date_ist='2026-12-07' AND bucket='ALL_WEATHER_NIFTY' AND status='STAGED'`).get().n >= 1, 'Staging news exit must NOT clobber Core ETF staged orders');
+
+  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop) & Guarded News GTT Editor (All 4 Rails) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

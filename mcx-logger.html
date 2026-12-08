@@ -803,8 +803,8 @@ const LOG_TAB_META = {
     desc: 'Forward shadow proving ledger (40 trades gate) with live slippage bps, Claude catalyst verdicts & 0.025% MIS fees'
   },
   momentum: {
-    title: '🚀 Dual-Momentum V4.2 — Nifty-100 Top-4 + Purged 4F-ML + Vol-Target 15% Desk',
-    desc: '16Y Blind-OOS proven Nifty-100 engine (Keep-Top-6 buffer · -12% Hard Stop · Fundamental Q-Score · Safe 1-Click Zerodha Staging)'
+    title: '🚀 Dual-Momentum V4.3-A — Nifty-100 + FIP Inst Grind + FII Gold Shield + News-Safe GTT Desk',
+    desc: '16Y Blind-OOS proven V4.3-A (FIP>=0.02 · FII DXY/INR Shield · Keep-Top-6 · Two-Tier -12% 2D/-18% GTT Stop · Guarded Live News Stop Editor)'
   },
   accuracy: {
     title: '🎯 Signal Accuracy & Shadow Audit Log (30D)',
@@ -950,21 +950,21 @@ async function loadMomentumReconcileDesk(silent = false) {
 
     const ordersHtml = orders.length
       ? `<div style="overflow-x:auto;margin-top:6px"><table class="log-tbl" style="font-size:10px">
-          <thead><tr><th>Side</th><th>Symbol</th><th>Role</th><th>Qty (Held→Tgt)</th><th>Limit ₹</th><th>-12% GTT SL / Tgt</th><th>Notional</th><th>Est Fee</th></tr></thead>
+          <thead><tr><th>Side</th><th>Symbol</th><th>Role</th><th>Qty (Held→Tgt)</th><th>Limit ₹</th><th>-18% GTT / -12% EOD</th><th>Notional</th><th>Est Fee</th></tr></thead>
           <tbody>${orders.map(o => `<tr>
             <td><span class="badge ${o.side === 'BUY' ? 'b-t1' : 'b-sl'}">${o.side}</span></td>
             <td><strong style="color:var(--gold)">${o.symbol}</strong>${o.corpActionWarning ? `<div style="font-size:8.5px;color:var(--red)">⚠️ ${o.corpActionWarning}</div>` : ''}</td>
             <td style="font-size:9px;color:var(--cya)">${o.role}</td>
-            <td><strong>${o.qty}</strong> <span style="color:var(--txd);font-size:9px">(${o.heldQty}→${o.targetQty})</span></td>
+            <td><strong>${o.qty}</strong> <span style="color:#9C9AB3;font-size:9px">(${o.heldQty}→${o.targetQty})</span></td>
             <td style="color:var(--cya);font-weight:700">₹${Number(o.limitPrice).toFixed(2)}</td>
-            <td style="font-size:9px">${o.stopLoss > 0 ? `<span style="color:var(--red)">SL ₹${o.stopLoss}</span> / <span style="color:var(--grn)">T ₹${o.target}</span>` : '<span style="color:var(--txd)">No GTT</span>'}</td>
+            <td style="font-size:9px">${o.stopLoss > 0 ? `<span style="color:var(--red)">GTT ₹${o.stopLoss}</span>${o.eodDisciplineStop ? ` · <span style="color:var(--amb)">EOD ₹${o.eodDisciplineStop}</span>` : ''} / <span style="color:var(--grn)">T ₹${o.target}</span>` : '<span style="color:#9C9AB3">No GTT</span>'}</td>
             <td>₹${Math.round(o.notionalRs).toLocaleString('en-IN')}</td>
-            <td style="color:var(--txd)">₹${Number(o.estFeeRs || 0).toFixed(2)}</td>
+            <td style="color:#9C9AB3">₹${Number(o.estFeeRs || 0).toFixed(2)}</td>
           </tr>`).join('')}</tbody>
         </table></div>`
       : ((p.warnings || []).length
           ? `<div style="color:var(--amb);font-size:10px;padding:6px">💰 0 orders staged — Zerodha live free cash above ₹500 safety buffer is ₹${Math.round(p.spendableCashRs || 0).toLocaleString('en-IN')}. Fund Zerodha to unlock 1-click staging for the Top-4 leaders above.</div>`
-          : `<div style="color:var(--grn);font-size:10px;padding:6px">✅ Zerodha Demat is already 100% aligned with V4.1 targets — ₹0 turnover required!</div>`);
+          : `<div style="color:var(--grn);font-size:10px;padding:6px">✅ Zerodha Demat is already 100% aligned with V4.3 targets — ₹0 turnover required!</div>`);
 
     const holdsHtml = holds.length
       ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-size:9.5px">${holds.map(h => `<span style="padding:2px 7px;background:var(--bg2);border:1px solid var(--br);border-radius:4px;color:#A8A6C0">✔ <strong>${h.symbol}</strong> ×${h.heldQty} (${h.status})</span>`).join('')}</div>`
@@ -990,7 +990,7 @@ async function loadMomentumReconcileDesk(silent = false) {
 async function stageMomentumLiveOrders() {
   const btn = document.getElementById('mom-stage-btn');
   const msg = document.getElementById('mom-stage-msg');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Staging V4.1 Orders...'; }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Staging V4.3 Orders...'; }
   try {
     const r = await fetch('/api/live/stage-momentum?capital=15000', { method: 'POST' });
     const d = await r.json();
@@ -1001,7 +1001,7 @@ async function stageMomentumLiveOrders() {
       if (msg) {
         msg.style.color = 'var(--grn)';
         msg.textContent = cnt > 0
-          ? `✅ Staged ${cnt} DUAL_MOMENTUM_V4 order(s) (with -12% GTT SL) into 1-Click Live Approval Queue above! Core ETF orders untouched.`
+          ? `✅ Staged ${cnt} DUAL_MOMENTUM_V4 order(s) (-18% Broker GTT / -12% 2D EOD) into 1-Click Live Approval Queue! Core ETF orders untouched.`
           : 'ℹ️ Zero delta orders to stage right now (already aligned).';
       }
       if (typeof loadLiveTradingDesk === 'function') loadLiveTradingDesk();
@@ -1009,7 +1009,110 @@ async function stageMomentumLiveOrders() {
   } catch (e) {
     if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${e.message}`; }
   }
-  if (btn) { btn.disabled = false; btn.textContent = '📋 Stage V4.1 Orders (1-Click SEMI_AUTO)'; }
+  if (btn) { btn.disabled = false; btn.textContent = '📋 Stage V4.3 Orders (1-Click SEMI_AUTO)'; }
+}
+
+async function editLiveGttPreset(triggerId, symbol, exchange, product, qty, entry, curSl, newSl, target, ltp, bucket, preset) {
+  const msg = document.getElementById('gtt-editor-msg');
+  let chosenSl = Number(newSl);
+  if (preset === 'CUSTOM_TIGHTEN') {
+    const raw = prompt(`Tighten Stop-Loss for ${symbol} (LTP ₹${ltp}, Current SL ₹${curSl}, Hard Floor ₹${(entry * 0.82).toFixed(2)}):`, String(curSl));
+    if (!raw) return;
+    chosenSl = parseFloat(raw);
+    if (!chosenSl || isNaN(chosenSl)) return;
+  }
+  const reason = prompt(`News/Risk reason for editing ${symbol} GTT stop ₹${curSl} → ₹${chosenSl}:`, preset === 'MACRO_DIP_FLOOR' ? 'Broad macro headline dip (zero company SEVERE_VETO)' : (preset === 'LOCK_BREAKEVEN' ? 'News jump profit lock to breakeven' : 'Manual news-driven stop adjustment'));
+  if (reason === null) return;
+  try {
+    const r = await fetch('/api/live/gtt/edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ triggerId, symbol, exchange, product, side: 'SELL', quantity: qty, entryPrice: entry, currentSl: curSl, newSl: chosenSl, target, ltp, bucket, preset, reason, confirmEdit: true })
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `🛑 Blocked (${d.code || 'GUARD'}): ${d.error}`; }
+    } else {
+      if (msg) { msg.style.color = 'var(--grn)'; msg.textContent = `✅ GTT #${d.triggerId} ${d.symbol} SL updated ₹${d.oldSl} → ₹${d.newSl} (${d.status} · News:${d.newsVerdict})`; }
+      loadNewsGttEditor();
+    }
+  } catch (e) {
+    if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${e.message}`; }
+  }
+}
+
+async function stageQuickNewsExit(symbol, qty, ltp, bucket) {
+  const msg = document.getElementById('gtt-editor-msg');
+  const reason = prompt(`Stage 1-Click SEMI_AUTO News Exit for ${symbol} ×${qty} @ ~₹${ltp}? Enter breaking news reason:`, 'Breaking adverse news invalidates thesis');
+  if (!reason) return;
+  try {
+    const r = await fetch('/api/live/stage-news-exit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol, qty, ltp, bucket, reason })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      if (msg) { msg.style.color = 'var(--gold)'; msg.textContent = `⚡ Staged 1-Click News Exit: SELL ${d.order.symbol} ×${d.order.qty} @ LIMIT ₹${d.order.limitPrice} — review & confirm in Live Approval Queue above!`; }
+      if (typeof loadLiveTradingDesk === 'function') loadLiveTradingDesk();
+    } else {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${d.error}`; }
+    }
+  } catch (e) {
+    if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${e.message}`; }
+  }
+}
+
+async function loadNewsGttEditor() {
+  const body = document.getElementById('gtt-editor-body');
+  if (!body) return;
+  try {
+    const r = await fetch('/api/live/gtt/guards');
+    const d = await r.json();
+    if (!d.ok) { body.innerHTML = `<div style="color:var(--red);font-size:10px">${d.error}</div>`; return; }
+    const nCol = v => v === 'SEVERE_VETO' ? 'var(--red)' : (v === 'CAUTION_NEGATIVE' ? 'var(--amb)' : (v === 'POSITIVE_TAILWIND' ? 'var(--grn)' : '#9C9AB3'));
+    const gtts = d.activeGtts || [];
+    const shads = d.momentumShadowPositions || [];
+    const audits = d.recentEdits || [];
+
+    const gttRows = gtts.length
+      ? `<div style="overflow-x:auto;margin-bottom:8px"><table class="log-tbl" style="font-size:10px">
+          <thead><tr><th>GTT / Symbol</th><th>Entry → LTP</th><th>Current SL / -18% Floor</th><th>Live News Shield</th><th>Guarded 1-Click Actions</th></tr></thead>
+          <tbody>${gtts.map(g => {
+            const beSl = +(g.entryPrice * 1.003).toFixed(2);
+            return `<tr>
+              <td><strong style="color:var(--gold)">${g.symbol}</strong> ×${g.quantity}<div style="font-size:8.5px;color:#9C9AB3">#${g.triggerId} · ${g.bucket}</div></td>
+              <td>₹${g.entryPrice} → <strong>₹${g.ltp}</strong></td>
+              <td><span style="color:var(--red);font-weight:700">₹${g.currentSl}</span><div style="font-size:8.5px;color:#9C9AB3">Floor -18%: ₹${g.catastropheFloor}</div></td>
+              <td><span style="color:${nCol(g.newsVerdict)};font-weight:700;font-size:9px">${g.newsVerdict}</span>${g.newsHeadline ? `<div style="font-size:8.5px;color:#9C9AB3;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${g.newsHeadline.replace(/"/g, '&quot;')}">${g.newsHeadline}</div>` : ''}</td>
+              <td style="white-space:nowrap">
+                ${g.breakevenEligible ? `<button type="button" class="btn-sm" onclick="editLiveGttPreset('${g.triggerId}','${g.symbol}','${g.exchange}','${g.product}',${g.quantity},${g.entryPrice},${g.currentSl},${beSl},${g.target},${g.ltp},'${g.bucket}','LOCK_BREAKEVEN')" style="border-color:var(--grn);color:var(--grn);margin-right:4px">🔒 BE ₹${beSl}</button>` : ''}
+                <button type="button" class="btn-sm" onclick="editLiveGttPreset('${g.triggerId}','${g.symbol}','${g.exchange}','${g.product}',${g.quantity},${g.entryPrice},${g.currentSl},${g.currentSl},${g.target},${g.ltp},'${g.bucket}','CUSTOM_TIGHTEN')" style="border-color:var(--cya);color:var(--cya);margin-right:4px">🎯 Edit SL</button>
+                ${g.canWidenToFloor ? `<button type="button" class="btn-sm" onclick="editLiveGttPreset('${g.triggerId}','${g.symbol}','${g.exchange}','${g.product}',${g.quantity},${g.entryPrice},${g.currentSl},${g.catastropheFloor},${g.target},${g.ltp},'${g.bucket}','MACRO_DIP_FLOOR')" style="border-color:var(--amb);color:var(--amb);margin-right:4px" title="Allowed only with zero company SEVERE_VETO news">🛡️ -18% Floor</button>` : `<span style="font-size:8.5px;color:var(--red);margin-right:4px">🚫 Widen Locked</span>`}
+                <button type="button" class="btn-sm" onclick="stageQuickNewsExit('${g.symbol}',${g.quantity},${g.ltp},'${g.bucket}')" style="border-color:var(--red);color:var(--red)">⚡ News Exit</button>
+              </td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>`
+      : `<div style="font-size:9.5px;color:#9C9AB3;margin-bottom:6px">No active Zerodha GTT triggers open yet. Live GTTs auto-appear here with 1-click Breakeven, Tighten, Macro-Dip Floor (-18% max), and News Exit controls the moment a live order fills.</div>`;
+
+    const shadStrip = shads.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${shads.map(s => `
+          <div style="background:var(--bg3);border:1px solid ${s.breachDays > 0 || s.newsVerdict === 'SEVERE_VETO' ? 'rgba(239,68,68,.55)' : 'var(--br)'};border-radius:5px;padding:5px 8px;font-size:9px;color:#B8B6CE">
+            <strong style="color:var(--gold)">${s.symbol}</strong> ×${s.qty} (₹${s.ltp}) · EOD -12%: <span style="color:var(--amb)">₹${s.eodDisciplineStop}</span> · GTT -18%: <span style="color:var(--red)">₹${s.catastropheFloor}</span> · News: <strong style="color:${nCol(s.newsVerdict)}">${s.newsVerdict}</strong>${s.breachDays > 0 ? ` <span style="color:var(--red);font-weight:700">⚠️ DAY-${s.breachDays} BREACH</span>` : ''}
+            <button type="button" onclick="stageQuickNewsExit('${s.symbol}',${s.qty},${s.ltp},'DUAL_MOMENTUM_V4')" style="margin-left:5px;background:transparent;border:1px solid rgba(239,68,68,.45);color:var(--red);font-size:8.5px;padding:1px 5px;border-radius:3px;cursor:pointer">⚡ Stage Exit</button>
+          </div>
+        `).join('')}</div>`
+      : '';
+
+    const auditStrip = audits.length
+      ? `<div style="margin-top:6px;font-size:9px;color:#9C9AB3">Recent GTT Edits: ${audits.slice(0, 3).map(a => `${a.symbol} ₹${a.old_sl}→₹${a.new_sl} [${a.preset} · ${a.news_verdict}]`).join(' | ')}</div>`
+      : '';
+
+    body.innerHTML = `${gttRows}${shadStrip}${auditStrip}`;
+  } catch (e) {
+    body.innerHTML = `<div style="color:var(--red);font-size:10px">GTT editor error: ${e.message}</div>`;
+  }
 }
 
 function renderMomentumV42Desk(m) {
@@ -1019,6 +1122,7 @@ function renderMomentumV42Desk(m) {
   const bm = m.benchmark || {};
   const wt = m.weights || {};
   const ml4 = m.v4MlEngine || {};
+  const fm = m.forensicMacro || {};
   const qSum = m.qualitySummary || {};
   const leaders = m.topLeaders || [];
   const runners = m.runnerUps || [];
@@ -1033,8 +1137,8 @@ function renderMomentumV42Desk(m) {
             <span style="font-size:8.5px;padding:1px 5px;border-radius:4px;background:${l.inNifty50 ? 'rgba(6,182,212,.14)' : 'rgba(245,197,66,.14)'};color:${l.inNifty50 ? 'var(--cya)' : 'var(--gold)'}">${l.inNifty50 ? 'NIFTY-50' : 'NEXT-50'}</span>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px">
-            <span style="font-size:12px;font-weight:700;color:var(--tx)">₹${l.price} <span style="font-size:9.5px;color:var(--txd)">×${l.qty}</span></span>
-            <span style="font-size:9px;color:var(--red)">SL ₹${l.hardStopPrice}</span>
+            <span style="font-size:12px;font-weight:700;color:var(--tx)">₹${l.price} <span style="font-size:9.5px;color:#9C9AB3">×${l.qty}</span></span>
+            <span style="font-size:8.5px;color:var(--amb)" title="Tier-1: 2D EOD Close -12% | Tier-2: Broker GTT -18%">EOD ₹${l.hardStopPrice} · <span style="color:var(--red)">GTT ₹${l.catastropheStopPrice || (l.price * 0.82).toFixed(0)}</span></span>
           </div>
           <div style="font-size:9px;color:#9C9AB3;margin-top:4px;display:flex;justify-content:space-between">
             <span>3M <strong style="color:var(--grn)">${l.ret3mPct >= 0 ? '+' : ''}${l.ret3mPct}%</strong></span>
@@ -1042,7 +1146,7 @@ function renderMomentumV42Desk(m) {
             <span>12M <strong style="color:var(--cya)">${l.ret12mPct >= 0 ? '+' : ''}${l.ret12mPct}%</strong></span>
           </div>
           <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.06);display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#A8A6C0">
-            <span>ML <strong style="color:var(--cya)">${l.mlProbPct != null ? l.mlProbPct + '%' : '—'}</strong> · V3 <strong style="color:var(--tx)">${l.v3Score}</strong></span>
+            <span>ML <strong style="color:var(--cya)">${l.mlProbPct != null ? l.mlProbPct + '%' : '—'}</strong> · FIP <strong style="color:var(--grn)">${l.fipSmoothness != null ? (l.fipSmoothness >= 0 ? '+' : '') + l.fipSmoothness : '—'}</strong></span>
             <span style="font-weight:700;color:${qColor(l.qualityGrade)}">Q:${l.qScore ?? '—'} (${l.qualityGrade || '—'})</span>
           </div>
           <div style="margin-top:3px;display:flex;justify-content:space-between;align-items:center;font-size:8.5px;color:#9C9AB3">
@@ -1055,7 +1159,7 @@ function renderMomentumV42Desk(m) {
 
   const runnersHtml = runners.slice(0, 4).map((r, i) =>
     `<span style="padding:2px 7px;background:var(--bg3);border:1px solid ${i < 2 ? 'rgba(245,197,66,.35)' : 'var(--brl)'};border-radius:4px;font-size:9px;color:#B8B6CE">
-      <strong style="color:${i < 2 ? 'var(--gold)' : 'var(--tx)'}">#${leaders.length + i + 1} ${r.symbol}</strong> ₹${r.price} · ML ${r.mlProbPct ?? '—'}% · Q:${r.qScore ?? '—'}(${r.qualityGrade || '—'})${i < 2 ? ' <span style="color:var(--gold)">[Top-6 Keep]</span>' : ''}
+      <strong style="color:${i < 2 ? 'var(--gold)' : 'var(--tx)'}">#${leaders.length + i + 1} ${r.symbol}</strong> ₹${r.price} · FIP ${r.fipSmoothness ?? '—'} · Q:${r.qScore ?? '—'}(${r.qualityGrade || '—'})${i < 2 ? ' <span style="color:var(--gold)">[Top-6 Keep]</span>' : ''}
     </span>`
   ).join('');
 
@@ -1066,24 +1170,24 @@ function renderMomentumV42Desk(m) {
       </div>
       <div class="scard" style="padding:12px 14px;border-color:rgba(6,182,212,.32);font-family:var(--fm)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-          <span style="color:var(--cya);font-weight:700;font-size:10.5px">⚖️ Vol-Target 15% Allocator &amp; 4F-ML Brain</span>
-          <span class="badge b-t1">KEEP-TOP-${ml4.keepRankBuffer || 6}</span>
+          <span style="color:var(--cya);font-weight:700;font-size:10.5px">⚖️ V4.3-A Allocator · FII Shield &amp; 4F-ML Brain</span>
+          <span class="badge ${fm.fiiStressActive ? 'b-sl' : 'b-t1'}">${fm.fiiStressActive ? '⚠️ FII STRESS 0.65×→Au' : 'KEEP-TOP-' + (ml4.keepRankBuffer || 6) + ' · FIP≥0.02'}</span>
         </div>
-        <div style="font-size:10px;color:#A8A6C0;margin-bottom:6px">Regime: <strong style="color:var(--gold)">${m.regime}</strong> · Eligible: <strong style="color:var(--tx)">${m.eligibleCount}/100</strong></div>
+        <div style="font-size:10px;color:#A8A6C0;margin-bottom:6px">Regime: <strong style="color:var(--gold)">${m.regime}</strong> · Eligible: <strong style="color:var(--tx)">${m.eligibleCount}</strong> <span style="font-size:9px;color:#9C9AB3">(${fm.fipRejectedCount || 0} spiky rejected by FIP)</span></div>
         <div style="display:flex;height:14px;border-radius:6px;overflow:hidden;border:1px solid var(--br);background:var(--bg3);margin-bottom:6px">
           <div style="width:${wt.momentumPct || 0}%;background:var(--cya)" title="Equity ${wt.momentumPct}%"></div>
           <div style="width:${wt.goldPct || 0}%;background:var(--gold)" title="Gold ${wt.goldPct}%"></div>
           <div style="width:${wt.cashPct || 0}%;background:var(--grn)" title="Liquid Cash ${wt.cashPct}%"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:8px">
           <span style="color:var(--cya)">■ Eq <strong>${wt.momentumPct ?? 0}%</strong></span>
           <span style="color:var(--gold)">■ Gold <strong>${wt.goldPct ?? 0}%</strong></span>
           <span style="color:var(--grn)">■ Cash <strong>${wt.cashPct ?? 0}%</strong></span>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:9.5px;margin-bottom:10px">
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:9.5px;margin-bottom:8px">
           <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">Nifty 60D Vol</div><div style="font-weight:700;color:var(--tx)">${bm.niftyVol60dPct ?? '—'}%</div></div>
-          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">N50 Breadth</div><div style="font-weight:700;color:${bm.breadthOk ? 'var(--grn)' : 'var(--red)'}">${bm.breadth50Pct ?? '—'}% (${bm.breadthAbove50}/${bm.breadthTotal})</div></div>
-          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">Gold 35-DMA</div><div style="font-weight:700;color:${bm.goldAbove35 ? 'var(--grn)' : 'var(--amb)'}">${bm.goldAbove35 ? 'BULL' : `BEAR (${bm.goldBelow35Days}d)`}</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">N50 Breadth (10d)</div><div style="font-weight:700;color:${bm.breadthOk ? 'var(--grn)' : 'var(--red)'}">${bm.breadth50Pct ?? '—'}% (${bm.breadthDelta10dPct >= 0 ? '+' : ''}${bm.breadthDelta10dPct ?? 0}%)</div></div>
+          <div style="background:var(--bg3);padding:6px 8px;border-radius:5px;border:1px solid var(--br)"><div style="color:#9C9AB3;font-size:8.5px">FII Macro (20D)</div><div style="font-weight:700;color:${fm.fiiStressActive ? 'var(--red)' : 'var(--grn)'};font-size:9px">DXY ${fm.dxy20dPct != null ? (fm.dxy20dPct >= 0 ? '+' : '') + fm.dxy20dPct + '%' : '—'} · ₹ ${fm.usdinr20dPct != null ? (fm.usdinr20dPct >= 0 ? '+' : '') + fm.usdinr20dPct + '%' : '—'}</div></div>
         </div>
         <div style="background:var(--bg3);padding:7px 9px;border-radius:5px;border:1px solid var(--br);font-size:9px">
           <div style="display:flex;justify-content:space-between;color:#B8B6CE;margin-bottom:4px">
@@ -1100,11 +1204,23 @@ function renderMomentumV42Desk(m) {
 
     <div class="scard" style="padding:11px 14px;margin-bottom:12px;border-color:rgba(52,211,153,.28)">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-family:var(--fm);font-size:10px">
-        <span style="color:var(--grn);font-weight:700">🏆 Live Top-4 Nifty-100 Leaders + Fundamental Q-Score &amp; -12% Hard Stops</span>
-        <span style="color:var(--txd)">Avg Quality: <strong style="color:var(--grn)">Q:${qSum.avgQScore ?? '—'}</strong> · Tier-A: <strong>${qSum.tierACount ?? 0}/${leaders.length}</strong> · Max Price ≤ ₹${ml4.maxPricePerShareRs || 2800}</span>
+        <span style="color:var(--grn);font-weight:700">🏆 Live Top-4 Nifty-100 Leaders · FIP Inst Grind · Two-Tier Stop (-12% 2D EOD / -18% Broker GTT)</span>
+        <span style="color:#A8A6C0">Avg Quality: <strong style="color:var(--grn)">Q:${qSum.avgQScore ?? '—'}</strong> · Tier-A: <strong style="color:var(--tx)">${qSum.tierACount ?? 0}/${leaders.length}</strong> · Max Price ≤ ₹${ml4.maxPricePerShareRs || 2800}</span>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px">${leadersHtml}</div>
-      ${runnersHtml ? `<div style="margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-family:var(--fm)"><span style="font-size:9px;color:var(--txd)">Watchlist:</span>${runnersHtml}</div>` : ''}
+      ${runnersHtml ? `<div style="margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-family:var(--fm)"><span style="font-size:9px;color:#9C9AB3">Watchlist:</span>${runnersHtml}</div>` : ''}
+    </div>
+
+    <div class="scard" style="padding:11px 14px;margin-bottom:12px;border-color:rgba(6,182,212,.32);font-family:var(--fm)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="color:var(--cya);font-weight:700;font-size:10.5px">🛡️ Guarded Live News-Aware Stop-Loss &amp; Exit Editor (Anti-Flash-Dip -18% Hard Floor)</span>
+          <span class="badge b-t1">NEVER WIDENS ON SEVERE_VETO</span>
+        </div>
+        <button type="button" class="btn-sm" onclick="loadNewsGttEditor()" style="border-color:var(--cya);color:var(--cya)">🔄 Sync Live GTTs &amp; News</button>
+      </div>
+      <div id="gtt-editor-msg" style="font-size:9.5px;margin-bottom:4px"></div>
+      <div id="gtt-editor-body"><div style="color:#9C9AB3;font-size:10px">Loading active Zerodha GTTs &amp; live company news shields...</div></div>
     </div>
 
     <div class="scard" style="padding:11px 14px;border-color:rgba(245,197,66,.35);font-family:var(--fm)">
@@ -1115,7 +1231,7 @@ function renderMomentumV42Desk(m) {
         </div>
         <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
           <button type="button" class="btn-sm" onclick="loadMomentumReconcileDesk(false)" style="border-color:var(--cya);color:var(--cya)">🔄 Refresh Diff</button>
-          <button type="button" id="mom-stage-btn" class="btn-sm" onclick="stageMomentumLiveOrders()" style="border-color:var(--gold);color:var(--gold);font-weight:700">📋 Stage V4.1 Orders (1-Click SEMI_AUTO)</button>
+          <button type="button" id="mom-stage-btn" class="btn-sm" onclick="stageMomentumLiveOrders()" style="border-color:var(--gold);color:var(--gold);font-weight:700">📋 Stage V4.3 Orders (1-Click SEMI_AUTO)</button>
         </div>
       </div>
       <div id="mom-stage-msg" style="font-size:9.5px;margin-bottom:4px"></div>
@@ -1123,6 +1239,7 @@ function renderMomentumV42Desk(m) {
     </div>
   `;
   loadMomentumReconcileDesk(false);
+  loadNewsGttEditor();
 }
 
 async function closeSqliteTrade(tradeId, defaultExit) {

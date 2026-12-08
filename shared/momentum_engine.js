@@ -24,6 +24,7 @@ const path = require('path');
 const { NIFTY_50_SYMBOLS, NIFTY_NEXT_50_SYMBOLS } = require('../scripts/archive_daily_nse');
 const mlBrain = require('./ml_brain');
 const fundamentalsEngine = require('./fundamentals_engine');
+const newsCatalystEngine = require('./news_catalyst_engine');
 
 const NIFTY_100_UNIVERSE = [...new Set([
   ...NIFTY_50_SYMBOLS,
@@ -38,10 +39,15 @@ const ML_FEATURE_NAMES = ['ra3m', 'ra6m', 'ra12m', 'dist200'];
 
 const MOMENTUM_CONFIG = {
   strategyId: 'DUAL_MOMENTUM_ML_NIFTY100_V4',
-  name: 'Nifty-100 Top-4 Purged Walk-Forward ML + Vol-Target 15% Dual-Momentum V4 (₹0 Brok CNC)',
+  version: 'V4.3-A',
+  name: 'Nifty-100 Top-4 Purged ML + FIP Inst Grind + FII Gold Shield + Two-Tier Stop V4.3 (₹0 Brok CNC)',
   universeName: 'NIFTY_100',
   topK: 4,
   keepRankBuffer: 6,        // V4.1 Rank-Hysteresis: Buy Top-4, hold until drops outside Top-6 (-15% turnover & tax!)
+  minFipSmoothness: 0.02,   // V4.3 Frog-in-the-Pan: 126d (% green - % red) >= +2% (quiet inst grind vs spiky news jumps!)
+  fiiMacroStressTrim: 0.65, // V4.3 FII Outflow Shield: 0.65x eq -> Gold/Cash when DXY 20d > +2% or USD/INR 20d > +1.2%
+  fiiDxy20dThresholdPct: 2.0,
+  fiiUsdinr20dThresholdPct: 1.2,
   mlRankWeight: 0.35,       // 65% V3 Multi-Horizon rank + 35% Purged 4F-ML rank (smooth 16Y/OOS plateau)
   mlPurgeDays: 65,          // Strict 65-trading-day purge gap before training cutoff (63d fwd label + 2d buffer)
   mlMinWarmupSamples: 1000, // Require >= 1,000 Nifty-100 stock-months before engaging ML weights
@@ -64,7 +70,9 @@ const MOMENTUM_CONFIG = {
   stockTrendMa: 200,        // Stock must be in secular uptrend (> 200-DMA)
   niftyRegimeMa: 50,        // Fast market regime shield (NIFTYBEES > 50-DMA)
   minBreadth50Pct: 0.40,    // Require >= 40% of Nifty-50 stocks above their 50-DMA
-  entryHardStopPct: 0.12,   // Daily -12% hard stop from entry price (exit-only into cash)
+  entryHardStopPct: 0.12,   // V4.3 Two-Tier Stop Tier-1: 2 consecutive EOD closes <= -12% (anti-flash-news-dip!)
+  entryHardStopConfirmDays: 2,
+  catastropheStopPct: 0.18, // V4.3 Two-Tier Stop Tier-2: unbreakable -18% Broker Catastrophe GTT floor
   goldTrendMa: 35,          // Proven 17Y GOLDBEES 35-DMA shield
   goldExitConfirmDays: 2,   // 2 consecutive closes < Gold 35-DMA exits Gold mid-month -> cash
   rebalanceTradingDays: 21, // Monthly rebalance (~12x/yr -> minimal STT & tax drag)
@@ -102,7 +110,57 @@ function calcAnnualizedVol(closes, endIdxInclusive, lookback = 60, fallback = 0.
   return ann > 0.04 ? ann : fallback;
 }
 
-function computeVolTargetWeights({ hasEq, goldAbove35, niftyVol60d, goldVol60d }) {
+function calcFipSmoothness(closes, endIdxInclusive, lookback = 126) {
+  const start = Math.max(1, endIdxInclusive - lookback + 1);
+  let pos = 0, neg = 0, tot = 0;
+  for (let k = start; k <= endIdxInclusive; k++) {
+    if (closes[k] > 0 && closes[k - 1] > 0) {
+      tot++;
+      if (closes[k] > closes[k - 1]) pos++;
+      else if (closes[k] < closes[k - 1]) neg++;
+    }
+  }
+  return tot >= 20 ? +((pos - neg) / tot).toFixed(4) : 0;
+}
+
+function computeFiiMacroStress(db) {
+  const out = {
+    dxy20dPct: null,
+    usdinr20dPct: null,
+    fiiStressActive: false,
+    reason: 'CALM_FII_LIQUIDITY',
+    equityMultiplier: 1.0
+  };
+  if (!db) return out;
+  const get20dChg = sym => {
+    try {
+      const rows = db.prepare(`SELECT close FROM daily_candles WHERE symbol = ? ORDER BY date DESC LIMIT 22`).all(sym).reverse();
+      if (rows.length < 21) return null;
+      const cur = Number(rows[rows.length - 1].close);
+      const prev = Number(rows[rows.length - 21].close);
+      return (cur > 0 && prev > 0) ? +(((cur / prev) - 1) * 100).toFixed(2) : null;
+    } catch (_) {
+      return null;
+    }
+  };
+  out.dxy20dPct = get20dChg('DXY');
+  out.usdinr20dPct = get20dChg('USDINR');
+  const reasons = [];
+  if (out.dxy20dPct !== null && out.dxy20dPct > MOMENTUM_CONFIG.fiiDxy20dThresholdPct) {
+    reasons.push(`DXY 20D +${out.dxy20dPct}% (>+${MOMENTUM_CONFIG.fiiDxy20dThresholdPct}%)`);
+  }
+  if (out.usdinr20dPct !== null && out.usdinr20dPct > MOMENTUM_CONFIG.fiiUsdinr20dThresholdPct) {
+    reasons.push(`USD/INR 20D +${out.usdinr20dPct}% (>+${MOMENTUM_CONFIG.fiiUsdinr20dThresholdPct}%)`);
+  }
+  if (reasons.length) {
+    out.fiiStressActive = true;
+    out.reason = `FII_OUTFLOW_STRESS (${reasons.join(' · ')})`;
+    out.equityMultiplier = MOMENTUM_CONFIG.fiiMacroStressTrim;
+  }
+  return out;
+}
+
+function computeVolTargetWeights({ hasEq, goldAbove35, niftyVol60d, goldVol60d, fiiStressActive = false }) {
   const nv = niftyVol60d > 0.04 ? niftyVol60d : 0.16;
   const gv = goldVol60d > 0.04 ? goldVol60d : 0.14;
   let eqWt = 0;
@@ -110,6 +168,9 @@ function computeVolTargetWeights({ hasEq, goldAbove35, niftyVol60d, goldVol60d }
     const capMax = goldAbove35 ? MOMENTUM_CONFIG.maxEquityWeightWithGold : MOMENTUM_CONFIG.maxEquityWeightNoGold;
     const rawEq = MOMENTUM_CONFIG.volTargetAnn / (nv * MOMENTUM_CONFIG.leaderVolBeta);
     eqWt = Math.max(MOMENTUM_CONFIG.minEquityWeight, Math.min(capMax, rawEq));
+    if (fiiStressActive) {
+      eqWt = eqWt * MOMENTUM_CONFIG.fiiMacroStressTrim;
+    }
   }
   let gWt = 0;
   if (goldAbove35) {
@@ -228,9 +289,11 @@ function evaluateMomentumSleeve(db, {
     else break;
   }
 
-  const ranked = [];
+  const rankedAll = [];
   let breadthAbove50 = 0;
   let breadthTotal = 0;
+  let breadthAbove50Prev10 = 0;
+  let breadthTotalPrev10 = 0;
   const { w3m, w6m, w12m } = MOMENTUM_CONFIG.horizonWeights;
   const mlArtifact = loadCachedMomentumMlModel();
   const liveMlModel = mlArtifact?.ok && mlArtifact?.liveModel?.ok ? mlArtifact.liveModel : null;
@@ -242,11 +305,17 @@ function evaluateMomentumSleeve(db, {
     const price = sData.lastClose;
     if (!(price > 0)) continue;
 
-    // Canonical Nifty-50 50-DMA Breadth check (all Nifty-50 stocks with >=50 daily candles)
+    // Canonical Nifty-50 50-DMA Breadth check + 10-day Breadth Slope (internal stealth distribution monitor)
     if (NIFTY_50_SET.has(sym)) {
       const ma50 = avgTail(cl, 50);
       breadthTotal++;
       if (price > ma50) breadthAbove50++;
+      if (cl.length >= 61) {
+        const p10Slice = cl.slice(cl.length - 60, cl.length - 10);
+        const ma50Prev10 = p10Slice.reduce((a, b) => a + b, 0) / 50;
+        breadthTotalPrev10++;
+        if (cl[cl.length - 11] > ma50Prev10) breadthAbove50Prev10++;
+      }
     }
 
     if (cl.length < MOMENTUM_CONFIG.stockTrendMa || price > maxPricePerShareRs) continue;
@@ -264,6 +333,7 @@ function evaluateMomentumSleeve(db, {
     const blendedRet = w3m * ret3m + w6m * ret6m + w12m * ret12m;
 
     const volAnn = calcAnnualizedVol(cl, cl.length - 1, MOMENTUM_CONFIG.volLookbackDays, 0.25);
+    const fipSmoothness = calcFipSmoothness(cl, cl.length - 1, MOMENTUM_CONFIG.lookbackDays);
     const v3Score = +(blendedRet / volAnn).toFixed(3);
     const dist200 = (price - ma200) / ma200;
     const mlFeats = [ret3m / volAnn, ret6m / volAnn, ret12m / volAnn, dist200];
@@ -271,11 +341,12 @@ function evaluateMomentumSleeve(db, {
     const mlProb = mlPred?.prob ?? null;
 
     if (above200 && ret6m > 0 && blendedRet > 0) {
-      ranked.push({
+      rankedAll.push({
         symbol: sym,
         inNifty50: NIFTY_50_SET.has(sym),
         price: +price.toFixed(2),
         hardStopPrice: +(price * (1 - MOMENTUM_CONFIG.entryHardStopPct)).toFixed(2),
+        catastropheStopPrice: +(price * (1 - MOMENTUM_CONFIG.catastropheStopPct)).toFixed(2),
         ma200: +ma200.toFixed(2),
         dist200Pct: +(dist200 * 100).toFixed(1),
         ret3mPct: +(ret3m * 100).toFixed(1),
@@ -283,12 +354,19 @@ function evaluateMomentumSleeve(db, {
         ret12mPct: +(ret12m * 100).toFixed(1),
         blendedRetPct: +(blendedRet * 100).toFixed(1),
         vol60dPct: +(volAnn * 100).toFixed(1),
+        fipSmoothness,
+        fipPassed: fipSmoothness >= MOMENTUM_CONFIG.minFipSmoothness,
         v3Score,
         mlProbPct: mlProb != null ? +(mlProb * 100).toFixed(1) : null,
         riskAdjScore: v3Score
       });
     }
   }
+
+  // V4.3 Institutional Quiet Accumulation Filter (FIP >= 0.02 rejects noisy/spiky headline jumps!)
+  const fipFiltered = rankedAll.filter(r => r.fipPassed);
+  const fipRejectedCount = rankedAll.length - fipFiltered.length;
+  const ranked = fipFiltered.length > 0 ? fipFiltered : rankedAll;
 
   // V4 Hybrid Ensemble Ranking: 65% V3 Multi-Horizon percentile + 35% Purged 4F-ML probability percentile
   if (ranked.length > 0 && liveMlModel && ranked.every(r => r.mlProbPct != null)) {
@@ -307,8 +385,11 @@ function evaluateMomentumSleeve(db, {
 
   const breadth50Ratio = breadthTotal > 0 ? (breadthAbove50 / breadthTotal) : 1;
   const breadth50Pct = Math.round(breadth50Ratio * 100);
+  const breadthPrev10Pct = breadthTotalPrev10 > 0 ? Math.round((breadthAbove50Prev10 / breadthTotalPrev10) * 100) : breadth50Pct;
+  const breadthDelta10dPct = breadth50Pct - breadthPrev10Pct;
   const breadthOk = breadth50Ratio >= MOMENTUM_CONFIG.minBreadth50Pct;
   const riskOnOk = niftyAbove50 && breadthOk;
+  const fiiMacro = computeFiiMacroStress(db);
 
   let heldList = Array.isArray(currentHeldSymbols) ? currentHeldSymbols : null;
   if (heldList === null) {
@@ -351,7 +432,8 @@ function evaluateMomentumSleeve(db, {
       hasEq: selected.length > 0,
       goldAbove35,
       niftyVol60d,
-      goldVol60d
+      goldVol60d,
+      fiiStressActive: fiiMacro.fiiStressActive
     });
     activeMomWeight = vt.eqWt;
     activeGoldWeight = vt.gWt;
@@ -386,11 +468,12 @@ function evaluateMomentumSleeve(db, {
   return {
     ok: true,
     strategyId: MOMENTUM_CONFIG.strategyId,
+    version: MOMENTUM_CONFIG.version,
     name: MOMENTUM_CONFIG.name,
     asOfDate: nData.lastDate,
     capital: cap,
     regime,
-    rebalanceCadence: `Every ${MOMENTUM_CONFIG.rebalanceTradingDays}d · V4 Nifty-100 Top-${topK} (65% V3 + 35% Purged 4F-ML) + Vol-Target 15% + Daily Guards`,
+    rebalanceCadence: `Every ${MOMENTUM_CONFIG.rebalanceTradingDays}d · V4.3-A Nifty-100 Top-${topK} (FIP>=0.02 · 65% V3 + 35% 4F-ML · FII Gold Shield · 2D/-18% Stop)`,
     benchmark: {
       niftyClose: +nData.lastClose.toFixed(2),
       niftyMa50,
@@ -398,6 +481,7 @@ function evaluateMomentumSleeve(db, {
       niftyVol60dPct: +(niftyVol60d * 100).toFixed(1),
       volTargetPct: Math.round(MOMENTUM_CONFIG.volTargetAnn * 100),
       breadth50Pct,
+      breadthDelta10dPct,
       breadthAbove50,
       breadthTotal,
       breadthOk,
@@ -408,8 +492,21 @@ function evaluateMomentumSleeve(db, {
       goldBelow35Days,
       goldExitAlert: goldBelow35Days >= MOMENTUM_CONFIG.goldExitConfirmDays
     },
+    forensicMacro: {
+      ...fiiMacro,
+      breadthDelta10dPct,
+      minFipSmoothness: MOMENTUM_CONFIG.minFipSmoothness,
+      fipRejectedCount,
+      twoTierStop: {
+        eodDisciplinePct: Math.round(MOMENTUM_CONFIG.entryHardStopPct * 100),
+        eodConfirmDays: MOMENTUM_CONFIG.entryHardStopConfirmDays,
+        brokerCatastrophePct: Math.round(MOMENTUM_CONFIG.catastropheStopPct * 100)
+      }
+    },
     v2Guards: {
       entryHardStopPct: Math.round(MOMENTUM_CONFIG.entryHardStopPct * 100),
+      entryHardStopConfirmDays: MOMENTUM_CONFIG.entryHardStopConfirmDays,
+      catastropheStopPct: Math.round(MOMENTUM_CONFIG.catastropheStopPct * 100),
       minBreadth50Pct: Math.round(MOMENTUM_CONFIG.minBreadth50Pct * 100),
       goldExitConfirmDays: MOMENTUM_CONFIG.goldExitConfirmDays
     },
@@ -639,6 +736,18 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
     breadthArr[i] = total >= 15 ? above / total : 1;
   }
 
+  const dxyMap = loadDailySeriesMap(db, 'DXY', '2009-01-01');
+  const fxMap = loadDailySeriesMap(db, 'USDINR', '2009-01-01');
+  const ffillSeries = srcMap => {
+    let last = null;
+    return dates.map(d => {
+      if (srcMap.has(d)) last = srcMap.get(d);
+      return last;
+    });
+  };
+  const dxyArr = ffillSeries(dxyMap);
+  const fxArr = ffillSeries(fxMap);
+
   const simulateWindow = (startD, endD, mode = 'v4', { recordCurve = false } = {}) => {
     const useV2Guards = mode === 'v2' || mode === 'v3' || mode === 'v4';
     const useV3Alpha = mode === 'v3' || mode === 'v4';
@@ -722,7 +831,22 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
       let turnToday = 0;
       if (useV2Guards && heldMap.size > 0) {
         for (const [s, pos] of [...heldMap.entries()]) {
-          if (arr[s][i] <= pos.entry * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
+          const px = arr[s][i];
+          if (useV4) {
+            // V4.3 Two-Tier Anti-Flash-Dip Stop: immediate -18% catastrophe floor OR 2 consecutive EOD closes <= -12%
+            if (px <= pos.entry * (1 - MOMENTUM_CONFIG.catastropheStopPct)) {
+              turnToday += pos.w;
+              heldMap.delete(s);
+            } else if (px <= pos.entry * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
+              pos.breachDays = (pos.breachDays || 0) + 1;
+              if (pos.breachDays >= MOMENTUM_CONFIG.entryHardStopConfirmDays) {
+                turnToday += pos.w;
+                heldMap.delete(s);
+              }
+            } else {
+              pos.breachDays = 0;
+            }
+          } else if (px <= pos.entry * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
             turnToday += pos.w;
             heldMap.delete(s);
           }
@@ -748,6 +872,10 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
             if (!hasToday[s][i]) continue;
             const ex = extractPointFeatures(arr[s], i, maxPx);
             if (!ex) continue;
+            if (useV4) {
+              const fip = calcFipSmoothness(arr[s], i, MOMENTUM_CONFIG.lookbackDays);
+              if (fip < MOMENTUM_CONFIG.minFipSmoothness) continue;
+            }
             const baseSc = useV3Alpha ? ex.v3Score : ex.v1Score;
             const pMl = mlMod ? (mlBrain.predictWithModel(mlMod, ex.feats)?.prob ?? 0.5) : 0.5;
             scored.push({ s, score: baseSc, pMl, price: ex.price });
@@ -772,11 +900,18 @@ function runMomentumBacktestProof(db, { saveToDisk = true } = {}) {
         const nextSet = new Set(nextSyms.map(x => x.s));
         let nextEqWt, nextGoldWt;
         if (useV3Alpha) {
+          let fiiStressActive = false;
+          if (useV4 && i >= 20) {
+            const dxy20 = (dxyArr[i] && dxyArr[i - 20]) ? ((dxyArr[i] / dxyArr[i - 20]) - 1) * 100 : 0;
+            const fx20 = (fxArr[i] && fxArr[i - 20]) ? ((fxArr[i] / fxArr[i - 20]) - 1) * 100 : 0;
+            fiiStressActive = dxy20 > MOMENTUM_CONFIG.fiiDxy20dThresholdPct || fx20 > MOMENTUM_CONFIG.fiiUsdinr20dThresholdPct;
+          }
           const vt = computeVolTargetWeights({
             hasEq: nextSyms.length > 0,
             goldAbove35: gAbove,
             niftyVol60d: calcAnnualizedVol(nArr, i, MOMENTUM_CONFIG.volLookbackDays, 0.16),
-            goldVol60d: calcAnnualizedVol(gArr, i, MOMENTUM_CONFIG.volLookbackDays, 0.14)
+            goldVol60d: calcAnnualizedVol(gArr, i, MOMENTUM_CONFIG.volLookbackDays, 0.14),
+            fiiStressActive
           });
           nextEqWt = vt.eqWt;
           nextGoldWt = vt.gWt;
@@ -898,6 +1033,7 @@ function ensureMomentumLedgerSchema(db) {
       net_pnl REAL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'OPEN',
       risk_adj_score REAL DEFAULT 0,
+      breach_days INTEGER DEFAULT 0,
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS momentum_rebalance_log (
@@ -910,6 +1046,7 @@ function ensureMomentumLedgerSchema(db) {
       created_at TEXT NOT NULL
     );
   `);
+  try { db.exec(`ALTER TABLE momentum_shadow_positions ADD COLUMN breach_days INTEGER DEFAULT 0`); } catch (_) {}
 }
 
 function getLatestPrice(db, symbol, liveQuotes = {}) {
@@ -951,10 +1088,13 @@ function syncMomentumShadowRebalance(db, { capital = 15000, forceRebalance = fal
   const elapsed = lastLog ? tradingDaysElapsed(db, lastLog.rebalance_date, todayIso) : 999;
 
   if (!forceRebalance && lastLog && elapsed < MOMENTUM_CONFIG.rebalanceTradingDays) {
-    // V2 Daily Mid-Month Risk Guards: run even between monthly rebalances (exit-only into LIQUIDBEES!)
+    // V4.3 Two-Tier Mid-Month Risk Guards: run between monthly rebalances (exit-only into LIQUIDBEES!)
+    // Tier-1: 2 consecutive EOD closes <= -12% (Day-1 flags News-Context Breach Alert instead of panic-selling flash-dips!)
+    // Tier-2: Immediate exit on <= -18% Catastrophe Floor
     const openPos = db.prepare(`SELECT * FROM momentum_shadow_positions WHERE status = 'OPEN'`).all();
     const oneWayCostRate = MOMENTUM_CONFIG.cncFrictionRt / 2;
     const guardExits = [];
+    const day1StopAlerts = [];
     let freedCashRs = 0;
 
     db.exec('BEGIN IMMEDIATE');
@@ -962,8 +1102,36 @@ function syncMomentumShadowRebalance(db, { capital = 15000, forceRebalance = fal
       for (const p of openPos) {
         const curPx = getLatestPrice(db, p.symbol, liveQuotes) || p.entry_price;
         let triggerReason = null;
-        if (p.sleeve_role === 'MOMENTUM_LEADER' && curPx <= p.entry_price * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
-          triggerReason = 'V2_HARD_STOP_12PCT';
+        if (p.sleeve_role === 'MOMENTUM_LEADER') {
+          if (curPx <= p.entry_price * (1 - MOMENTUM_CONFIG.catastropheStopPct)) {
+            triggerReason = 'V43_CATASTROPHE_18PCT';
+          } else if (curPx <= p.entry_price * (1 - MOMENTUM_CONFIG.entryHardStopPct)) {
+            const nextBreach = Number(p.breach_days || 0) + 1;
+            if (nextBreach >= MOMENTUM_CONFIG.entryHardStopConfirmDays) {
+              triggerReason = 'V2_HARD_STOP_12PCT';
+            } else {
+              db.prepare(`UPDATE momentum_shadow_positions SET breach_days = ? WHERE id = ?`).run(nextBreach, p.id);
+              let newsCheck = null;
+              try { newsCheck = newsCatalystEngine.getSymbolNewsCheck(db, p.symbol); } catch (_) {}
+              day1StopAlerts.push({
+                id: p.id,
+                symbol: p.symbol,
+                entryPrice: p.entry_price,
+                currentPrice: +curPx.toFixed(2),
+                drawdownPct: +(((curPx / p.entry_price) - 1) * 100).toFixed(2),
+                breachDays: nextBreach,
+                confirmDaysRequired: MOMENTUM_CONFIG.entryHardStopConfirmDays,
+                catastropheFloorRs: +(p.entry_price * (1 - MOMENTUM_CONFIG.catastropheStopPct)).toFixed(2),
+                newsVerdict: newsCheck?.verdict || 'NEUTRAL',
+                newsHeadline: newsCheck?.topHeadlines?.[0]?.title || null,
+                actionNote: newsCheck?.verdict === 'SEVERE_VETO'
+                  ? 'SEVERE company news detected — consider 1-click News Exit instead of waiting for Day-2!'
+                  : 'Day-1 -12% breach (anti-flash-dip buffer active). Will auto-exit on Day-2 close <= -12% or -18% floor.'
+              });
+            }
+          } else if (Number(p.breach_days || 0) > 0) {
+            db.prepare(`UPDATE momentum_shadow_positions SET breach_days = 0 WHERE id = ?`).run(p.id);
+          }
         } else if (p.sleeve_role === 'GOLD_SHIELD' && evalRes.benchmark?.goldExitAlert) {
           triggerReason = 'V2_GOLD_35DMA_2D_EXIT';
         }
@@ -1013,9 +1181,12 @@ function syncMomentumShadowRebalance(db, { capital = 15000, forceRebalance = fal
       ok: true,
       rebalanced: false,
       midMonthGuardExits: guardExits,
+      day1StopAlerts,
       reason: guardExits.length
-        ? `V2 Mid-Month Risk Guard exited ${guardExits.map(x => `${x.symbol} (${x.reason})`).join(', ')} into LIQUIDBEES. Next rebalance in ${MOMENTUM_CONFIG.rebalanceTradingDays - elapsed}d.`
-        : `Next monthly rebalance in ${MOMENTUM_CONFIG.rebalanceTradingDays - elapsed} trading days (last: ${lastLog.rebalance_date}).`,
+        ? `V4.3 Mid-Month Risk Guard exited ${guardExits.map(x => `${x.symbol} (${x.reason})`).join(', ')} into LIQUIDBEES. Next rebalance in ${MOMENTUM_CONFIG.rebalanceTradingDays - elapsed}d.`
+        : (day1StopAlerts.length
+            ? `⚠️ Day-1 -12% Breach Alert on ${day1StopAlerts.map(x => `${x.symbol} (${x.drawdownPct}%, News:${x.newsVerdict})`).join(', ')} — holding for Day-2 confirmation (-18% catastrophe floor active).`
+            : `Next monthly rebalance in ${MOMENTUM_CONFIG.rebalanceTradingDays - elapsed} trading days (last: ${lastLog.rebalance_date}).`),
       lastRebalanceDate: lastLog.rebalance_date,
       daysRemaining: MOMENTUM_CONFIG.rebalanceTradingDays - elapsed,
       ledger: getMomentumLedgerSummary(db, { capital, liveQuotes })
@@ -1123,7 +1294,20 @@ function getMomentumLedgerSummary(db, { capital = 15000, liveQuotes = {} } = {})
     const hardStopPrice = p.sleeve_role === 'MOMENTUM_LEADER'
       ? +(p.entry_price * (1 - MOMENTUM_CONFIG.entryHardStopPct)).toFixed(2)
       : null;
-    return { ...p, ltp: +ltp.toFixed(2), hardStopPrice, investedRs: inv, marketValueRs: val, unrealizedPnlRs: mtm, mtmPct };
+    const catastropheStopPrice = p.sleeve_role === 'MOMENTUM_LEADER'
+      ? +(p.entry_price * (1 - MOMENTUM_CONFIG.catastropheStopPct)).toFixed(2)
+      : null;
+    return {
+      ...p,
+      ltp: +ltp.toFixed(2),
+      hardStopPrice,
+      catastropheStopPrice,
+      breachDays: Number(p.breach_days || 0),
+      investedRs: inv,
+      marketValueRs: val,
+      unrealizedPnlRs: mtm,
+      mtmPct
+    };
   });
 
   const realizedPnlRs = +closed.reduce((s, r) => s + Number(r.net_pnl || 0), 0).toFixed(2);
@@ -1158,6 +1342,8 @@ module.exports = {
   NIFTY_100_UNIVERSE,
   ML_FEATURE_NAMES,
   calcAnnualizedVol,
+  calcFipSmoothness,
+  computeFiiMacroStress,
   computeVolTargetWeights,
   selectWithRankBuffer,
   trainMomentumMlModel,

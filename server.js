@@ -1604,6 +1604,157 @@ const handleHttpRequest = async (req, res) => {
       }
     }
 
+    if (pathname === '/api/live/gtt/guards' && req.method === 'GET') {
+      try {
+        const broker = await liveExecutor.fetchBrokerSnapshot(kite);
+        let brokerGtts = [];
+        if (broker.connected && typeof kite.getGTTs === 'function') {
+          const gRes = await kite.getGTTs().catch(() => ({ data: [] }));
+          brokerGtts = Array.isArray(gRes?.data) ? gRes.data : [];
+        }
+        const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
+        const byId = new Map();
+        for (const g of brokerGtts) {
+          if (String(g.status || '').toLowerCase() !== 'active') continue;
+          const sym = String(g.condition?.tradingsymbol || '').toUpperCase();
+          const trigVals = Array.isArray(g.condition?.trigger_values) ? g.condition.trigger_values.map(Number) : [];
+          const ord0 = Array.isArray(g.orders) ? g.orders[0] : {};
+          const armed = armedGttGuards.get(String(g.id));
+          const sl = trigVals.length ? Math.min(...trigVals) : (armed?.currentSl || 0);
+          const tgt = trigVals.length > 1 ? Math.max(...trigVals) : (armed?.target || 0);
+          const ltp = Number(liveQuotes[sym]?.ltp || g.condition?.last_price || armed?.entry || 0);
+          const entry = Number(armed?.entry || ltp);
+          const news = newsEngine.getSymbolNewsCheck(db, sym);
+          byId.set(String(g.id), {
+            triggerId: String(g.id),
+            source: 'ZERODHA_LIVE_GTT',
+            symbol: sym,
+            exchange: g.condition?.exchange || 'NSE',
+            product: ord0?.product || armed?.product || 'CNC',
+            side: ord0?.transaction_type || 'SELL',
+            bucket: armed?.bucket || 'DUAL_MOMENTUM_V4',
+            quantity: Number(ord0?.quantity || armed?.quantity || 1),
+            entryPrice: +entry.toFixed(2),
+            ltp: +ltp.toFixed(2),
+            currentSl: +sl.toFixed(2),
+            target: +tgt.toFixed(2),
+            catastropheFloor: +(entry * 0.82).toFixed(2),
+            eodDisciplineStop: +(entry * 0.88).toFixed(2),
+            breakevenEligible: ltp >= entry * 1.03,
+            newsVerdict: news?.verdict || 'NEUTRAL',
+            newsHeadline: news?.topHeadlines?.[0]?.title || null,
+            canWidenToFloor: (news?.verdict || 'NEUTRAL') !== 'SEVERE_VETO' && (ord0?.product || 'CNC') !== 'MIS'
+          });
+        }
+        for (const g of armedGttGuards.values()) {
+          if (byId.has(String(g.triggerId))) continue;
+          const ltp = Number(liveQuotes[g.symbol]?.ltp || g.entry || 0);
+          const news = newsEngine.getSymbolNewsCheck(db, g.symbol);
+          byId.set(String(g.triggerId), {
+            triggerId: String(g.triggerId),
+            source: 'ARMED_GUARD',
+            symbol: g.symbol,
+            exchange: g.exchange || 'NSE',
+            product: g.product || 'CNC',
+            side: g.exitSide || 'SELL',
+            bucket: g.bucket || 'ALL_WEATHER_NIFTY',
+            quantity: Number(g.quantity || 1),
+            entryPrice: +Number(g.entry || 0).toFixed(2),
+            ltp: +ltp.toFixed(2),
+            currentSl: +Number(g.currentSl || g.initSl || 0).toFixed(2),
+            target: +Number(g.target || 0).toFixed(2),
+            catastropheFloor: +(Number(g.entry || ltp) * 0.82).toFixed(2),
+            eodDisciplineStop: +(Number(g.entry || ltp) * 0.88).toFixed(2),
+            breakevenEligible: ltp >= Number(g.entry || 0) * 1.03,
+            newsVerdict: news?.verdict || 'NEUTRAL',
+            newsHeadline: news?.topHeadlines?.[0]?.title || null,
+            canWidenToFloor: (news?.verdict || 'NEUTRAL') !== 'SEVERE_VETO' && (g.product || 'CNC') !== 'MIS'
+          });
+        }
+        const openShadow = momentumEngine.getMomentumLedgerSummary(db, { liveQuotes }).openPositions
+          .filter(p => p.sleeve_role === 'MOMENTUM_LEADER')
+          .map(p => {
+            const news = newsEngine.getSymbolNewsCheck(db, p.symbol);
+            return {
+              id: p.id,
+              symbol: p.symbol,
+              qty: p.qty,
+              entryPrice: p.entry_price,
+              ltp: p.ltp,
+              mtmPct: p.mtmPct,
+              eodDisciplineStop: p.hardStopPrice,
+              catastropheFloor: p.catastropheStopPrice,
+              breachDays: p.breachDays || 0,
+              newsVerdict: news?.verdict || 'NEUTRAL',
+              newsHeadline: news?.topHeadlines?.[0]?.title || null
+            };
+          });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          ok: true,
+          brokerConnected: broker.connected,
+          activeGtts: [...byId.values()],
+          momentumShadowPositions: openShadow,
+          recentEdits: liveExecutor.listGttEditAudits(db, 15)
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+
+    if (pathname === '/api/live/gtt/edit' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const resEdit = await liveExecutor.editLiveGttStopSafely(db, {
+            ...payload,
+            kiteClient: kite,
+            explicitUserConfirm: Boolean(payload.confirmEdit)
+          });
+          if (resEdit.ok) {
+            const g = armedGttGuards.get(String(resEdit.triggerId));
+            if (g) g.currentSl = resEdit.newSl;
+            logAutoPilotEvent(
+              'GTT_NEWS_EDITED',
+              `🛡️ GTT ${resEdit.symbol} (#${resEdit.triggerId}) SL edited ₹${resEdit.oldSl} → ₹${resEdit.newSl} [${resEdit.preset} · News:${resEdit.newsVerdict}] (${resEdit.status})`,
+              resEdit
+            );
+          }
+          res.writeHead(resEdit.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(resEdit));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/live/stage-news-exit' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const liveQ = await fetchAllWeatherLiveQuotes([payload.symbol]).catch(() => ({}));
+          const ltp = Number(liveQ[payload.symbol]?.ltp || payload.ltp || 0);
+          const stagedRes = liveExecutor.stageImmediateNewsExit(db, { ...payload, ltp });
+          if (stagedRes.ok) {
+            logAutoPilotEvent('NEWS_EXIT_STAGED', `⚡ Staged 1-Click News Exit: SELL ${stagedRes.order.symbol} ×${stagedRes.order.qty} @ LIMIT ₹${stagedRes.order.limitPrice}`, stagedRes);
+          }
+          res.writeHead(stagedRes.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(stagedRes));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
     if (pathname === '/api/live/execute' && req.method === 'POST') {
       let body = '';
       req.on('data', chunk => { body += chunk; });
@@ -1644,12 +1795,13 @@ const handleHttpRequest = async (req, res) => {
               `${execRes.live ? '🚀 LIVE ZERODHA' : '🧪 SIM'} ${execRes.side} ${execRes.symbol} ×${execRes.qty} @ LIMIT ₹${execRes.limitPrice} (Order ${execRes.orderId}${execRes.gttTriggerId ? `, GTT ${execRes.gttTriggerId}` : ''})`,
               execRes
             );
-            // Also arm server-side breakeven GTT guard if GTT was attached
+            // Also arm server-side breakeven GTT guard if GTT was attached (note: DUAL_MOMENTUM_V4 skips +1R auto-tighten per 16Y proof!)
             if (execRes.gttTriggerId && execRes.stopLoss > 0 && execRes.target > 0) {
               armedGttGuards.set(String(execRes.gttTriggerId), {
                 triggerId: String(execRes.gttTriggerId),
                 symbol: execRes.symbol,
                 exchange: orderReq.exchange || 'NSE',
+                bucket: String(orderReq.bucket || 'ALL_WEATHER_NIFTY').toUpperCase(),
                 exitSide: 'SELL',
                 entrySide: 'BUY',
                 entry: execRes.limitPrice,
@@ -4297,7 +4449,7 @@ setInterval(() => {
 async function evaluateGttBreakevenGuards() {
   if (killSwitchState.active) return;
   if (armedGttGuards.size === 0) return;
-  const pending = [...armedGttGuards.values()].filter(g => !g.breakevenArmed);
+  const pending = [...armedGttGuards.values()].filter(g => !g.breakevenArmed && g.bucket !== 'DUAL_MOMENTUM_V4');
   if (pending.length === 0) return;
   const session = kite.loadSession();
   if (!session) return;

@@ -1,7 +1,7 @@
 {
   "ok": true,
   "strategyId": "DUAL_MOMENTUM_ML_NIFTY100_V4",
-  "trainedAt": "2026-12-07T18:15:05.447Z",
+  "trainedAt": "2026-12-08T04:26:03.306Z",
   "featureNames": [
     "ra3m",
     "ra6m",
