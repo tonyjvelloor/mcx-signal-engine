@@ -38,7 +38,9 @@ const EXTRA_DAILY_20Y = [
 ];
 
 const NSE_TRACKED_SET = new Set([
-  ...NIFTY_50_SYMBOLS, ...NIFTY_NEXT_50_SYMBOLS, 'NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', 'BANKBEES', 'ITBEES', 'PHARMABEES', 'AUTOBEES', 'SILVERBEES'
+  ...NIFTY_50_SYMBOLS, ...NIFTY_NEXT_50_SYMBOLS,
+  'COLPAL', 'CONCOR', 'MARICO', 'NHPC',
+  'NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', 'BANKBEES', 'ITBEES', 'PHARMABEES', 'AUTOBEES', 'SILVERBEES'
 ]);
 
 function ensureDeliverySchema(db) {
@@ -323,6 +325,9 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
 async function syncDailyMacroSeries(db, range = '15d') {
   if (!db) return { ok: false, updatedRows: 0 };
   const macroSyms = new Set(['INDIAVIX', 'USDINR', 'US10Y', 'DXY', 'GOLD_USD', 'SILVER_USD', 'CRUDE_USD', 'NIFTY_INDEX', 'BANKNIFTY_INDEX']);
+  const indianMarketSyms = new Set(['NIFTYBEES', 'GOLDBEES', 'LIQUIDBEES', 'BANKBEES', 'NIFTY_INDEX', 'BANKNIFTY_INDEX', 'INDIAVIX']);
+  const ktNow = nseHolidays.getKolkataTime();
+  const indianMarketSettled = (ktNow.hour > 15) || (ktNow.hour === 15 && ktNow.minute >= 40);
   const insReplace = db.prepare(`
     INSERT OR REPLACE INTO daily_candles (symbol, date, open, high, low, close, volume, turnover, source)
     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'YAHOO_MACRO_DAILY')
@@ -336,6 +341,7 @@ async function syncDailyMacroSeries(db, range = '15d') {
   const results = await Promise.all(EXTRA_DAILY_20Y.map(async j => ({
     sym: j.symbol,
     isMacro: macroSyms.has(j.symbol),
+    isIndian: indianMarketSyms.has(j.symbol),
     rows: await fetchYahoo(j.ticker, '1d', range).catch(() => [])
   })));
 
@@ -344,6 +350,8 @@ async function syncDailyMacroSeries(db, range = '15d') {
     for (const item of results) {
       const stmt = item.isMacro ? insReplace : insIgnore;
       for (const r of item.rows) {
+        // Never write unsettled mid-day NSE candles into daily_candles before 15:40 IST!
+        if (item.isIndian && r.date >= ktNow.dateStr && !indianMarketSettled) continue;
         const ratio = r.close > 0 ? r.adjClose / r.close : 1;
         const adjOk = ratio > 0.2 && ratio < 5.0;
         const o = adjOk ? +(r.open * ratio).toFixed(2) : +r.open.toFixed(2);
@@ -360,6 +368,72 @@ async function syncDailyMacroSeries(db, range = '15d') {
     throw err;
   }
   return { ok: true, updatedRows, symbolsChecked: EXTRA_DAILY_20Y.length };
+}
+
+/**
+ * Returns the most recent completed NSE trading day (YYYY-MM-DD):
+ * - After 16:30 IST on a trading day -> today
+ * - Otherwise -> previous NSE trading day strictly < today
+ */
+function getLastCompletedNseTradingDay(nowDate = new Date()) {
+  const kt = nseHolidays.getKolkataTime(nowDate);
+  const startBack = (nseHolidays.isNseTradingDay(kt.dateStr) && (kt.hour > 16 || (kt.hour === 16 && kt.minute >= 30))) ? 0 : 1;
+  for (let back = startBack; back <= 14; back++) {
+    const d = new Date(nowDate.getTime() - back * 86400000);
+    const iso = nseHolidays.getKolkataTime(d).dateStr;
+    if (nseHolidays.isNseTradingDay(iso)) return iso;
+  }
+  return kt.dateStr;
+}
+
+/**
+ * Sleep-proof incremental EOD Catch-Up (~5 seconds):
+ * Checks whether `daily_candles` (Nifty-100), `nse_delivery_history`, and `nse_fo_oi_history`
+ * are up to date through `getLastCompletedNseTradingDay()`. If the Mac slept past 16:30/08:30 IST,
+ * catches up all missed trading days automatically at startup or wake-up.
+ */
+async function syncRecentEodCatchup(db, { lookbackDays = 7, force = false, nowDate = new Date() } = {}) {
+  if (!db) return { ok: false, error: 'Database unavailable' };
+  ensureDeliverySchema(db);
+  const expectedDate = getLastCompletedNseTradingDay(nowDate);
+  const maxDailyNifty = db.prepare(`SELECT MAX(date) mx FROM daily_candles WHERE symbol = 'NIFTYBEES'`).get()?.mx || '';
+  const maxDailyNext50 = db.prepare(`SELECT MAX(date) mx FROM daily_candles WHERE symbol = 'INDHOTEL'`).get()?.mx || '';
+  const maxDeliv = db.prepare(`SELECT MAX(date_ist) mx FROM nse_delivery_history`).get()?.mx || '';
+  const maxFoOi = db.prepare(`SELECT MAX(date_ist) mx FROM nse_fo_oi_history`).get()?.mx || '';
+
+  const needsCatchup = force
+    || maxDailyNifty < expectedDate
+    || maxDailyNext50 < expectedDate
+    || maxDeliv < expectedDate
+    || maxFoOi < expectedDate;
+
+  if (!needsCatchup) {
+    return {
+      ok: true,
+      skipped: true,
+      expectedDate,
+      freshness: { maxDailyNifty, maxDailyNext50, maxDeliv, maxFoOi }
+    };
+  }
+
+  const del = await syncNseDeliveryDays(db, lookbackDays).catch(err => ({ error: err.message, daysSynced: 0, rowsInserted: 0 }));
+  const fo = await syncNseFoBhavcopyDays(db, lookbackDays).catch(err => ({ error: err.message, daysSynced: 0, rowsInserted: 0 }));
+  const mac = await syncDailyMacroSeries(db, '15d').catch(err => ({ error: err.message, updatedRows: 0 }));
+
+  return {
+    ok: true,
+    skipped: false,
+    expectedDate,
+    del,
+    fo,
+    mac,
+    freshness: {
+      maxDailyNifty: db.prepare(`SELECT MAX(date) mx FROM daily_candles WHERE symbol = 'NIFTYBEES'`).get()?.mx || '',
+      maxDailyNext50: db.prepare(`SELECT MAX(date) mx FROM daily_candles WHERE symbol = 'INDHOTEL'`).get()?.mx || '',
+      maxDeliv: db.prepare(`SELECT MAX(date_ist) mx FROM nse_delivery_history`).get()?.mx || '',
+      maxFoOi: db.prepare(`SELECT MAX(date_ist) mx FROM nse_fo_oi_history`).get()?.mx || ''
+    }
+  };
 }
 
 async function main() {
@@ -484,4 +558,13 @@ if (require.main === module) {
   main().catch(err => { console.error(err); process.exit(1); });
 }
 
-module.exports = { ensureDeliverySchema, ensureFoOiSchema, extractFirstZipFileText, syncNseDeliveryDays, syncNseFoBhavcopyDays, syncDailyMacroSeries };
+module.exports = {
+  ensureDeliverySchema,
+  ensureFoOiSchema,
+  extractFirstZipFileText,
+  syncNseDeliveryDays,
+  syncNseFoBhavcopyDays,
+  syncDailyMacroSeries,
+  getLastCompletedNseTradingDay,
+  syncRecentEodCatchup
+};

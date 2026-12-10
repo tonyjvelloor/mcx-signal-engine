@@ -47,7 +47,7 @@ const intradayEngine = require('./shared/intraday_engine');
 const intradayMl = require('./shared/intraday_ml');
 const momentumEngine = require('./shared/momentum_engine');
 const opsGuard = require('./shared/ops_guard');
-const { syncNseDeliveryDays, syncNseFoBhavcopyDays, syncDailyMacroSeries } = require('./scripts/backfill_realworld_data');
+const { syncNseDeliveryDays, syncNseFoBhavcopyDays, syncDailyMacroSeries, syncRecentEodCatchup } = require('./scripts/backfill_realworld_data');
 
 let lastKiteLoginReturnPath = '/mcx-logger.html';
 let lastKiteCallbackDebug = null;
@@ -2182,8 +2182,26 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/ops/status' && req.method === 'GET') {
       const ops = opsGuard.getOpsStatus();
       const kiteConnected = Boolean(kite.loadSession && kite.loadSession());
+      const freshness = db ? {
+        dailyNifty: db.prepare(`SELECT MAX(date) mx FROM daily_candles WHERE symbol = 'NIFTYBEES'`).get()?.mx || null,
+        dailyNext50: db.prepare(`SELECT MAX(date) mx FROM daily_candles WHERE symbol = 'INDHOTEL'`).get()?.mx || null,
+        delivery: db.prepare(`SELECT MAX(date_ist) mx FROM nse_delivery_history`).get()?.mx || null,
+        foOi: db.prepare(`SELECT MAX(date_ist) mx FROM nse_fo_oi_history`).get()?.mx || null
+      } : null;
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ...ops, kiteConnected, tickerConnected: Boolean(ticker.getStatus?.().connected) }));
+      return res.end(JSON.stringify({ ...ops, kiteConnected, tickerConnected: Boolean(ticker.getStatus?.().connected), freshness }));
+    }
+
+    if (pathname === '/api/ops/eod-catchup' && req.method === 'POST') {
+      try {
+        const force = query.force === '1';
+        const r = await syncRecentEodCatchup(db, { lookbackDays: 7, force });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(r));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
     }
 
     if (pathname === '/api/intraday/live/stage' && req.method === 'POST') {
@@ -4251,8 +4269,10 @@ setInterval(() => {
           try {
             const { archiveDailyNseHistory } = require('./scripts/archive_daily_nse');
             await archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 300 });
-            // Refresh daily global macro closes (INDIAVIX, USDINR, US10Y, GOLD_USD) BEFORE 17Y ML Brain retrain!
+            // Refresh daily global macro closes + official NSE Delivery % & F&O OI BEFORE 17Y/V4 ML Brain retrain!
             await syncDailyMacroSeries(db, '15d').catch(() => null);
+            await syncNseDeliveryDays(db, 5).catch(() => null);
+            await syncNseFoBhavcopyDays(db, 5).catch(() => null);
             const bt = swingBacktest.loadCachedSwingBacktest() || swingBacktest.runMultiYearSwingBacktest(db, { saveToFile: true });
             const awBt = allWeatherEngine.loadCachedAllWeatherBacktest() || allWeatherEngine.runAllWeatherBacktest(db, { saveToFile: true });
             const ov = await nseMcpClient.getLiveMarketOverview(true).catch(() => autoPilotState.nseMcpOverview);
@@ -4329,13 +4349,27 @@ setInterval(() => {
           archiveDailyNseHistory({ db, chunks: 1, concurrency: 2, delayMs: 250 })
             .then(async () => {
               await syncDailyMacroSeries(db, '15d').catch(() => null);
-              await syncNseDeliveryDays(db, 4).catch(() => null);
-              await syncNseFoBhavcopyDays(db, 4).catch(() => null);
+              await syncNseDeliveryDays(db, 5).catch(() => null);
+              await syncNseFoBhavcopyDays(db, 5).catch(() => null);
               console.log(`📊 [SCHEDULER 08:30 IST] Daily Bhavcopy + Macro VIX/FX + T-1 Delivery % + F&O OI sync complete before 09:15 market open.`);
             })
             .catch(e => console.error('Scheduler morning Bhavcopy sync error:', e.message));
         } catch (_) {}
       }
+    }
+
+    // 2b. Sleep-Proof Auto Catch-Up (runs on wake/anytime if Mac slept past 16:30 or 08:30 IST; throttled every 45m)
+    if (!global._eodCatchupInFlight && (Date.now() - (global._lastEodCatchupAttemptMs || 0)) > 45 * 60 * 1000) {
+      global._lastEodCatchupAttemptMs = Date.now();
+      global._eodCatchupInFlight = true;
+      syncRecentEodCatchup(db, { lookbackDays: 7 })
+        .then(r => {
+          if (r && !r.skipped) {
+            console.log(`🔄 [SLEEP-PROOF EOD CATCHUP] Synced missed EOD data through ${r.expectedDate}: deliv=${r.del?.daysSynced || 0}d (${r.del?.rowsInserted || 0} rows), foOi=${r.fo?.daysSynced || 0}d, macro=${r.mac?.updatedRows || 0} rows.`);
+          }
+        })
+        .catch(() => null)
+        .finally(() => { global._eodCatchupInFlight = false; });
     }
 
     // 3. Automated All-Weather CNC Once-Per-Day Rebalance: 09:20–15:10 IST on NSE trading days

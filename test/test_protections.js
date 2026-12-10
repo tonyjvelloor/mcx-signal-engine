@@ -2750,5 +2750,13 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(cncLowConf53.passed, false);
   assert.strictEqual(cncLowConf53.code, 'LOW_CONFIDENCE');
 
-  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop), Guarded News GTT Editor & Forensic CNC Paper Gate verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  // 53g. Sleep-Proof EOD Catch-Up helpers (full Nifty-100 daily default + expected trading day calculation)
+  const { getLastCompletedNseTradingDay, syncRecentEodCatchup } = require('../scripts/backfill_realworld_data');
+  assert.strictEqual(typeof syncRecentEodCatchup, 'function', 'syncRecentEodCatchup must be exported for sleep-proof wake recovery');
+  // Thursday 2026-12-10 12:00 IST -> last completed NSE day must be Wednesday 2026-12-09
+  assert.strictEqual(getLastCompletedNseTradingDay(new Date('2026-12-10T06:30:00Z')), '2026-12-09');
+  // Thursday 2026-12-10 17:00 IST -> last completed NSE day must be Thursday 2026-12-10
+  assert.strictEqual(getLastCompletedNseTradingDay(new Date('2026-12-10T11:30:00Z')), '2026-12-10');
+
+  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop), Guarded News GTT Editor, Forensic CNC Gate & Sleep-Proof EOD Catch-Up verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

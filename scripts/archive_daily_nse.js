@@ -74,7 +74,7 @@ async function archiveDailyNseHistory({ db = null, chunks = 10, symbols = null, 
 
   const targetSymbols = Array.isArray(symbols) && symbols.length > 0
     ? symbols
-    : [...NIFTY_50_SYMBOLS, 'ADANIPOWER', 'CANBK', 'GOLDBEES', 'LIQUIDBEES', 'NIFTYBEES'];
+    : NIFTY_100_AND_ETFS;
 
   const upsert = database.prepare(`
     INSERT OR REPLACE INTO daily_candles (symbol, date, open, high, low, close, volume, turnover, source)
