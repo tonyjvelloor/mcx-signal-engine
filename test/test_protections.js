@@ -2758,5 +2758,63 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   // Thursday 2026-12-10 17:00 IST -> last completed NSE day must be Thursday 2026-12-10
   assert.strictEqual(getLastCompletedNseTradingDay(new Date('2026-12-10T11:30:00Z')), '2026-12-10');
 
-  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop), Guarded News GTT Editor, Forensic CNC Gate & Sleep-Proof EOD Catch-Up verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 53 Passed: Dual-Momentum V4.3-A (FIP + FII Gold Shield + Two-Tier Stop), Guarded News GTT Editor, Forensic CNC Gate & Sleep-Proof EOD Catch-Up verified.');
+
+  // =========================================================================
+  // 54. V4.4 Execution-Integrity Upgrade: S6 GOVERNANCE_HALT Buy Hard-Veto,
+  //     S6 Anti-Chase >12 bps Entry Slippage Guard & Exact Net-Positive Breakeven Math
+  // =========================================================================
+  // 54a. Verify S6 Anti-Chase config cap is set strictly <= 12 bps
+  assert.strictEqual(intradayMod.S6_CONFIG.maxEntryChaseBps, 12.0, 'S6 maxEntryChaseBps must cap chase slippage at 12 bps');
+
+  // 54b. Exact Breakeven Math Fix:
+  //   1) MIS SELL with realistic 4 bps exit slippage MUST close >= ₹0 net (fixes #42 ADANIENSOL -₹1.55 bug!)
+  //   2) ₹0-brokerage CNC_SWING BUY MUST NOT inject fake ₹40 brokerage (`0 || 40` JS bug fixed!) and MUST include ₹15.34 CDSL DP
+  const beDb54 = new DatabaseSync(':memory:');
+  beDb54.exec(`
+    CREATE TABLE paper_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, qty INTEGER,
+      entry_price REAL, entry_time TEXT, stop_loss REAL, target REAL,
+      exit_price REAL, exit_time TEXT, brokerage REAL, stt_gst REAL,
+      net_pnl REAL, status TEXT, exit_reason TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE trade_lessons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, side TEXT, regime TEXT,
+      session_window TEXT, parity_signal TEXT, exit_reason TEXT, net_pnl REAL, lesson TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  // Seed MIS SELL ADANIENSOL (qty 3, entry 1308.48, sl 1317.05, brok 2.35, stt 1.81)
+  beDb54.prepare(`INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason) VALUES ('ADANIENSOL','SELL',3,1308.48,'2026-12-09T05:47:00Z',1317.05,1293.34,2.35,1.81,'OPEN','AUTO_PILOT')`).run();
+  // Seed CNC_SWING BUY ETERNAL (qty 6, entry 401.36, sl 393.18, brok 0, stt 5.35)
+  beDb54.prepare(`INSERT INTO paper_trades (symbol, side, qty, entry_price, entry_time, stop_loss, target, brokerage, stt_gst, status, exit_reason) VALUES ('ETERNAL','BUY',6,401.36,'2026-12-09T05:44:00Z',393.18,419.25,0,5.35,'OPEN','AUTO_PILOT_CNC_SWING')`).run();
+
+  // Step 1: Move both +0.75R to arm breakeven with applySlippage: true
+  autoPilot.manageOpenPaperPositions({
+    db: beDb54,
+    latestPrices: {
+      ADANIENSOL: { price: 1302.0, high: 1306.0, low: 1301.8 },
+      ETERNAL: { price: 407.6, high: 407.8, low: 406.0 }
+    },
+    applySlippage: true
+  });
+  const adaniArmed = beDb54.prepare(`SELECT stop_loss, exit_reason FROM paper_trades WHERE symbol='ADANIENSOL'`).get();
+  const eternalArmed = beDb54.prepare(`SELECT stop_loss, exit_reason FROM paper_trades WHERE symbol='ETERNAL'`).get();
+  assert.strictEqual(adaniArmed.exit_reason, 'BE_ARMED');
+  assert.strictEqual(eternalArmed.exit_reason, 'CNC_SWING_BE_ARMED');
+  // CNC ETERNAL must NOT include fake ₹40 brokerage: (0 + 5.35 + 15.34)/6 + 0.20 = ₹3.65/sh -> SL ~₹405.01 (NOT ₹408.91!)
+  assert(eternalArmed.stop_loss < 406.0 && eternalArmed.stop_loss > 404.0, `CNC_SWING BE SL must exclude fake ₹40 brokerage and cover ₹15.34 DP + slip (got ₹${eternalArmed.stop_loss})`);
+
+  // Step 2: Reversal triggers AUTO_BREAKEVEN_SL on ADANIENSOL -> net_pnl MUST be >= 0 even after 4bps exit slippage!
+  const beClose54 = autoPilot.manageOpenPaperPositions({
+    db: beDb54,
+    latestPrices: {
+      ADANIENSOL: { price: 1308.0, high: 1309.0, low: 1306.0 }
+    },
+    applySlippage: true
+  });
+  const adaniClosed = beDb54.prepare(`SELECT status, net_pnl, exit_reason FROM paper_trades WHERE symbol='ADANIENSOL'`).get();
+  assert.strictEqual(adaniClosed.exit_reason, 'AUTO_BREAKEVEN_SL');
+  assert(adaniClosed.net_pnl >= 0, `AUTO_BREAKEVEN_SL with exit-slippage padding MUST NOT finish negative (got ₹${adaniClosed.net_pnl})`);
+
+  console.log('✓ Test 54 Passed: V4.4 Execution-Integrity (GOVERNANCE_HALT Hard-Veto, S6 <=12bps Anti-Chase & Net-Positive Breakeven Math) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

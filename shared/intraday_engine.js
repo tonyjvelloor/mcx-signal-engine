@@ -55,6 +55,7 @@ const S6_CONFIG = {
   squareOffMinsIst: 15 * 60 + 8,
   zerodhaCasSweepMinsIst: 15 * 60 + 12,
   defaultSlipBps: 4,
+  maxEntryChaseBps: 12.0, // Anti-chase guard: never chase >12 bps beyond breakout bar close (keeps avg slip < 8 bps gate!)
   maxAllowedLiveSlipBpsPerSide: 8.0, // 8 bps/side (16 bps RT) validated stress boundary!
   promotionMinTrades: 40,
   promotionMinPf: 1.25,
@@ -1109,6 +1110,24 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
             catalystType: cat.catalystType,
             confidence: cat.confidence,
             reason: cat.reason
+          });
+          continue;
+        }
+        // Anti-Chase Entry Slippage Guard: skip tick if LTP already jumped > maxEntryChaseBps past breakout bar close
+        const trigPx = Number(sig.trigger.triggerClose || 0);
+        const adverseChaseBps = trigPx > 0
+          ? +(((sig.trigger.side === 'BUY' ? (sig.ltp - trigPx) : (trigPx - sig.ltp)) / trigPx) * 10000).toFixed(2)
+          : 0;
+        if (adverseChaseBps > S6_CONFIG.maxEntryChaseBps) {
+          actions.push({
+            type: 'SKIPPED_CHASE_SLIPPAGE',
+            symbol: sig.symbol,
+            side: sig.trigger.side,
+            signalPrice: trigPx,
+            ltp: sig.ltp,
+            adverseChaseBps,
+            maxAllowedBps: S6_CONFIG.maxEntryChaseBps,
+            reason: `Anti-chase guard: LTP ran +${adverseChaseBps} bps past bar close (cap ${S6_CONFIG.maxEntryChaseBps} bps)`
           });
           continue;
         }

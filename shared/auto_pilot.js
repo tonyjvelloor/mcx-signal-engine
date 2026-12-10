@@ -1131,12 +1131,17 @@ function manageOpenPaperPositions({ db, latestPrices = {}, sessionInfo = null, b
     let sl = Number(t.stop_loss);
     let tgt = Number(t.target || 0);
     const qty = Number(t.qty || 1);
-    const totalFees = Number(t.brokerage || 40) + Number(t.stt_gst || 5);
-    const feePerUnit = totalFees / Math.max(1, lotMult * qty);
     const curReason = String(t.exit_reason || '');
     // All-Weather multi-day CNC Delivery positions (Washout, NIFTYBEES, GOLDBEES & LIQUIDBEES) are managed strictly on daily close/open rules
     if (curReason.includes('CNC_WASHOUT') || curReason.includes('CNC_GOLD') || curReason.includes('CNC_LIQUID') || curReason.includes('CNC_NIFTY')) continue;
-    const isCncSwingTrade = curReason.includes('CNC_SWING') || (segment === 'equity' && Number(t.brokerage || 0) === 0);
+    const isCncSwingTrade = curReason.includes('CNC_SWING') || (segment === 'equity' && Number(t.brokerage ?? 40) === 0);
+    // Exact net-zero breakeven fee+slippage pad: fixes `0 || 40` falsy-zero bug on ₹0-brokerage CNC,
+    // includes ₹15.34 CDSL DP on CNC sells, and pads 5 bps exit slippage so AUTO_BREAKEVEN_SL never finishes red!
+    const realBrokerage = (t.brokerage !== null && t.brokerage !== undefined) ? Number(t.brokerage) : (isCncSwingTrade ? 0 : 40);
+    const cdslDpFee = isCncSwingTrade ? 15.34 : 0;
+    const totalFees = realBrokerage + Number(t.stt_gst ?? 5) + cdslDpFee;
+    const exitSlipPad = applySlippage ? (entry * 0.0005) : 0;
+    const feePerUnit = (totalFees / Math.max(1, lotMult * qty)) + exitSlipPad;
     const tagPrefix = isCncSwingTrade ? 'CNC_SWING_' : '';
     const isAlreadyBe = curReason.includes('BE_ARMED') || curReason.includes('RUNNER');
     const isRatchet1 = curReason.includes('RATCHET_1');

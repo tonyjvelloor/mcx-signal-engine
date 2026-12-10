@@ -644,8 +644,10 @@ async function verifyIntradayCatalystWithClaude({
       confidence = 50;
       reason = `No official NSE ex-date or ex-dividend headline confirmed for ${sym}; deferring to S6 v2 price/RVOL.`;
     }
-    // Hard-veto ONLY objective factual traps at >= 80% confidence so vague sentiment never starves proven S6 alpha!
-    const hardVeto = verdict === 'VETO' && confidence >= 80 && HARD_VETO_CATALYST_TYPES.has(catalystType);
+    // Hard-veto objective factual traps at >= 80% confidence, PLUS regulatory/governance shocks
+    // (e.g., GST demand orders, SEBI probes, fraud halts) at >= 65% on BUY breakouts!
+    const isBuyGovernanceShock = dir === 'BUY' && catalystType === 'GOVERNANCE_HALT' && confidence >= 65 && (verdict === 'CAUTION' || verdict === 'VETO');
+    const hardVeto = (verdict === 'VETO' && confidence >= 80 && HARD_VETO_CATALYST_TYPES.has(catalystType)) || isBuyGovernanceShock;
 
     const result = {
       symbol: sym,

@@ -590,6 +590,23 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
     </div>
   </div>
 
+  <!-- ══ LIVE FORENSIC OPS FRESHNESS, SLIPPAGE BUDGET & MACRO NEWS STRIP (V4.4) ══ -->
+  <div id="forensic-ops-strip" class="scard" style="padding:.8rem 1.2rem;margin-bottom:1rem;border-color:rgba(168,85,247,.38);font-family:var(--fm)">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+        <span class="scard-title" style="margin-bottom:0;color:var(--pur)">🛡️ Live Forensic Ops, Archive Freshness &amp; Macro News Pulse</span>
+        <span id="ops-fresh-badge" class="badge b-open">CHECKING...</span>
+        <span id="ops-kite-badge" class="badge b-open">KITE: —</span>
+        <span id="ops-slip-badge" class="badge b-t1">S6 SLIP: — / 8.0 bps</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <button type="button" id="ops-catchup-btn" class="btn-sm" onclick="triggerManualEodCatchup()" style="border-color:var(--pur);color:var(--pur)">🔄 Catch-Up EOD</button>
+      </div>
+    </div>
+    <div id="ops-freshness-row" style="display:flex;flex-wrap:wrap;gap:10px;font-size:9.5px;color:#A8A6C0;margin-bottom:6px">Checking daily, delivery &amp; F&amp;O OI sync status...</div>
+    <div id="ops-macro-news-row" style="display:flex;flex-wrap:wrap;gap:6px;font-size:9px;color:#B8B6CE">Loading live market-moving headlines...</div>
+  </div>
+
   <!-- ══ UNIFIED 3-ENGINE PORTFOLIO SCORECARD (CORE + INTRADAY S6 + 16Y DUAL-MOMENTUM) ══ -->
   <div id="unified-scorecard" class="scard" style="padding:.9rem 1.25rem;margin-bottom:1rem;border-color:rgba(6,182,212,.38)">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
@@ -603,10 +620,10 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
       </div>
     </div>
     <div id="uni-engine-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-family:var(--fm);font-size:10px">
-      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px"><div style="color:var(--txd)">Core / Paper Ledger</div><div id="uni-core-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-core-sub" style="font-size:9px;color:var(--txm)">—</div></div>
-      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px"><div style="color:var(--txd)">⚡ S6 v2 Intraday (40-Gate)</div><div id="uni-s6-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-s6-sub" style="font-size:9px;color:var(--txm)">—</div></div>
-      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px"><div style="color:var(--txd)">🚀 16Y Dual-Momentum CNC</div><div id="uni-mom-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-mom-sub" style="font-size:9px;color:var(--txm)">—</div></div>
-      <div style="background:var(--bg3);border:1px solid rgba(6,182,212,.4);border-radius:6px;padding:8px 10px"><div style="color:var(--cya)">Combined All-Engine P&amp;L</div><div id="uni-tot-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-tot-sub" style="font-size:9px;color:var(--txm)">Realized + MTM net of fees</div></div>
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px"><div style="color:#9C9AB3">Core / Paper Ledger</div><div id="uni-core-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-core-sub" style="font-size:9px;color:#A8A6C0">—</div></div>
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px"><div style="color:#9C9AB3">⚡ S6 v2 Intraday (40-Gate)</div><div id="uni-s6-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-s6-sub" style="font-size:9px;color:#A8A6C0">—</div></div>
+      <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:8px 10px"><div style="color:#9C9AB3">🚀 16Y Dual-Momentum CNC</div><div id="uni-mom-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-mom-sub" style="font-size:9px;color:#A8A6C0">—</div></div>
+      <div style="background:var(--bg3);border:1px solid rgba(6,182,212,.4);border-radius:6px;padding:8px 10px"><div style="color:var(--cya)">Combined All-Engine P&amp;L</div><div id="uni-tot-val" style="font-size:14px;font-weight:700;margin-top:2px">—</div><div id="uni-tot-sub" style="font-size:9px;color:#A8A6C0">Realized + MTM net of fees</div></div>
     </div>
   </div>
 
@@ -3235,8 +3252,74 @@ async function loadTaxOptimizerPanel() {
   } catch (_) {}
 }
 
-setInterval(() => { loadLogs(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); loadHumanTradeDesk(); loadTaxOptimizerPanel(); }, 8000);
+async function triggerManualEodCatchup() {
+  const btn = document.getElementById('ops-catchup-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Syncing EOD...'; }
+  try {
+    const r = await fetch('/api/ops/eod-catchup?force=1', { method: 'POST' });
+    const d = await r.json();
+    if (d.ok) {
+      await loadForensicOpsStrip();
+      loadLogs();
+    }
+  } catch (_) {}
+  if (btn) { btn.disabled = false; btn.textContent = '🔄 Catch-Up EOD'; }
+}
+
+async function loadForensicOpsStrip() {
+  try {
+    const [opsRes, s6Res, newsRes] = await Promise.all([
+      fetch('/api/ops/status').then(r => r.json()).catch(() => null),
+      fetch('/api/intraday/desk?capital=15000&refresh=0').then(r => r.json()).catch(() => null),
+      fetch('/api/news-catalysts').then(r => r.json()).catch(() => null)
+    ]);
+
+    const fr = opsRes?.freshness || {};
+    const freshBadge = document.getElementById('ops-fresh-badge');
+    const kiteBadge = document.getElementById('ops-kite-badge');
+    const slipBadge = document.getElementById('ops-slip-badge');
+    const freshRow = document.getElementById('ops-freshness-row');
+    const newsRow = document.getElementById('ops-macro-news-row');
+
+    const allSynced = fr.dailyNifty && fr.dailyNifty === fr.dailyNext50 && fr.dailyNifty === fr.delivery && fr.dailyNifty === fr.foOi;
+    if (freshBadge) {
+      freshBadge.className = `badge ${allSynced ? 'b-t1' : 'b-open'}`;
+      freshBadge.textContent = allSynced ? `ARCHIVE SYNCED (${fr.dailyNifty})` : `SYNC CHECK (${fr.dailyNifty || '—'})`;
+    }
+    if (kiteBadge) {
+      kiteBadge.className = `badge ${opsRes?.kiteConnected ? 'b-t1' : 'b-sl'}`;
+      kiteBadge.textContent = opsRes?.kiteConnected ? 'KITE LIVE ✔' : 'KITE DISCONNECTED (LOGIN NEEDED)';
+    }
+    const avgSlip = Number(s6Res?.ledger?.slippageAudit?.avgEntrySlipBps ?? 0);
+    if (slipBadge) {
+      slipBadge.className = `badge ${avgSlip >= 8 ? 'b-sl' : (avgSlip >= 6.5 ? 'b-open' : 'b-t1')}`;
+      slipBadge.textContent = `S6 SLIP: ${avgSlip.toFixed(2)} / 8.0 bps (≤12bp Chase Guard)`;
+    }
+    if (freshRow) {
+      freshRow.innerHTML = `
+        <span>Daily N50: <strong style="color:var(--tx)">${fr.dailyNifty || '—'}</strong></span>
+        <span>Next-50: <strong style="color:var(--tx)">${fr.dailyNext50 || '—'}</strong></span>
+        <span>NSE Delivery %: <strong style="color:var(--tx)">${fr.delivery || '—'}</strong></span>
+        <span>F&amp;O OI: <strong style="color:var(--tx)">${fr.foOi || '—'}</strong></span>
+        <span>Keep-Awake: <strong style="color:${opsRes?.caffeinateRunning ? 'var(--grn)' : 'var(--amb)'}">${opsRes?.caffeinateRunning ? 'ACTIVE' : 'STANDBY'}</strong></span>
+        <span style="margin-left:auto;color:#9C9AB3">${opsRes?.istTime || ''}</span>
+      `;
+    }
+    if (newsRow) {
+      const headlines = (newsRes?.headlines || newsRes?.macroHeadlines || []).filter(h => h.severity === 'HIGH' || h.severity === 'MEDIUM' || h.sentiment_label === 'BEARISH' || h.sentiment_label === 'SEVERE_NEGATIVE').slice(0, 3);
+      newsRow.innerHTML = headlines.length
+        ? `<span style="color:#9C9AB3">Live Market Drivers:</span>` + headlines.map(h => {
+            const col = (h.sentiment_label === 'SEVERE_NEGATIVE' || h.sentiment_label === 'BEARISH') ? 'var(--red)' : (h.sentiment_label === 'BULLISH' ? 'var(--grn)' : 'var(--gold)');
+            return `<span style="padding:2px 7px;background:var(--bg3);border:1px solid var(--br);border-radius:4px;color:#D8D6E8"><strong style="color:${col}">[${h.sentiment_label || h.severity}]</strong> ${String(h.title || '').slice(0, 88)}</span>`;
+          }).join('')
+        : '<span style="color:var(--grn)">🛡️ Zero HIGH/BEARISH macro shocks in current news window.</span>';
+    }
+  } catch (_) {}
+}
+
+setInterval(() => { loadLogs(); loadForensicOpsStrip(); loadQuantScorecard(); loadSignalAccuracyPanel(); loadTradeIntelligence(); loadModelProofLab(); loadLiveTradingDesk(); loadZerodhaRealAccount(); loadFundamentalsDesk(); loadMlBrainLab(); loadHumanTradeDesk(); loadTaxOptimizerPanel(); }, 8000);
 loadLogs();
+loadForensicOpsStrip();
 loadQuantScorecard();
 loadSignalAccuracyPanel();
 loadTradeIntelligence();
