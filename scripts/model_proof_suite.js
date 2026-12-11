@@ -89,7 +89,21 @@ function loadDailyArchive(db) {
     };
     dIdx[s] = Object.fromEntries(rows.map((r, i) => [r.date, i]));
   }
-  const dates = data['NIFTYBEES'] ? data['NIFTYBEES'].rows.map(r => r.date) : [];
+  let dates = data['NIFTYBEES'] ? data['NIFTYBEES'].rows.map(r => r.date) : [];
+  if (data['NIFTYBEES'] && data['GOLDBEES']) {
+    dates = dates.filter(d => dIdx['GOLDBEES'][d] != null);
+    for (const etfSym of ['NIFTYBEES', 'GOLDBEES']) {
+      const alignedRows = dates.map(d => data[etfSym].rows[dIdx[etfSym][d]]);
+      data[etfSym] = {
+        rows: alignedRows,
+        closes: alignedRows.map(r => Number(r.close)),
+        opens: alignedRows.map(r => Number(r.open || r.close)),
+        highs: alignedRows.map(r => Number(r.high || r.close)),
+        lows: alignedRows.map(r => Number(r.low || r.close))
+      };
+      dIdx[etfSym] = Object.fromEntries(alignedRows.map((r, i) => [r.date, i]));
+    }
+  }
   const breadth = {};
   for (let di = 55; di < dates.length; di++) {
     const d = dates[di];
@@ -170,6 +184,7 @@ function simulateAllWeatherRange(archive, {
     const dN = dates[di + 1];
     const nNxt = nRows[di + 1];
     const gNxt = gRows[di + 1];
+    if (!nNxt || !gNxt) continue;
 
     if ((di - startIdx) % checkEveryDays === 0) {
       const mN = sma(nCl, di, niftyMa);

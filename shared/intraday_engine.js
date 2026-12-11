@@ -55,7 +55,8 @@ const S6_CONFIG = {
   squareOffMinsIst: 15 * 60 + 8,
   zerodhaCasSweepMinsIst: 15 * 60 + 12,
   defaultSlipBps: 4,
-  maxEntryChaseBps: 12.0, // Anti-chase guard: never chase >12 bps beyond breakout bar close (keeps avg slip < 8 bps gate!)
+  maxEntryChaseBps: 6.0, // Anti-chase guard: max +6 bps raw LTP jump (+4 bps modeled fill = <=10 bps total entry slip!)
+  maxTotalEntrySlipBps: 10.0,
   maxAllowedLiveSlipBpsPerSide: 8.0, // 8 bps/side (16 bps RT) validated stress boundary!
   promotionMinTrades: 40,
   promotionMinPf: 1.25,
@@ -1113,12 +1114,13 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
           });
           continue;
         }
-        // Anti-Chase Entry Slippage Guard: skip tick if LTP already jumped > maxEntryChaseBps past breakout bar close
+        // Anti-Chase Entry Slippage Guard: check TOTAL expected entry slippage (raw chase + defaultSlipBps <= 10 bps!)
         const trigPx = Number(sig.trigger.triggerClose || 0);
         const adverseChaseBps = trigPx > 0
           ? +(((sig.trigger.side === 'BUY' ? (sig.ltp - trigPx) : (trigPx - sig.ltp)) / trigPx) * 10000).toFixed(2)
           : 0;
-        if (adverseChaseBps > S6_CONFIG.maxEntryChaseBps) {
+        const projectedTotalSlipBps = +(Math.max(0, adverseChaseBps) + S6_CONFIG.defaultSlipBps).toFixed(2);
+        if (adverseChaseBps > S6_CONFIG.maxEntryChaseBps || projectedTotalSlipBps > S6_CONFIG.maxTotalEntrySlipBps) {
           actions.push({
             type: 'SKIPPED_CHASE_SLIPPAGE',
             symbol: sig.symbol,
@@ -1126,8 +1128,9 @@ function runIntradayShadowCycle(db, { capital = 15000, liveQuotes = {}, autoEnte
             signalPrice: trigPx,
             ltp: sig.ltp,
             adverseChaseBps,
-            maxAllowedBps: S6_CONFIG.maxEntryChaseBps,
-            reason: `Anti-chase guard: LTP ran +${adverseChaseBps} bps past bar close (cap ${S6_CONFIG.maxEntryChaseBps} bps)`
+            projectedTotalSlipBps,
+            maxAllowedBps: S6_CONFIG.maxTotalEntrySlipBps,
+            reason: `Anti-chase guard: projected ${projectedTotalSlipBps} bps (${adverseChaseBps} bps chase + ${S6_CONFIG.defaultSlipBps} bps fill) exceeds ${S6_CONFIG.maxTotalEntrySlipBps} bps cap`
           });
           continue;
         }

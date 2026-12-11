@@ -111,11 +111,12 @@ async function syncNseFoBhavcopyDays(db, lookbackCalendarDays = 135) {
   const haveDates = new Set(db.prepare(`SELECT DISTINCT date_ist FROM nse_fo_oi_history`).all().map(r => r.date_ist));
   const candidateDates = [];
   const now = new Date();
-  for (let back = 1; back <= lookbackCalendarDays; back++) {
+  const maxAllowedDate = getLastCompletedNseTradingDay(now);
+  for (let back = 0; back <= lookbackCalendarDays; back++) {
     const d = new Date(now.getTime() - back * 86400000);
     const ist = new Date(d.getTime() + 5.5 * 3600000);
     const iso = ist.toISOString().slice(0, 10);
-    if (!nseHolidays.isNseTradingDay(iso) || haveDates.has(iso)) continue;
+    if (iso > maxAllowedDate || !nseHolidays.isNseTradingDay(iso) || haveDates.has(iso)) continue;
     candidateDates.push({ iso, yyyymmdd: iso.replace(/-/g, '') });
   }
 
@@ -235,11 +236,12 @@ async function syncNseDeliveryDays(db, lookbackCalendarDays = 135) {
   const haveDates = new Set(db.prepare(`SELECT DISTINCT date_ist FROM nse_delivery_history`).all().map(r => r.date_ist));
   const candidateDates = [];
   const now = new Date();
-  for (let back = 1; back <= lookbackCalendarDays; back++) {
+  const maxAllowedDate = getLastCompletedNseTradingDay(now);
+  for (let back = 0; back <= lookbackCalendarDays; back++) {
     const d = new Date(now.getTime() - back * 86400000);
     const ist = new Date(d.getTime() + 5.5 * 3600000);
     const iso = ist.toISOString().slice(0, 10);
-    if (!nseHolidays.isNseTradingDay(iso)) continue;
+    if (iso > maxAllowedDate || !nseHolidays.isNseTradingDay(iso)) continue;
     if (haveDates.has(iso)) continue;
     const ddmmYYYY = `${iso.slice(8, 10)}${iso.slice(5, 7)}${iso.slice(0, 4)}`;
     candidateDates.push({ iso, ddmmYYYY });

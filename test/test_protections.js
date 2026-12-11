@@ -2764,8 +2764,9 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   // 54. V4.4 Execution-Integrity Upgrade: S6 GOVERNANCE_HALT Buy Hard-Veto,
   //     S6 Anti-Chase >12 bps Entry Slippage Guard & Exact Net-Positive Breakeven Math
   // =========================================================================
-  // 54a. Verify S6 Anti-Chase config cap is set strictly <= 12 bps
-  assert.strictEqual(intradayMod.S6_CONFIG.maxEntryChaseBps, 12.0, 'S6 maxEntryChaseBps must cap chase slippage at 12 bps');
+  // 54a. Verify S6 Anti-Chase config caps raw chase <= 6 bps and total expected entry slip <= 10 bps
+  assert.strictEqual(intradayMod.S6_CONFIG.maxEntryChaseBps, 6.0, 'S6 maxEntryChaseBps must cap raw chase at 6 bps');
+  assert.strictEqual(intradayMod.S6_CONFIG.maxTotalEntrySlipBps, 10.0, 'S6 maxTotalEntrySlipBps must cap total projected entry slip at 10 bps');
 
   // 54b. Exact Breakeven Math Fix:
   //   1) MIS SELL with realistic 4 bps exit slippage MUST close >= ₹0 net (fixes #42 ADANIENSOL -₹1.55 bug!)
