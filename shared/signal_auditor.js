@@ -318,7 +318,12 @@ function gradeOpenShadowSignals(db, {
       (sessionInfo.isMcxHours === false && istTime >= '23:20')
     );
 
-    let pxObj = latestPrices[sym] || latestPrices[baseSym] || null;
+    const exPrefix = String(row.exchange || 'NSE').toUpperCase();
+    let pxObj = latestPrices[`${exPrefix}:${sym}`]
+      || latestPrices[`${exPrefix}:${baseSym}`]
+      || latestPrices[sym]
+      || latestPrices[baseSym]
+      || null;
     // Fallback to latest archived intraday/daily bar when grading overdue EOD/prior-day signals
     if ((!pxObj || !(pxObj.price > 0)) && (isNseCutoff || isMcxCutoff || isPriorDay)) {
       try {
@@ -341,6 +346,9 @@ function gradeOpenShadowSignals(db, {
     const riskPts = Math.max(0.05, Math.abs(entry - sl));
 
     const curPrice = Number(pxObj.price);
+    // Reject cross-exchange / corrupted quote jumps (>20% intraday or >35% CNC) so bad ticks never poison MFE/MAE or Win Rate
+    const maxSaneMove = isCnc ? 0.35 : 0.20;
+    if (entry > 0 && Math.abs(curPrice - entry) / entry > maxSaneMove) continue;
     const barHigh = Math.max(curPrice, Number(pxObj.high || curPrice));
     const barLow = Math.min(curPrice, Number(pxObj.low || curPrice));
 
@@ -353,13 +361,27 @@ function gradeOpenShadowSignals(db, {
     let exitReason = null;
     let rawExitPrice = null;
 
-    // Mirror live +0.70R Breakeven Ratchet parity: if this shadow signal previously reached >= +0.70R MFE,
-    // its effective stop trails to breakeven (+0.08% fee buffer) so shadow accuracy matches real Auto-Pilot!
+    // Mirror live +0.70R Net-Positive Breakeven Ratchet parity: pad exact statutory fees + 4 bps exit slippage
+    // so shadow BE exits finish >= ₹0 net instead of counting as artificial losses!
     const prevMfeR = Number(row.mfe_r || 0);
     const ratchetArmed = prevMfeR >= 0.70;
-    const effectiveSl = ratchetArmed
-      ? (side === 'BUY' ? +(entry * 1.0008).toFixed(2) : +(entry * 0.9992).toFixed(2))
-      : sl;
+    let effectiveSl = sl;
+    if (ratchetArmed) {
+      const q = Math.max(1, Number(row.qty || 1));
+      const lm = Math.max(1, Number(row.lot_multiplier || 1));
+      let estRoundTripFees = 0;
+      if (isCnc) {
+        estRoundTripFees = (entry * 2 * q) * 0.0011 + CDSL_CNC_DP_CHARGE_RS;
+      } else {
+        const seg = row.exchange === 'MCX' ? 'mcx' : 'equity';
+        const fo = riskEngine.calculateZerodhaFees({ segment: seg, buyPrice: entry, sellPrice: entry, qty: q, lotMultiplier: lm });
+        estRoundTripFees = Number(fo?.totalFees || 0);
+      }
+      const exitSlipPad = applyExitSlippage ? entry * (PAPER_SLIPPAGE_BPS / 10000) : 0;
+      const rawFeePadPerUnit = (estRoundTripFees / Math.max(1, q * lm)) + exitSlipPad + 0.05;
+      const safePad = Math.min(rawFeePadPerUnit, Math.max(entry * 0.0008, riskPts * 0.65));
+      effectiveSl = side === 'BUY' ? +(entry + safePad).toFixed(2) : +(entry - safePad).toFixed(2);
+    }
 
     // 1. Check SL FIRST (conservative — never assumes favorable intrabar ordering)
     if (side === 'BUY' && barLow <= effectiveSl) {
@@ -755,6 +777,38 @@ function getSignalAccuracyReport(db, { days = 30, limitRecent = 60, formingSetup
     ...summarizeGroup(list)
   })).sort((a, b) => b.total - a.total || b.netPnlRs - a.netPnlRs).slice(0, 12);
 
+  // By Bucket (CNC_SWING vs MIS_INTRADAY vs MCX_COMMODITY)
+  const bucketMap = {};
+  for (const r of rows) {
+    const k = r.bucket || 'UNKNOWN';
+    if (!bucketMap[k]) bucketMap[k] = [];
+    bucketMap[k].push(r);
+  }
+  const byBucket = Object.entries(bucketMap).map(([bucket, list]) => ({
+    bucket,
+    ...summarizeGroup(list)
+  })).sort((a, b) => b.total - a.total);
+
+  // S6 15m Institutional Intraday Summary (clean separate feed from 5m scanner)
+  let s6IntradaySummary = null;
+  try {
+    const s6Rows = db.prepare(`SELECT status, net_pnl FROM intraday_paper_trades`).all();
+    const s6Closed = s6Rows.filter(r => r.status !== 'OPEN');
+    const s6Wins = s6Closed.filter(r => Number(r.net_pnl || 0) > 0);
+    const s6Gw = s6Wins.reduce((s, r) => s + Number(r.net_pnl || 0), 0);
+    const s6Gl = Math.abs(s6Closed.filter(r => Number(r.net_pnl || 0) <= 0).reduce((s, r) => s + Number(r.net_pnl || 0), 0));
+    s6IntradaySummary = {
+      total: s6Rows.length,
+      open: s6Rows.length - s6Closed.length,
+      graded: s6Closed.length,
+      wins: s6Wins.length,
+      losses: s6Closed.length - s6Wins.length,
+      winRate: s6Closed.length ? Math.round((s6Wins.length / s6Closed.length) * 100) : 0,
+      profitFactor: s6Gl > 0 ? +(s6Gw / s6Gl).toFixed(2) : (s6Gw > 0 ? 9.99 : 0),
+      netPnlRs: +(s6Gw - s6Gl).toFixed(2)
+    };
+  } catch (_) {}
+
   // Statistical Pre-Real-Money Readiness (100+ live graded signals)
   const targetSignals = 100;
   const samplePct = Math.min(100, Math.round((summary.graded / targetSignals) * 100));
@@ -786,6 +840,8 @@ function getSignalAccuracyReport(db, { days = 30, limitRecent = 60, formingSetup
       claudeVetoes: summarizeGroup(claudeVetoRows)
     },
     byDecision,
+    byBucket,
+    s6IntradaySummary,
     byConfidence,
     byArchetype,
     bySessionWindow,

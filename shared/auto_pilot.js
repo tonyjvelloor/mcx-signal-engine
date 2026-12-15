@@ -642,12 +642,14 @@ function evaluateStockForAutoPilot({
   let execNetRR = finalNetRR;
 
   if (isCncSwingEligible) {
-    // ₹5,000 per CNC Swing slot (2 slots = ₹10,000 Swing Bucket), ₹0 delivery brokerage, -2.0% SL / +4.5% Target
-    execQty = Math.max(1, Math.floor(5000 / Math.max(1, price)));
-    execSl = +(price * 0.98).toFixed(2);
-    execT1 = +(price * 1.045).toFixed(2);
+    // Proportional CNC Swing slot (₹5,000 floor on ₹15K; 10% up to ₹1,00,000 on ₹10L), ₹0 delivery brokerage,
+    // Daily-breathe structural stop (-3.5% SL / +7.5% Target) so normal intraday noise doesn't shake out multi-day swings!
+    const swingSlotBudget = Math.max(5000, Math.min(100000, Math.round(capital * 0.10)));
+    execQty = Math.max(1, Math.floor(swingSlotBudget / Math.max(1, price)));
+    execSl = +(price * 0.965).toFixed(2);
+    execT1 = +(price * 1.075).toFixed(2);
     execMargin = +(execQty * price).toFixed(2);
-    execNetRR = 2.15;
+    execNetRR = 2.10;
   }
 
   const benchedEntry = (brainState?.execution?.autoBenchedSymbols || []).find(b => b.symbol === stock.symbol);

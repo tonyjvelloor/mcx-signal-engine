@@ -4739,7 +4739,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
         const isCandleToday = (Math.floor(Date.now() / 1000) - lastCandleSec) < 36000;
         const isLiveQuote = Boolean((mcpQuote && mcpQuote.ltp > 0) || isCandleToday);
         const livePx = mcpQuote?.ltp || sev.executionPlan.entryPrice;
-        latestPrices[stock.symbol] = {
+        const stockPxObj = {
           price: livePx,
           high: livePx,
           low: livePx,
@@ -4748,6 +4748,8 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           sessionWindow: sev.sessionWindow,
           paritySignal: sev.paritySignal
         };
+        latestPrices[`NSE:${stock.symbol}`] = stockPxObj;
+        latestPrices[stock.symbol] = stockPxObj;
       }
     }
 
@@ -4796,8 +4798,14 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           sessionWindow: ev.sessionWindow,
           paritySignal: ev.paritySignal
         };
-        latestPrices[ev.executionPlan.tradingsymbol] = pxInfo;
-        latestPrices[ev.executionPlan.tradingsymbol.replace(/\d{2}[A-Z]{3}FUT$/, '')] = pxInfo;
+        const exKey = String(ev.executionPlan.exchange || 'MCX').toUpperCase();
+        const tsKey = String(ev.executionPlan.tradingsymbol || '').toUpperCase();
+        const baseKey = tsKey.replace(/\d{2}[A-Z]{3}FUT$/, '');
+        latestPrices[`${exKey}:${tsKey}`] = pxInfo;
+        latestPrices[`${exKey}:${baseKey}`] = pxInfo;
+        // Never overwrite an NSE equity symbol (e.g. GAIL ₹191) with an MCX proxy price (e.g. Natural Gas ₹369)!
+        if (!latestPrices[`NSE:${tsKey}`]) latestPrices[tsKey] = pxInfo;
+        if (!latestPrices[`NSE:${baseKey}`]) latestPrices[baseKey] = pxInfo;
       }
     }
 
@@ -4989,6 +4997,18 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           }
           if (isCncSwing && cncDailyLeft <= 0) {
             try { signalAuditor.recordAuditedSignal(db, { evalObj: cand, decision: 'SKIPPED_DAILY_CAP', decisionReason: 'Max 3 daily CNC Swing slots used' }); } catch (_) {}
+            continue;
+          }
+          if (!isCncSwing && !allowForceEntry) {
+            // V4.6 Signal-Accuracy Upgrade: Retire zero-edge 5m indicator-voting MIS/MCX auto-execution
+            // (0.495 Blind OOS AUC, 14.1% MCX WR). Intraday execution runs exclusively via proven S6 15m ORB!
+            try {
+              signalAuditor.recordAuditedSignal(db, {
+                evalObj: cand,
+                decision: 'SHADOW_ONLY_LOW_EDGE',
+                decisionReason: '5m indicator-voting MIS/MCX retired (0.495 OOS AUC); intraday routed strictly via S6 15m ORB'
+              });
+            } catch (_) {}
             continue;
           }
           if (!isCncSwing && dailyTradesLeft <= 0) {
@@ -5349,7 +5369,7 @@ async function runFastPricePulse() {
     for (const stock of universe) {
       const q = quotes[stock.symbol];
       if (!q || !(q.ltp > 0)) continue;
-      latestPrices[stock.symbol] = {
+      const fastPxObj = {
         price: q.ltp,
         high: q.ltp,
         low: q.ltp,
@@ -5357,6 +5377,8 @@ async function runFastPricePulse() {
         regime: autoPilotState.brainState?.regime?.regime || 'NEUTRAL',
         sessionWindow: sessionInfo.nseSessionPhase
       };
+      latestPrices[`NSE:${stock.symbol}`] = fastPxObj;
+      latestPrices[stock.symbol] = fastPxObj;
 
       // Update in-progress 5m bar in SQLite so chart history captures intraday wicks at 15s resolution
       if (db) {

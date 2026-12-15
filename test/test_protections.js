@@ -2881,5 +2881,73 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(tpAction55.exitReason, 'TARGET_15R_HIT');
   assert(tpAction55.netPnl > 1500, `Expected +1.50R net profit > ₹1,500 on 100 shares (got ₹${tpAction55.netPnl})`);
 
-  console.log('✓ Test 55 Passed: V4.5 Profit-Unlock (Directional GOVERNANCE_HALT Short Symmetry, S6 +1.50R Target TP & ₹10,00,000 Scaling) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 55 Passed: V4.5 Profit-Unlock (Directional GOVERNANCE_HALT Short Symmetry, S6 +1.50R Target TP & ₹10,00,000 Scaling) verified.');
+
+  // =========================================================================
+  // 56. V4.6 Signal-Accuracy Integrity: Exchange-Namespaced Grading (Zero GAIL
+  //     NSE/MCX Price Collision), Net-Positive Shadow BE Ratchet & Daily CNC Stops
+  // =========================================================================
+  const saDb56 = new DatabaseSync(':memory:');
+  signalAuditor.ensureSignalAuditSchema(saDb56);
+  // Seed an NSE GAIL CNC_SWING BUY at ₹196 (SL ₹189.14, T1 ₹210.70)
+  signalAuditor.recordAuditedSignal(saDb56, {
+    evalObj: {
+      assetType: 'STOCK', symbol: 'GAIL', confidence: 82, compositeRankScore: 82,
+      bucket: 'CNC_SWING', archetype: 'TREND_RUNNER', regime: 'BULL_TREND', sessionWindow: 'MORNING_DRIVE',
+      executionPlan: {
+        tradingsymbol: 'GAIL', exchange: 'NSE', side: 'BUY', bucket: 'CNC_SWING',
+        entryPrice: 196, stopLoss: 189.14, target1: 210.70, target2: 220, qty: 100, lotMultiplier: 1, netRR: 2.10
+      }
+    },
+    decision: 'EXECUTED',
+    applyEntrySlippage: false
+  });
+  // Pass colliding MCX:GAIL (Natural Gas ₹369) alongside real NSE:GAIL (₹198) -> MUST grade against ₹198, NOT ₹369!
+  const gailSafe56 = signalAuditor.gradeOpenShadowSignals(saDb56, {
+    latestPrices: {
+      'NSE:GAIL': { price: 198, high: 198.5, low: 195.5, isLive: true },
+      'MCX:GAIL': { price: 369, high: 371, low: 365, isLive: true },
+      GAIL: { price: 369, high: 371, low: 365, isLive: true }
+    },
+    sessionInfo: { isNseHours: true }
+  });
+  assert.strictEqual(gailSafe56.graded.length, 0, 'NSE:GAIL at ₹198 must NOT falsely hit T1 from MCX:GAIL ₹369 collision');
+  const gailRow56 = saDb56.prepare(`SELECT status, mfe_r, mae_r FROM signal_audit_log WHERE symbol='GAIL'`).get();
+  assert.strictEqual(gailRow56.status, 'OPEN');
+  assert(gailRow56.mfe_r < 2, `NSE:GAIL MFE must stay realistic (<2R), not 44R (got ${gailRow56.mfe_r}R)`);
+
+  // 56b. Net-Positive SHADOW_BE_RATCHET on MIS trade with 4 bps exit slippage MUST finish >= ₹0!
+  signalAuditor.recordAuditedSignal(saDb56, {
+    evalObj: {
+      assetType: 'STOCK', symbol: 'SBIN', confidence: 82, compositeRankScore: 82,
+      bucket: 'MIS_INTRADAY', archetype: 'TREND_RUNNER', regime: 'BULL_TREND', sessionWindow: 'MORNING_DRIVE',
+      executionPlan: {
+        tradingsymbol: 'SBIN', exchange: 'NSE', side: 'BUY', bucket: 'MIS_INTRADAY',
+        entryPrice: 1000, stopLoss: 985, target1: 1025, target2: 1040, qty: 20, lotMultiplier: 1, netRR: 1.67
+      }
+    },
+    decision: 'SHADOW_ONLY_LOW_EDGE',
+    applyEntrySlippage: false
+  });
+  // Step 1: Move +0.80R (1012) to arm BE ratchet
+  signalAuditor.gradeOpenShadowSignals(saDb56, {
+    latestPrices: { 'NSE:SBIN': { price: 1012, high: 1012.5, low: 1001, isLive: true } },
+    sessionInfo: { isNseHours: true },
+    applyExitSlippage: true
+  });
+  // Step 2: Pull back to 999 -> triggers SHADOW_BE_RATCHET with net_pnl >= 0 even after 4 bps exit slippage!
+  const beRes56 = signalAuditor.gradeOpenShadowSignals(saDb56, {
+    latestPrices: { 'NSE:SBIN': { price: 999, high: 1005, low: 999, isLive: true } },
+    sessionInfo: { isNseHours: true },
+    applyExitSlippage: true
+  });
+  const sbinBe56 = beRes56.graded.find(g => g.symbol === 'SBIN');
+  assert(sbinBe56 && sbinBe56.exitReason === 'SHADOW_BE_RATCHET', 'Must close via SHADOW_BE_RATCHET');
+  assert(sbinBe56.simNetPnl >= 0, `SHADOW_BE_RATCHET must finish net >= ₹0 after fees+slippage (got ₹${sbinBe56.simNetPnl})`);
+
+  // 56c. getSignalAccuracyReport exposes byBucket cleanly
+  const rep56 = signalAuditor.getSignalAccuracyReport(saDb56, { days: 30 });
+  assert(Array.isArray(rep56.byBucket) && rep56.byBucket.length >= 2, 'Signal accuracy report must break out byBucket');
+
+  console.log('✓ Test 56 Passed: V4.6 Signal-Accuracy Integrity (NSE/MCX Price Isolation, Net-Positive Shadow BE & Engine-Split Reporting) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();
