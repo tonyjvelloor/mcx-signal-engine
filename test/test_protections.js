@@ -2817,5 +2817,69 @@ console.log('✓ Test 7 Passed: Global USD / Olymp Trade mode conversion, FTT gu
   assert.strictEqual(adaniClosed.exit_reason, 'AUTO_BREAKEVEN_SL');
   assert(adaniClosed.net_pnl >= 0, `AUTO_BREAKEVEN_SL with exit-slippage padding MUST NOT finish negative (got ₹${adaniClosed.net_pnl})`);
 
-  console.log('✓ Test 54 Passed: V4.4 Execution-Integrity (GOVERNANCE_HALT Hard-Veto, S6 <=12bps Anti-Chase & Net-Positive Breakeven Math) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
+  console.log('✓ Test 54 Passed: V4.4 Execution-Integrity (GOVERNANCE_HALT Hard-Veto, S6 <=12bps Anti-Chase & Net-Positive Breakeven Math) verified.');
+
+  // =========================================================================
+  // 55. V4.5 Profit-Unlock Upgrade: Directional GOVERNANCE_HALT Short Symmetry,
+  //     S6 +1.50R Target Take-Profit & ₹10,00,000 Testing Budget Scaling
+  // =========================================================================
+  // 55a. Bearish governance/outage news must HARD-VETO BUY, NEVER veto/halve SELL shorts!
+  const govBuy55 = claudeDesk.classifyCatalystDeterministic({
+    symbol: 'KOTAKBANK',
+    side: 'BUY',
+    headlines: [{ title: 'Kotak Bank cloud outage triggers regulatory show cause notice' }]
+  });
+  assert.strictEqual(govBuy55.catalystType, 'GOVERNANCE_HALT');
+  assert.strictEqual(govBuy55.hardVeto, true, 'BUY into governance/outage risk MUST hard-veto');
+
+  const govSell55 = claudeDesk.classifyCatalystDeterministic({
+    symbol: 'KOTAKBANK',
+    side: 'SELL',
+    headlines: [{ title: 'Kotak Bank cloud outage triggers regulatory show cause notice' }]
+  });
+  assert.strictEqual(govSell55.catalystType, 'GOVERNANCE_HALT');
+  assert.strictEqual(govSell55.hardVeto, false, 'SELL short on bearish outage news MUST NOT be hard-vetoed');
+  assert.notStrictEqual(govSell55.verdict, 'VETO', 'SELL short on bearish outage news MUST NOT be soft-vetoed/halved');
+
+  // 55b. ₹10,00,000 S6 MIS Trade Plan scales cleanly + exposes +1.50R target
+  const plan10L = intradayMod.calculateMisTradePlan({
+    symbol: 'SBIN', side: 'BUY', entryPrice: 1000, stopLoss: 988, capital: 1000000
+  });
+  assert.strictEqual(plan10L.valid, true);
+  assert.strictEqual(plan10L.maxRiskBudgetRs, 20000, '2% risk budget on ₹10L must be ₹20,000');
+  assert.strictEqual(plan10L.qty, 1666, '₹20,000 / ₹12 risk per share = 1,666 shares');
+  assert.strictEqual(plan10L.target15R, 1018, '+1.50R target must equal 1000 + 1.5*12 = 1018');
+
+  // 55c. S6 +1.50R Auto Target Take-Profit triggers TARGET_15R_HIT during midday pulse
+  const tpDb55 = new DatabaseSync(':memory:');
+  intradayMod.ensureIntradaySchema(tpDb55);
+  tpDb55.exec(`
+    CREATE TABLE IF NOT EXISTS candles (symbol TEXT, interval TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(symbol, interval, time));
+    CREATE TABLE IF NOT EXISTS daily_candles (symbol TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL);
+    CREATE TABLE IF NOT EXISTS nse_delivery_history (symbol TEXT, date_ist TEXT, deliv_pct REAL);
+  `);
+  const todayIst55 = intradayMod.getNowIst().date;
+  // Use raw SQL insert on today's IST date so midday check (even outside market hours in CI) triggers TARGET_15R_HIT cleanly!
+  tpDb55.prepare(`
+    INSERT INTO intraday_paper_trades (
+      created_at, date_ist, symbol, strategy_id, side, qty, entry_price, stop_loss,
+      or_high, or_low, rvol, nifty_tape, notional_rs, risk_rs, est_fees_rs, status, source
+    ) VALUES (?, ?, 'SBIN', 'S6_V2_RVOL15_FUEL_CAS', 'BUY', 100, 1000, 988, 1000, 988, 2.5, 'BULLISH_ABOVE_VWAP', 100000, 1200, 50, 'OPEN', 'TEST_55')
+  `).run(new Date().toISOString(), todayIst55);
+  // Target = 1000 + 1.5*(1000 - 988) = 1018.00; send live quote at 1021 -> MUST close via TARGET_15R_HIT!
+  const middayUtc55 = new Date(`${todayIst55}T06:30:00.000Z`); // 12:00 IST (weekday check bypassed when date_ist < or wait: check midday on a fixed Tuesday!)
+  // Re-run with fixed Tuesday 2026-12-15 so getNowIst().isWeekday is guaranteed true on any test day!
+  tpDb55.prepare(`UPDATE intraday_paper_trades SET date_ist = '2026-12-15'`).run();
+  const tpCycle55 = intradayMod.runIntradayShadowCycle(tpDb55, {
+    capital: 1000000,
+    liveQuotes: { SBIN: { ltp: 1021 } },
+    autoEnter: false,
+    nowDate: new Date('2026-12-15T06:30:00.000Z') // 12:00 IST Tuesday
+  });
+  const tpAction55 = (tpCycle55.actions || []).find(a => a.type === 'TARGET_15R_EXIT');
+  assert(tpAction55, 'S6 midday cycle must fire TARGET_15R_EXIT when LTP crosses +1.50R');
+  assert.strictEqual(tpAction55.exitReason, 'TARGET_15R_HIT');
+  assert(tpAction55.netPnl > 1500, `Expected +1.50R net profit > ₹1,500 on 100 shares (got ₹${tpAction55.netPnl})`);
+
+  console.log('✓ Test 55 Passed: V4.5 Profit-Unlock (Directional GOVERNANCE_HALT Short Symmetry, S6 +1.50R Target TP & ₹10,00,000 Scaling) verified.\n🎉 ALL INSTITUTIONAL TESTS PASSED.');
 })();

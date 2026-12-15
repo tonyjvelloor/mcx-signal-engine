@@ -637,9 +637,9 @@ let newsData   = null;
 let journal    = [];
 let olympJournal = [];
 try { olympJournal = JSON.parse(localStorage.getItem('mcx_olymp_v1') || '[]'); } catch(_) { olympJournal = []; }
-window.userCapital = 15000;
-window.maxRiskPerTrade = 150;
-window.dailyLossLimit = 375;
+window.userCapital = 1000000;
+window.maxRiskPerTrade = 10000;
+window.dailyLossLimit = 25000;
 window.activeRouteOverride = null;
 window.kiteTicks = {};
 let isBusy     = false;
@@ -4889,7 +4889,7 @@ async function loadIntradayS6Desk(forceRefresh = false) {
   const el = document.getElementById('view-intraday');
   if (!el) return;
   const capInput = document.getElementById('s6-cap-input');
-  const capital = Number(capInput?.value) || Number(localStorage.getItem('s6_capital')) || 15000;
+  const capital = Number(capInput?.value) || Number(localStorage.getItem('s6_capital')) || window.userCapital || 1000000;
   if (!window._intradayDeskCache || forceRefresh) {
     el.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--br);border-radius:12px;padding:32px;text-align:center;font-family:var(--fm);color:var(--txd)"><div class="ring" style="margin:0 auto 12px"></div>${forceRefresh ? 'Refreshing live 15m bars across 30 Nifty-50 stocks + NIFTYBEES...' : 'Loading Institutional S6 Intraday Desk...'}</div>`;
   }
@@ -5208,7 +5208,7 @@ function renderIntradayS6Desk(d, capital) {
 }
 
 async function stageS6LiveMis(symbol, side, entryPrice, stopLoss, rvol, claudeVerdict) {
-  const capital = Number(document.getElementById('s6-cap-input')?.value || 15000);
+  const capital = Number(document.getElementById('s6-cap-input')?.value || window.userCapital || 1000000);
   try {
     const r = await fetch('/api/intraday/live/stage', {
       method: 'POST',
@@ -5278,7 +5278,7 @@ async function runMisFeeCalc() {
   const side = document.getElementById('s6-c-side')?.value || 'BUY';
   const entry = Number(document.getElementById('s6-c-entry')?.value || 0);
   const stop = Number(document.getElementById('s6-c-stop')?.value || 0);
-  const cap = Number(document.getElementById('s6-cap-input')?.value || 15000);
+  const cap = Number(document.getElementById('s6-cap-input')?.value || window.userCapital || 1000000);
   try {
     const r = await fetch(`/api/intraday/calculate?symbol=${encodeURIComponent(sym)}&side=${side}&entry=${entry}&stop=${stop}&capital=${cap}`);
     const p = await r.json();
@@ -5299,7 +5299,7 @@ async function runMisFeeCalc() {
 }
 
 async function executeS6Paper(symbol, side, entryPrice, stopLoss, orHigh, orLow, rvol, niftyTape) {
-  const capital = Number(document.getElementById('s6-cap-input')?.value || 15000);
+  const capital = Number(document.getElementById('s6-cap-input')?.value || window.userCapital || 1000000);
   try {
     const r = await fetch('/api/intraday/paper/execute', {
       method: 'POST',

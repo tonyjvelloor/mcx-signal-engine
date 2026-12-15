@@ -389,17 +389,17 @@ try {
     );
     CREATE TABLE IF NOT EXISTS account_settings (
       id INTEGER PRIMARY KEY,
-      capital REAL DEFAULT 15000,
-      max_risk_per_trade REAL DEFAULT 150,
-      daily_loss_limit REAL DEFAULT 375,
-      pilot_drawdown_limit REAL DEFAULT 750,
+      capital REAL DEFAULT 1000000,
+      max_risk_per_trade REAL DEFAULT 10000,
+      daily_loss_limit REAL DEFAULT 25000,
+      pilot_drawdown_limit REAL DEFAULT 60000,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
     INSERT OR IGNORE INTO account_settings (id, capital, max_risk_per_trade, daily_loss_limit, pilot_drawdown_limit)
-    VALUES (1, 15000, 150, 375, 750);
+    VALUES (1, 1000000, 10000, 25000, 60000);
     UPDATE account_settings
-    SET capital = 15000, max_risk_per_trade = 150, daily_loss_limit = 375, pilot_drawdown_limit = 750, updated_at = CURRENT_TIMESTAMP
-    WHERE id = 1 AND (capital = 10000 OR max_risk_per_trade = 50);
+    SET capital = 1000000, max_risk_per_trade = 10000, daily_loss_limit = 25000, pilot_drawdown_limit = 60000, updated_at = CURRENT_TIMESTAMP
+    WHERE id = 1 AND (capital IN (10000, 15000) OR max_risk_per_trade IN (50, 150));
     CREATE TABLE IF NOT EXISTS trade_lessons (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       symbol TEXT NOT NULL,
@@ -420,7 +420,7 @@ try {
 }
 
 function getAccountProfile() {
-  const defaults = { capital: 15000, maxRiskPerTrade: 150, dailyLossLimit: 375, pilotDrawdownLimit: 750, currency: 'INR' };
+  const defaults = { capital: 1000000, maxRiskPerTrade: 10000, dailyLossLimit: 25000, pilotDrawdownLimit: 60000, currency: 'INR' };
   if (!db) return defaults;
   try {
     const row = db.prepare('SELECT * FROM account_settings WHERE id = 1').get();
@@ -1338,7 +1338,7 @@ const handleHttpRequest = async (req, res) => {
           nseMcpQuotes: autoPilotState.nseMcpQuotes,
           swingBacktestData: cachedSwingBt,
           allWeatherBacktest: cachedAwBt,
-          baseCapital: getAccountProfile().capital || 15000
+          baseCapital: getAccountProfile().capital || 1000000
         });
         brainState.mlLiveRegime = mlBrain.predictLiveDailyRegimes(db);
         autoPilotState.brainState = brainState;
@@ -1481,7 +1481,7 @@ const handleHttpRequest = async (req, res) => {
         if (!allWeatherEngine.loadCachedAllWeatherBacktest() && db) {
           allWeatherEngine.runAllWeatherBacktest(db, { saveToFile: true });
         }
-        const awState = allWeatherEngine.evaluateAllWeatherState(db, { capital: acc.capital || 15000 });
+        const awState = allWeatherEngine.evaluateAllWeatherState(db, { capital: acc.capital || 1000000 });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(awState));
       } catch (err) {
@@ -1493,7 +1493,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/all-weather/rebalance' && req.method === 'POST') {
       try {
         const acc = getAccountProfile();
-        const ledger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
+        const ledger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 1000000);
         const liveQuotes = await fetchAllWeatherLiveQuotes();
         const preAw = allWeatherEngine.evaluateAllWeatherState(db, { capital: ledger.freeCash, liveQuotes });
         const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
@@ -1510,7 +1510,7 @@ const handleHttpRequest = async (req, res) => {
           etfOnlyCore: true
         });
         result.claudeTrapScreen = trapScreen;
-        result.capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
+        result.capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 1000000);
         for (const op of (result.opened || [])) {
           logAutoPilotEvent('ALL_WEATHER_OPEN', `[All-Weather ${op.bucket}] Bought ${op.symbol} ×${op.qty} @ ₹${op.entry} (₹0 Brok CNC)`, op);
         }
@@ -1528,7 +1528,7 @@ const handleHttpRequest = async (req, res) => {
     // 1d2f-live. Institutional Live Trading Pre-Flight, Config, Staging & Execution APIs
     if (pathname === '/api/live/preflight' && req.method === 'GET') {
       try {
-        const preEval = allWeatherEngine.evaluateAllWeatherState(db, { capital: 15000 });
+        const preEval = allWeatherEngine.evaluateAllWeatherState(db, { capital: getAccountProfile().capital || 1000000 });
         const extraSyms = (preEval?.allocation?.slots || []).map(w => w.symbol);
         const liveQuotes = await fetchAllWeatherLiveQuotes(extraSyms);
         const preflight = await liveExecutor.runLivePreflight(db, {
@@ -1565,7 +1565,7 @@ const handleHttpRequest = async (req, res) => {
 
     if (pathname === '/api/live/stage-all-weather' && req.method === 'POST') {
       try {
-        const preEval = allWeatherEngine.evaluateAllWeatherState(db, { capital: 15000 });
+        const preEval = allWeatherEngine.evaluateAllWeatherState(db, { capital: getAccountProfile().capital || 1000000 });
         const extraSyms = (preEval?.allocation?.slots || []).map(w => w.symbol);
         const liveQuotes = await fetchAllWeatherLiveQuotes(extraSyms);
         const broker = await liveExecutor.fetchBrokerSnapshot(kite);
@@ -2015,7 +2015,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/human-desk' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        const capital = Number(query?.capital) || Number(acc.capital) || 15000;
+        const capital = Number(query?.capital) || Number(acc.capital) || 1000000;
         const maxRiskPct = Number(query?.maxRiskPct) || 1.5;
         const liveQuotes = await fetchAllWeatherLiveQuotes();
         const desk = humanDesk.getDisciplinedHumanDesk(db, { capital, maxRiskPct, liveQuotes });
@@ -2031,7 +2031,7 @@ const handleHttpRequest = async (req, res) => {
       try {
         const acc = getAccountProfile();
         const sym = String(query?.symbol || 'NIFTYBEES').toUpperCase().trim();
-        const capital = Number(query?.capital) || Number(acc.capital) || 15000;
+        const capital = Number(query?.capital) || Number(acc.capital) || 1000000;
         const maxRiskPct = Number(query?.maxRiskPct) || 1.5;
         const liveQuotes = await fetchAllWeatherLiveQuotes([sym]);
         const plan = humanDesk.calculateHumanTradePlan(db, { symbol: sym, capital, maxRiskPct, liveQuotes });
@@ -2050,7 +2050,7 @@ const handleHttpRequest = async (req, res) => {
         try {
           const payload = JSON.parse(body || '{}');
           const sym = String(payload.symbol || 'NIFTYBEES').toUpperCase().trim();
-          const capital = Number(payload.capital) || 15000;
+          const capital = Number(payload.capital) || getAccountProfile().capital || 1000000;
           const maxRiskPct = Number(payload.maxRiskPct) || 1.5;
           const liveQuotes = await fetchAllWeatherLiveQuotes([sym]);
           const plan = humanDesk.calculateHumanTradePlan(db, { symbol: sym, capital, maxRiskPct, liveQuotes });
@@ -2073,7 +2073,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/intraday/desk' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        const capital = Number(query?.capital) || Number(acc.capital) || 15000;
+        const capital = Number(query?.capital) || Number(acc.capital) || 1000000;
         const doRefresh = String(query?.refresh || '') === '1' || String(query?.refresh || '') === 'true';
         const nowIst = intradayEngine.getNowIst();
         if (db && (doRefresh || nowIst.isNseOpen)) {
@@ -2096,7 +2096,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/momentum/sleeve' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        const capital = Number(query.capital || acc.capital || 15000);
+        const capital = Number(query.capital || acc.capital || 1000000);
         const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
         const corpActionShields = autoPilotState._momCorpCache?.map || {};
         const sleeve = momentumEngine.evaluateMomentumSleeve(db, { capital, liveQuotes, corpActionShields });
@@ -2112,7 +2112,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/momentum/rebalance' && req.method === 'POST') {
       try {
         const acc = getAccountProfile();
-        const capital = Number(query.capital || acc.capital || 15000);
+        const capital = Number(query.capital || acc.capital || 1000000);
         const force = query.force === '1';
         const liveQuotes = { ...(autoPilotState.nseMcpQuotes || {}), ...(autoPilotState.s6LiveQuotes || {}) };
         const r = momentumEngine.syncMomentumShadowRebalance(db, { capital, forceRebalance: force, liveQuotes });
@@ -2127,7 +2127,7 @@ const handleHttpRequest = async (req, res) => {
     if ((pathname === '/api/momentum/reconcile' && req.method === 'GET') || (pathname === '/api/live/stage-momentum' && req.method === 'POST')) {
       try {
         const acc = getAccountProfile();
-        const capital = Number(query.capital || acc.capital || 15000);
+        const capital = Number(query.capital || acc.capital || 1000000);
         const includeDefensive = query.defensive !== '0';
         const broker = await liveExecutor.fetchBrokerSnapshot(kite);
         const preEval = momentumEngine.evaluateMomentumSleeve(db, { capital });
@@ -2216,7 +2216,7 @@ const handleHttpRequest = async (req, res) => {
             side: payload.side,
             entryPrice: Number(payload.entryPrice || 0),
             stopLoss: Number(payload.stopLoss || 0),
-            capital: Number(payload.capital) || Number(acc.capital) || 15000,
+            capital: Number(payload.capital) || Number(acc.capital) || 1000000,
             rvol: Number(payload.rvol || 0),
             claudeVerdict: payload.claudeVerdict || 'UNVERIFIED'
           });
@@ -2277,7 +2277,7 @@ const handleHttpRequest = async (req, res) => {
         try {
           const payload = JSON.parse(body || '{}');
           const acc = getAccountProfile();
-          const capital = Number(payload.capital) || Number(acc.capital) || 15000;
+          const capital = Number(payload.capital) || Number(acc.capital) || 1000000;
           const resExec = intradayEngine.executeIntradayPaperTrade(db, {
             symbol: String(payload.symbol || '').toUpperCase().trim(),
             side: String(payload.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
@@ -2381,7 +2381,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/tax/optimizer' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        let totalEq = Number(acc.capital) || 15000;
+        let totalEq = Number(acc.capital) || 1000000;
         try {
           const snap = db.prepare(`SELECT total_real_equity FROM zerodha_account_snapshots ORDER BY date_ist DESC LIMIT 1`).get();
           if (Number(snap?.total_real_equity || 0) > 0) totalEq = Math.max(totalEq, Number(snap.total_real_equity));
@@ -2467,7 +2467,7 @@ const handleHttpRequest = async (req, res) => {
     if (pathname === '/api/trade-intelligence' && req.method === 'GET') {
       try {
         const acc = getAccountProfile();
-        const capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
+        const capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 1000000);
         const patternMemory = tradeIntelligence.buildPatternMemory(db);
         const trades = tradeIntelligence.getEnrichedPaperTrades(db, { limit: 150 });
         const dna = tradeIntelligence.analyzeTradeDNA(trades, patternMemory);
@@ -3688,7 +3688,7 @@ const handleHttpRequest = async (req, res) => {
           }),
           allWeatherSummary: (() => {
             try {
-              const aw = allWeatherEngine.evaluateAllWeatherState(db, { capital: accProfile.capital || 15000 });
+              const aw = allWeatherEngine.evaluateAllWeatherState(db, { capital: accProfile.capital || 1000000 });
               if (!aw || !aw.ok) return null;
               return {
                 asOfDate: aw.asOfDate,
@@ -3713,7 +3713,7 @@ const handleHttpRequest = async (req, res) => {
                 allWeatherBacktest: allWeatherEngine.loadCachedAllWeatherBacktest()
               });
               return {
-                currentEquity: sc.summary?.currentEquity || 15000,
+                currentEquity: sc.summary?.currentEquity || accProfile.capital || 1000000,
                 totalNetPnl: sc.summary?.totalNetPnl || 0,
                 closedTrades: sc.summary?.closedTrades || 0,
                 winRate: sc.summary?.winRate || 0,
@@ -4382,7 +4382,7 @@ setInterval(() => {
         (async () => {
           try {
             const acc = getAccountProfile();
-            const awLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 15000);
+            const awLedger = tradeIntelligence.computePortfolioCapitalLedger(db, acc.capital || 1000000);
             const liveQuotes = await fetchAllWeatherLiveQuotes();
             const preAw = allWeatherEngine.evaluateAllWeatherState(db, { capital: awLedger.freeCash, liveQuotes });
             const trapScreen = await claudeDesk.screenCncCandidatesWithClaude({
@@ -4406,7 +4406,7 @@ setInterval(() => {
             }
             // Also check monthly (21-trading-day) Dual-Momentum + Gold/Cash shadow rebalance (isolated table, zero Core interference!)
             try {
-              const momReb = momentumEngine.syncMomentumShadowRebalance(db, { capital: acc.capital || 15000, liveQuotes });
+              const momReb = momentumEngine.syncMomentumShadowRebalance(db, { capital: acc.capital || 1000000, liveQuotes });
               if (momReb?.rebalanced) {
                 logAutoPilotEvent('DUAL_MOMENTUM_REBALANCE', `🚀 Dual-Momentum Shadow Rebalanced (${momReb.regime}) · Turnover ₹${momReb.turnoverRs} · Fees ₹${momReb.feesRs}`, momReb);
               }
@@ -4634,7 +4634,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
     const cachedSwingBt = swingBacktest.loadCachedSwingBacktest();
     const activeStockUniverse = autoPilot.buildDynamicStockUniverse(cachedSwingBt?.provenChampions || []);
     const patternMemory = tradeIntelligence.buildPatternMemory(db);
-    let capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, accProfile.capital || 15000);
+    let capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, accProfile.capital || 1000000);
     autoPilotState.capitalLedger = capitalLedger;
 
     const s6AllSyms = [...new Set([
@@ -4663,7 +4663,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
       nseMcpQuotes,
       swingBacktestData: cachedSwingBt,
       allWeatherBacktest: cachedAwBt,
-      baseCapital: accProfile.capital || 15000
+      baseCapital: accProfile.capital || 1000000
     });
     autoPilotState.brainState = brainState;
 
@@ -5019,7 +5019,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           // For House-Money Bonus MIS trades (#5/#6), cap quantity strictly inside the 40% profit cushion!
           let execQty = p.qty;
           const isHouseMoneyBonus = !isCncSwing && slotBudget.isBonusSlotNext;
-          if (isHouseMoneyBonus && slotBudget.effectiveTradeRiskRs < (accProfile.maxRiskPerTrade || 150)) {
+          if (isHouseMoneyBonus && slotBudget.effectiveTradeRiskRs < (accProfile.maxRiskPerTrade || 10000)) {
             const unitRisk = Math.max(0.5, Math.abs(p.entryPrice - p.stopLoss) * (p.lotMultiplier || 1));
             const maxBonusQty = Math.max(1, Math.floor(Math.max(1, slotBudget.effectiveTradeRiskRs - 35) / unitRisk));
             execQty = Math.min(execQty, maxBonusQty);
@@ -5099,10 +5099,11 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
               } catch (_) {}
               continue;
             }
-            if (cro.verdict === 'HALVE_SIZE') {
+            if (cro.verdict === 'HALVE_SIZE' && !(isCncSwing && Number(cand.confidence || 0) >= 76)) {
               execQty = Math.max(1, Math.floor(execQty * 0.5));
             }
-            claudeVerdictNote = ` · AI-CRO:${cro.verdict}`;
+            const cncSizeKept = cro.verdict === 'HALVE_SIZE' && isCncSwing && Number(cand.confidence || 0) >= 76;
+            claudeVerdictNote = ` · AI-CRO:${cro.verdict}${cncSizeKept ? '(CNC_FULL)' : ''}`;
           }
 
           let brokerage = 0;
@@ -5163,7 +5164,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
           autoPilotState.symbolLastEntryMs[p.tradingsymbol] = Date.now();
           openSyms.add(p.tradingsymbol);
           openNow.push({ symbol: p.tradingsymbol, status: 'OPEN' });
-          capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, accProfile.capital || 15000);
+          capitalLedger = tradeIntelligence.computePortfolioCapitalLedger(db, accProfile.capital || 1000000);
           autoPilotState.capitalLedger = capitalLedger;
           slotsLeft--;
           if (isCncSwing) { cncDailyLeft--; cncSwingSlotsLeft--; }
@@ -5204,7 +5205,7 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
     if (db && sessionInfo.isNseHours) {
       try {
         await intradayEngine.refreshLive15mArchive(db, { force: false }).catch(() => null);
-        const capNow = accProfile.capital || 15000;
+        const capNow = accProfile.capital || 1000000;
         const preScan = intradayEngine.scanIntradayS6(db, { capital: capNow, liveQuotes: nseMcpQuotes || {} });
         let catalystMap = {};
         if (preScan.isLiveSessionToday && preScan.session?.phase === 'S6_BREAKOUT_WINDOW' && preScan.topSignals.length > 0) {
@@ -5239,9 +5240,23 @@ async function runAutoPaperPilotCycle({ forceScan = false, allowForceEntry = fal
             });
           } else if (act.type === 'CLAUDE_VETO_GRADED') {
             logAutoPilotEvent('INTRADAY_CLAUDE_VETO_GRADED', `📊 Claude Veto Graded [${act.symbol} ${act.side}]: Counterfactual ${act.counterfactualNetPnl >= 0 ? '+' : ''}₹${act.counterfactualNetPnl} (Veto ${act.savedRs >= 0 ? 'SAVED' : 'MISSED'} ₹${Math.abs(act.savedRs)})`, act);
-          } else {
+          } else if (act.type === 'SKIPPED_CHASE_SLIPPAGE') {
+            if (!autoPilotState._chaseLogTs) autoPilotState._chaseLogTs = {};
+            const lastLog = autoPilotState._chaseLogTs[act.symbol] || 0;
+            if (Date.now() - lastLog >= 5 * 60 * 1000) {
+              autoPilotState._chaseLogTs[act.symbol] = Date.now();
+              logAutoPilotEvent('INTRADAY_S6_SKIP_CHASE', `⏸️ S6 Anti-Chase Skipped ${act.symbol} ${act.side}: ${act.reason}`, act);
+            }
+          } else if (act.type === 'SL_EXIT' || act.type === 'TARGET_15R_EXIT' || act.type === 'EOD_CAS_SQOFF') {
             logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ S6 v2 Shadow Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
-            if (act.type === 'EOD_CAS_SQOFF') {
+            if (act.type === 'TARGET_15R_EXIT') {
+              opsGuard.sendDesktopAlert({
+                dedupeKey: `s6_tp_${act.id}`,
+                title: `🎯 S6 +1.50R Target Hit: ${act.symbol}`,
+                subtitle: `${act.side} #${act.id}`,
+                message: `Exit ₹${act.fillExit} | Net +₹${act.netPnl} (${act.rMultiple}R)`
+              });
+            } else if (act.type === 'EOD_CAS_SQOFF') {
               opsGuard.sendDesktopAlert({
                 dedupeKey: `s6_cas_${act.id}`,
                 title: `✅ 15:08 CAS Square-Off: ${act.symbol}`,
@@ -5407,19 +5422,28 @@ async function runFastPricePulse() {
       // 15-second precision S6 v2 Stop-Loss & exact 15:08 IST CAS Auto-Square-Off (Shadow + Live MIS!)
       try {
         const s6Pulse = intradayEngine.runIntradayShadowCycle(db, {
-          capital: accProfile.capital || 15000,
+          capital: accProfile.capital || 1000000,
           liveQuotes: quotes,
           autoEnter: false
         });
         for (const act of (s6Pulse.actions || [])) {
-          logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ [15s Pulse] S6 v2 Exit #${act.id || ''} [${act.exitReason || act.type}]: ${act.symbol || ''} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl ?? ''}`, act);
-          if (act.type === 'EOD_CAS_SQOFF') {
-            opsGuard.sendDesktopAlert({
-              dedupeKey: `s6_cas_${act.id}`,
-              title: `✅ 15:08 CAS Square-Off: ${act.symbol}`,
-              subtitle: '15s Pulse Guard (4m before 15:12 CAS)',
-              message: `Exit ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl}`
-            });
+          if (act.type === 'SL_EXIT' || act.type === 'TARGET_15R_EXIT' || act.type === 'EOD_CAS_SQOFF') {
+            logAutoPilotEvent('INTRADAY_S6_EXIT', `⚡ [15s Pulse] S6 v2 Exit #${act.id} [${act.exitReason}]: ${act.symbol} @ ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl} (${act.rMultiple}R)`, act);
+            if (act.type === 'TARGET_15R_EXIT') {
+              opsGuard.sendDesktopAlert({
+                dedupeKey: `s6_tp_${act.id}`,
+                title: `🎯 S6 +1.50R Target Hit: ${act.symbol}`,
+                subtitle: `15s Pulse Guard (${act.side} #${act.id})`,
+                message: `Exit ₹${act.fillExit} | Net +₹${act.netPnl} (${act.rMultiple}R)`
+              });
+            } else if (act.type === 'EOD_CAS_SQOFF') {
+              opsGuard.sendDesktopAlert({
+                dedupeKey: `s6_cas_${act.id}`,
+                title: `✅ 15:08 CAS Square-Off: ${act.symbol}`,
+                subtitle: '15s Pulse Guard (4m before 15:12 CAS)',
+                message: `Exit ₹${act.fillExit} | Net ${act.netPnl >= 0 ? '+' : ''}₹${act.netPnl}`
+              });
+            }
           }
         }
         const liveCas = await liveExecutor.autoSquareOffLiveMisPositionsAt1508(db, {

@@ -228,7 +228,7 @@ html,body{background:var(--bg);color:var(--tx);font-family:var(--fd);min-height:
           <input id="hd-sym-input" type="text" value="NIFTYBEES" style="width:104px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--gold);font-family:var(--fm);font-size:10px;text-transform:uppercase;margin-left:3px">
         </label>
         <label style="color:var(--txd)">Capital ₹:
-          <input id="hd-cap-input" type="number" value="15000" min="1000" step="1000" style="width:76px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--tx);font-family:var(--fm);font-size:10px;margin-left:3px">
+          <input id="hd-cap-input" type="number" value="1000000" min="1000" step="10000" style="width:86px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--tx);font-family:var(--fm);font-size:10px;margin-left:3px">
         </label>
         <label style="color:var(--txd)">Max Risk %:
           <input id="hd-risk-input" type="number" value="1.5" min="0.5" max="3" step="0.25" style="width:52px;background:var(--bg2);border:1px solid var(--brl);border-radius:4px;padding:3px 6px;color:var(--tx);font-family:var(--fm);font-size:10px;margin-left:3px">
@@ -877,7 +877,7 @@ function switchLogTab(tab, scrollToLedger = false) {
 
 async function triggerMomentumShadowRebalance(force = false) {
   try {
-    const res = await fetch(`/api/momentum/rebalance?capital=15000&force=${force ? '1' : '0'}`, { method: 'POST' });
+    const res = await fetch(`/api/momentum/rebalance?force=${force ? '1' : '0'}`, { method: 'POST' });
     const d = await res.json();
     if (!d.ok) { alert('Momentum sync failed: ' + (d.error || 'Unknown')); return; }
     alert(d.rebalanced ? `🚀 Dual-Momentum Shadow Rebalanced (${d.regime}) · Fees ₹${d.feesRs}` : `ℹ️ ${d.reason || 'Up to date'}`);
@@ -945,7 +945,7 @@ async function loadMomentumReconcileDesk(silent = false) {
   if (!box) return;
   if (!silent) box.innerHTML = '<div style="color:var(--txd);font-size:10px;padding:8px">⏳ Checking live Zerodha DU3131 Demat holdings, cash & official NSE Corporate-Action Shield...</div>';
   try {
-    const r = await fetch('/api/momentum/reconcile?capital=15000');
+    const r = await fetch('/api/momentum/reconcile');
     const d = await r.json();
     if (!d.ok || !d.plan?.ok) {
       box.innerHTML = `<div style="color:var(--red);font-size:10px;padding:6px">Reconcile error: ${d.error || d.plan?.error || 'Unavailable'}</div>`;
@@ -1009,7 +1009,7 @@ async function stageMomentumLiveOrders() {
   const msg = document.getElementById('mom-stage-msg');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Staging V4.3 Orders...'; }
   try {
-    const r = await fetch('/api/live/stage-momentum?capital=15000', { method: 'POST' });
+    const r = await fetch('/api/live/stage-momentum', { method: 'POST' });
     const d = await r.json();
     if (!d.ok) {
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `❌ ${d.error || 'Staging failed'}`; }
@@ -1283,11 +1283,11 @@ async function loadLogs() {
     if (accRes.ok) {
       const acc = await accRes.json();
       const sub = document.getElementById('acc-summary-sub');
-      if (sub) sub.textContent = `Capital: ₹${Number(acc.capital||10000).toLocaleString('en-IN')} · Max Risk: ₹${acc.maxRiskPerTrade||125}/trade · Daily Circuit Breaker: ₹${acc.dailyLossLimit||300}`;
+      if (sub) sub.textContent = `Capital: ₹${Number(acc.capital||1000000).toLocaleString('en-IN')} · Max Risk: ₹${Number(acc.maxRiskPerTrade||10000).toLocaleString('en-IN')}/trade · Daily Circuit Breaker: ₹${Number(acc.dailyLossLimit||25000).toLocaleString('en-IN')}`;
     }
   } catch (_) {}
   try {
-    const s6Res = await fetch('/api/intraday/desk?capital=15000&refresh=0');
+    const s6Res = await fetch('/api/intraday/desk?refresh=0');
     if (s6Res.ok) {
       const s6d = await s6Res.json();
       const led = s6d.ledger || {};
@@ -1358,7 +1358,7 @@ async function loadLogs() {
 
     let m = null;
     try {
-      const res = await fetch('/api/momentum/sleeve?capital=15000');
+      const res = await fetch('/api/momentum/sleeve');
       if (res.ok) m = await res.json();
     } catch (_) {}
     if (mySeq !== _logLoadSeq || activeLogTab !== 'momentum') return;
@@ -1425,7 +1425,7 @@ async function loadLogs() {
 
     let d = null;
     try {
-      const res = await fetch('/api/intraday/desk?capital=15000&refresh=0');
+      const res = await fetch('/api/intraday/desk?refresh=0');
       if (res.ok) d = await res.json();
     } catch (_) {}
     if (mySeq !== _logLoadSeq || activeLogTab !== 's6') return;
@@ -1868,7 +1868,7 @@ async function loadQuantScorecard() {
     if (!d || !d.ok) return;
 
     const s = d.summary || {};
-    const baseCap = d.baseCapital || 15000;
+    const baseCap = d.baseCapital || 1000000;
     const eqBadge = document.getElementById('qs-eq-badge');
     const eqSub = document.getElementById('qs-eq-sub');
     if (eqBadge) {
@@ -2193,7 +2193,7 @@ async function loadTradeIntelligence() {
         <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 9px">
           <div style="color:var(--txd);font-size:9px">Free Available Cash</div>
           <div style="font-size:14px;font-weight:700;color:var(--grn)">₹${Number(cap.freeCash || 0).toLocaleString('en-IN')}</div>
-          <div style="font-size:8.5px;color:var(--txd)">Total Eq: ₹${Number(cap.totalEquity || 15000).toLocaleString('en-IN')}</div>
+          <div style="font-size:8.5px;color:var(--txd)">Total Eq: ₹${Number(cap.totalEquity || 1000000).toLocaleString('en-IN')}</div>
         </div>
         <div style="background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:7px 9px">
           <div style="color:var(--txd);font-size:9px">Locked (CNC + MIS + MCX)</div>
@@ -3064,7 +3064,7 @@ async function runHumanDeskCalc(symOverride) {
   const riskIn = document.getElementById('hd-risk-input');
   if (symOverride && symIn) symIn.value = symOverride;
   const sym = (symIn?.value || 'NIFTYBEES').trim().toUpperCase();
-  const cap = Number(capIn?.value || 15000);
+  const cap = Number(capIn?.value || 1000000);
   const risk = Number(riskIn?.value || 1.5);
   try {
     const res = await fetch(`/api/human-desk/calculate?symbol=${encodeURIComponent(sym)}&capital=${cap}&maxRiskPct=${risk}`);
@@ -3075,7 +3075,7 @@ async function runHumanDeskCalc(symOverride) {
 async function commitHumanPlanToJournal() {
   const btn = document.getElementById('hd-commit-btn');
   const sym = (document.getElementById('hd-sym-input')?.value || 'NIFTYBEES').trim().toUpperCase();
-  const cap = Number(document.getElementById('hd-cap-input')?.value || 15000);
+  const cap = Number(document.getElementById('hd-cap-input')?.value || 1000000);
   const risk = Number(document.getElementById('hd-risk-input')?.value || 1.5);
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Saving...'; }
   try {
@@ -3108,7 +3108,7 @@ async function refreshLiveNewsCatalysts() {
 let _humanDeskFirstLoad = true;
 async function loadHumanTradeDesk() {
   try {
-    const cap = Number(document.getElementById('hd-cap-input')?.value || 15000);
+    const cap = Number(document.getElementById('hd-cap-input')?.value || 1000000);
     const risk = Number(document.getElementById('hd-risk-input')?.value || 1.5);
     const res = await fetch(`/api/human-desk?capital=${cap}&maxRiskPct=${risk}`);
     if (!res.ok) return;
@@ -3270,7 +3270,7 @@ async function loadForensicOpsStrip() {
   try {
     const [opsRes, s6Res, newsRes] = await Promise.all([
       fetch('/api/ops/status').then(r => r.json()).catch(() => null),
-      fetch('/api/intraday/desk?capital=15000&refresh=0').then(r => r.json()).catch(() => null),
+      fetch('/api/intraday/desk?refresh=0').then(r => r.json()).catch(() => null),
       fetch('/api/news-catalysts').then(r => r.json()).catch(() => null)
     ]);
 

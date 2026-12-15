@@ -481,7 +481,7 @@ async function generateClaudePostMortemSummary({
   return null;
 }
 
-const HARD_VETO_CATALYST_TYPES = new Set(['BLOCK_DEAL_TRAP', 'EX_DATE_MECHANICAL', 'GOVERNANCE_HALT']);
+const HARD_VETO_CATALYST_TYPES = new Set(['BLOCK_DEAL_TRAP', 'EX_DATE_MECHANICAL']);
 
 function classifyCatalystDeterministic({ symbol, side, headlines = [] }) {
   const joined = (headlines || []).map(h => `${h.title || h} ${h.summary || ''}`).join(' | ');
@@ -515,13 +515,16 @@ function classifyCatalystDeterministic({ symbol, side, headlines = [] }) {
       source: 'DETERMINISTIC_FALLBACK'
     };
   }
-  if (/\b(sebi ban|trading halt|ed raid|cbi raid|fraud|insolvency|nclt|defaulted)\b/i.test(joined)) {
+  if (/\b(sebi ban|trading halt|ed raid|cbi raid|fraud|insolvency|nclt|defaulted|outage|penalty|show cause)\b/i.test(joined)) {
+    const isBuy = String(side || 'BUY').toUpperCase() !== 'SELL';
     return {
-      verdict: 'VETO',
+      verdict: isBuy ? 'VETO' : 'NEUTRAL',
       catalystType: 'GOVERNANCE_HALT',
-      confidence: 92,
-      hardVeto: true,
-      reason: `Severe governance/regulatory halt risk detected in ${symbol} news flow.`,
+      confidence: isBuy ? 92 : 60,
+      hardVeto: isBuy,
+      reason: isBuy
+        ? `Severe governance/regulatory halt risk detected in ${symbol} news flow.`
+        : `Bearish governance/regulatory news for ${symbol} aligns with SELL short bias; do not block.`,
       source: 'DETERMINISTIC_FALLBACK'
     };
   }
@@ -625,7 +628,7 @@ async function verifyIntradayCatalystWithClaude({
       apiKey,
       maxTokens: 160,
       timeoutMs: 6500,
-      system: 'Indian NSE institutional intraday desk analyst checking if an opening RVOL>=1.8x breakout is a durable institutional catalyst (CONFIRM: earnings/guidance/order win/USFDA/RBI/M&A/brokerage re-rating) vs a one-off fake-volume liquidity trap (VETO: block/bulk deal, promoter OFS, ex-dividend/bonus/split mechanical drop, MSCI/FTSE rebalance, SEBI/fraud halt) vs unclear (NEUTRAL/CAUTION). NEVER guess EX_DATE_MECHANICAL unless officialCorpAction is CONFIRMED_EX_DATE or a headline explicitly states ex-dividend/bonus/split/record date. Strict JSON: {"verdict":"CONFIRM"|"NEUTRAL"|"CAUTION"|"VETO","catalystType":"EARNINGS_GUIDANCE"|"ORDER_CONTRACT"|"REGULATORY_MACRO"|"ANALYST_RE_RATE"|"BLOCK_DEAL_TRAP"|"EX_DATE_MECHANICAL"|"GOVERNANCE_HALT"|"RUMOR_SPIKE"|"NO_SPECIFIC_NEWS","confidence":0-100,"reason":"<max 14 words>"}',
+      system: 'Indian NSE institutional intraday desk analyst checking if an opening RVOL>=1.8x breakout is a durable institutional catalyst (CONFIRM: earnings/guidance/order win/USFDA/RBI/M&A/brokerage re-rating) vs a one-off fake-volume liquidity trap (VETO: block/bulk deal, promoter OFS, ex-dividend/bonus/split mechanical drop, MSCI/FTSE rebalance, or BUY into SEBI/fraud/outage GOVERNANCE_HALT) vs unclear (NEUTRAL/CAUTION). For SELL shorts, adverse regulatory/outage/probe news is bearish and aligns with short momentum (use CONFIRM or NEUTRAL, NEVER VETO unless exchange trading is suspended). NEVER guess EX_DATE_MECHANICAL unless officialCorpAction is CONFIRMED_EX_DATE or a headline explicitly states ex-dividend/bonus/split/record date. Strict JSON: {"verdict":"CONFIRM"|"NEUTRAL"|"CAUTION"|"VETO","catalystType":"EARNINGS_GUIDANCE"|"ORDER_CONTRACT"|"REGULATORY_MACRO"|"ANALYST_RE_RATE"|"BLOCK_DEAL_TRAP"|"EX_DATE_MECHANICAL"|"GOVERNANCE_HALT"|"RUMOR_SPIKE"|"NO_SPECIFIC_NEWS","confidence":0-100,"reason":"<max 14 words>"}',
       userContent: JSON.stringify(ctx)
     });
     const parsed = parseJsonSafe(resp.text);
@@ -644,8 +647,12 @@ async function verifyIntradayCatalystWithClaude({
       confidence = 50;
       reason = `No official NSE ex-date or ex-dividend headline confirmed for ${sym}; deferring to S6 v2 price/RVOL.`;
     }
-    // Hard-veto objective factual traps at >= 80% confidence, PLUS regulatory/governance shocks
-    // (e.g., GST demand orders, SEBI probes, fraud halts) at >= 65% on BUY breakouts!
+    // Guard directional asymmetry for GOVERNANCE_HALT (e.g. cloud outage, SEBI probe, GST/RBI notice):
+    // Fatal for BUY longs at >= 65% confidence, but NEVER veto/halve bearish SELL shorts!
+    if (dir === 'SELL' && catalystType === 'GOVERNANCE_HALT') {
+      if (verdict === 'VETO') verdict = 'NEUTRAL';
+      reason = `${reason} [Short bias kept]`.slice(0, 160);
+    }
     const isBuyGovernanceShock = dir === 'BUY' && catalystType === 'GOVERNANCE_HALT' && confidence >= 65 && (verdict === 'CAUTION' || verdict === 'VETO');
     const hardVeto = (verdict === 'VETO' && confidence >= 80 && HARD_VETO_CATALYST_TYPES.has(catalystType)) || isBuyGovernanceShock;
 
